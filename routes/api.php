@@ -936,6 +936,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::get('/audiences/export', [MarketingCampaignController::class, 'exportAudienceCsv']);
         Route::post('/audiences/sync', [MarketingCampaignController::class, 'syncAudience']);
         Route::get('/meta/status', [MarketingCampaignController::class, 'metaStatus']);
+        Route::get('/meta/campaigns', [MarketingCampaignController::class, 'metaCampaigns']);
         Route::get('/products', [MarketingCampaignController::class, 'products']);
         Route::post('/products/sync-meta-bulk', [MarketingCampaignController::class, 'syncProductsBulk']);
         Route::get('/products/{product}/prepare', [MarketingCampaignController::class, 'prepareProduct']);
@@ -952,6 +953,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::match(['put', 'patch', 'post'], '/{campaign}', [MarketingCampaignController::class, 'update']);
         Route::delete('/{campaign}', [MarketingCampaignController::class, 'destroy']);
         Route::post('/{campaign}/push-meta', [MarketingCampaignController::class, 'pushToMeta']);
+        Route::get('/{campaign}/verify-meta', [MarketingCampaignController::class, 'verifyMeta']);
         Route::post('/{campaign}/spends', [MarketingCampaignController::class, 'addSpend']);
         Route::delete('/spends/{spend}', [MarketingCampaignController::class, 'deleteSpend']);
     });

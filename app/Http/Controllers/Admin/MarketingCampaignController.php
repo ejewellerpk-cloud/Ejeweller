@@ -185,6 +185,32 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
+    public function metaCampaigns()
+    {
+        try {
+            $result = $this->campaigns->listMetaCampaigns((int) request('limit', 25));
+
+            return response(['status' => (bool) ($result['ok'] ?? false), 'data' => $result]);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function verifyMeta(MarketingCampaign $campaign)
+    {
+        try {
+            $result = $this->campaigns->verifyMetaCampaign($campaign);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
     public function products(Request $request)
     {
         try {

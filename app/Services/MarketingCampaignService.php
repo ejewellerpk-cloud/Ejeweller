@@ -502,6 +502,8 @@ class MarketingCampaignService
 
         $data = $response->json();
 
+        $listed = $this->listMetaCampaigns(10);
+
         return [
             'ok' => true,
             'message' => 'Meta Marketing API connected.',
@@ -510,6 +512,9 @@ class MarketingCampaignService
             'currency' => $data['currency'] ?? null,
             'timezone' => $data['timezone_name'] ?? null,
             'account_status' => $data['account_status'] ?? null,
+            'recent_campaigns' => $listed['campaigns'] ?? [],
+            'recent_campaigns_message' => $listed['message'] ?? null,
+            'ads_manager_url' => $this->adsManagerCampaignUrl($accountId),
         ];
     }
 
@@ -602,18 +607,158 @@ class MarketingCampaignService
         ]);
 
         $adsCreated = (int) ($mediaSummary['ads_created'] ?? 0);
+        $verified = $this->fetchMetaCampaignById($token, $metaId);
+        $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, $metaId);
+
         $message = $adsCreated > 0
-            ? "Meta campaign created as PAUSED with {$adsCreated} product ad(s) using your product images. Review & activate in Ads Manager."
-            : ('Meta campaign created as PAUSED. ' . ($mediaSummary['message'] ?? 'Link products (images/videos) on the campaign, then push again after unlinking — or finish creatives in Ads Manager.'));
+            ? "Meta campaign created as PAUSED (Off) with {$adsCreated} product ad(s). Open Ads Manager and clear Delivery filters — Off campaigns are hidden when filter is Active only."
+            : ('Meta campaign created as PAUSED (Off). ' . ($mediaSummary['message'] ?? 'Finish creatives in Ads Manager.') . ' Clear Delivery filters to see Off campaigns.');
 
         return [
             'ok' => true,
             'external_campaign_id' => $metaId,
             'ads_created' => $adsCreated,
             'media' => $mediaSummary,
+            'verified' => $verified,
             'message' => $message,
-            'ads_manager_url' => 'https://www.facebook.com/adsmanager/manage/campaigns?act=' . str_replace('act_', '', $accountId),
+            'ads_manager_url' => $adsManagerUrl,
+            'hint' => 'Ads Manager → Filters → Delivery: include Off/Paused. Or open the deep link with this campaign pre-selected.',
         ];
+    }
+
+    /**
+     * Confirm a linked campaign still exists on Meta and return Ads Manager deep link.
+     */
+    public function verifyMetaCampaign(MarketingCampaign $campaign): array
+    {
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return [
+                'ok' => false,
+                'message' => 'Save Meta Ad Account ID and Marketing API Token in Facebook CAPI settings first.',
+            ];
+        }
+
+        if (empty($campaign->external_campaign_id)) {
+            return [
+                'ok' => false,
+                'message' => 'This campaign is not linked to Meta yet. Click Push Meta first.',
+                'configured_ad_account' => $accountId,
+            ];
+        }
+
+        $meta = $this->fetchMetaCampaignById($token, (string) $campaign->external_campaign_id);
+        if (!($meta['ok'] ?? false)) {
+            return [
+                'ok' => false,
+                'message' => $meta['message'] ?? 'Campaign not found on Meta.',
+                'external_campaign_id' => $campaign->external_campaign_id,
+                'configured_ad_account' => $accountId,
+                'hint' => 'Meta ID in admin may be stale, or the token cannot read this campaign. Check Ad Account ID matches Ads Manager act=…',
+            ];
+        }
+
+        $remoteAccount = isset($meta['account_id']) ? ('act_' . $meta['account_id']) : null;
+        $matches = $remoteAccount && (
+            $remoteAccount === $accountId
+            || (string) $meta['account_id'] === str_replace('act_', '', $accountId)
+        );
+
+        return [
+            'ok' => true,
+            'message' => $matches
+                ? 'Found on Meta as ' . ($meta['effective_status'] ?? $meta['status'] ?? 'PAUSED') . ' — look for Off status in Ads Manager (clear Delivery filters).'
+                : 'Found on Meta, but under a different ad account than configured in settings.',
+            'external_campaign_id' => $campaign->external_campaign_id,
+            'configured_ad_account' => $accountId,
+            'remote_ad_account' => $remoteAccount,
+            'matches_configured_account' => $matches,
+            'campaign' => $meta,
+            'ads_manager_url' => $this->adsManagerCampaignUrl($remoteAccount ?: $accountId, (string) $campaign->external_campaign_id),
+            'hint' => 'In Ads Manager filters, include Off / Paused. Search by campaign ID: ' . $campaign->external_campaign_id,
+        ];
+    }
+
+    /**
+     * List recent campaigns on the configured Meta ad account (includes PAUSED/Off).
+     */
+    public function listMetaCampaigns(int $limit = 25): array
+    {
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return [
+                'ok' => false,
+                'message' => 'Save Meta Ad Account ID and Marketing API Token first.',
+                'campaigns' => [],
+            ];
+        }
+
+        $response = Http::get("https://graph.facebook.com/v21.0/{$accountId}/campaigns", [
+            'access_token' => $token,
+            'fields' => 'id,name,status,effective_status,objective,updated_time',
+            'effective_status' => json_encode([
+                'ACTIVE',
+                'PAUSED',
+                'PENDING_REVIEW',
+                'CAMPAIGN_PAUSED',
+                'WITH_ISSUES',
+                'IN_PROCESS',
+                'PENDING_BILLING_INFO',
+            ]),
+            'limit' => max(1, min(50, $limit)),
+        ]);
+
+        if (!$response->successful()) {
+            return [
+                'ok' => false,
+                'message' => 'Could not list Meta campaigns: ' . $this->formatMetaError($response),
+                'configured_ad_account' => $accountId,
+                'campaigns' => [],
+                'ads_manager_url' => $this->adsManagerCampaignUrl($accountId),
+            ];
+        }
+
+        $campaigns = $response->json('data') ?? [];
+
+        return [
+            'ok' => true,
+            'message' => count($campaigns)
+                ? ('Meta returned ' . count($campaigns) . ' campaign(s) on ' . $accountId . ' (includes Off/Paused).')
+                : ('No campaigns on ' . $accountId . ' via API. If Ads Manager also empty, push may have used a different account — re-check Ad Account ID.'),
+            'configured_ad_account' => $accountId,
+            'campaigns' => $campaigns,
+            'ads_manager_url' => $this->adsManagerCampaignUrl($accountId),
+        ];
+    }
+
+    private function fetchMetaCampaignById(string $token, string $metaId): array
+    {
+        $response = Http::get("https://graph.facebook.com/v21.0/{$metaId}", [
+            'access_token' => $token,
+            'fields' => 'id,name,status,effective_status,configured_status,account_id,objective,updated_time',
+        ]);
+
+        if (!$response->successful()) {
+            return [
+                'ok' => false,
+                'message' => $this->formatMetaError($response),
+            ];
+        }
+
+        $data = $response->json() ?: [];
+
+        return array_merge(['ok' => true], $data);
+    }
+
+    private function adsManagerCampaignUrl(string $accountId, ?string $campaignId = null): string
+    {
+        $act = str_replace('act_', '', $accountId);
+        $url = 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=' . rawurlencode($act);
+        if ($campaignId) {
+            $url .= '&selected_campaign_ids=' . rawurlencode($campaignId);
+        }
+
+        return $url;
     }
 
     /**

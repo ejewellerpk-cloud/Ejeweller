@@ -367,8 +367,11 @@
                         </div>
                         <div class="ch-card__row" v-if="c.external_campaign_id">
                             <span>Meta ID</span>
-                            <code class="truncate">{{ c.external_campaign_id }}</code>
+                            <code class="truncate" :title="c.external_campaign_id">{{ c.external_campaign_id }}</code>
                         </div>
+                        <p v-if="c.external_campaign_id" class="ch-td-sub" style="margin: 0 0 8px">
+                            Status on Meta is PAUSED (shows as Off). Clear Ads Manager Delivery filters to see it.
+                        </p>
                         <div class="ch-card__products" v-if="(c.products || []).length">
                             <div
                                 v-for="p in (c.products || []).slice(0, 4)"
@@ -387,12 +390,28 @@
                         <div class="ch-card__actions">
                             <button type="button" class="ch-btn ch-btn--soft" @click="copyUrl(c.tracking_url)">Copy link</button>
                             <button
-                                v-if="isMetaChannel(c.channel)"
+                                v-if="isMetaChannel(c.channel) && !c.external_campaign_id"
                                 type="button"
                                 class="ch-btn ch-btn--primary"
                                 @click="pushToMeta(c)"
                             >
-                                {{ c.external_campaign_id ? 'Linked' : 'Push Meta' }}
+                                Push Meta
+                            </button>
+                            <button
+                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                type="button"
+                                class="ch-btn ch-btn--primary"
+                                @click="openInAdsManager(c)"
+                            >
+                                Ads Manager
+                            </button>
+                            <button
+                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                type="button"
+                                class="ch-btn ch-btn--soft"
+                                @click="verifyOnMeta(c)"
+                            >
+                                Verify Meta
                             </button>
                             <button type="button" class="ch-btn ch-btn--soft" @click="openSpend(c)">Spend</button>
                             <button type="button" class="ch-btn ch-btn--soft" @click="openEdit(c)">Edit</button>
@@ -449,12 +468,28 @@
                                 <td>
                                     <div class="ch-row-actions justify-end">
                                         <button
-                                            v-if="isMetaChannel(c.channel)"
+                                            v-if="isMetaChannel(c.channel) && !c.external_campaign_id"
                                             type="button"
                                             class="ch-btn ch-btn--primary ch-btn--sm"
                                             @click="pushToMeta(c)"
                                         >
-                                            {{ c.external_campaign_id ? 'Linked' : 'Push Meta' }}
+                                            Push Meta
+                                        </button>
+                                        <button
+                                            v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
+                                            @click="openInAdsManager(c)"
+                                        >
+                                            Ads Manager
+                                        </button>
+                                        <button
+                                            v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
+                                            @click="verifyOnMeta(c)"
+                                        >
+                                            Verify
                                         </button>
                                         <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="openSpend(c)">Spend</button>
                                         <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="openEdit(c)">Edit</button>
@@ -832,7 +867,7 @@ export default {
             spendOpen: false,
             spendCampaign: null,
             spendForm: { spend_date: to.toISOString().slice(0, 10), spend: '', impressions: '', clicks: '' },
-            metaStatus: { checked: false, ok: false, message: '' },
+            metaStatus: { checked: false, ok: false, message: '', adAccountId: '', recentCampaigns: [], adsManagerUrl: '' },
         };
     },
     computed: {
@@ -902,10 +937,21 @@ export default {
                     checked: true,
                     ok: !!data.ok,
                     message: data.message || '',
+                    adAccountId: data.ad_account_id || '',
+                    recentCampaigns: data.recent_campaigns || [],
+                    adsManagerUrl: data.ads_manager_url || '',
                 };
                 if (!silent) {
-                    if (data.ok) alertService.success(data.message || 'Meta connected');
-                    else alertService.error(data.message || 'Meta not connected');
+                    if (data.ok) {
+                        const recent = (data.recent_campaigns || [])
+                            .slice(0, 5)
+                            .map((c) => `${c.name} (${c.effective_status || c.status || 'Off'})`)
+                            .join(' · ');
+                        const extra = data.recent_campaigns_message || (recent ? `Recent: ${recent}` : 'No campaigns on this ad account yet.');
+                        alertService.success(`${data.message || 'Meta connected'} — ${data.ad_account_id || ''} — ${extra}`);
+                    } else {
+                        alertService.error(data.message || 'Meta not connected');
+                    }
                 }
             } catch (e) {
                 this.metaStatus = {
@@ -914,6 +960,65 @@ export default {
                     message: e.response?.data?.data?.message || e.response?.data?.message || e.message,
                 };
                 if (!silent) alertService.error(this.metaStatus.message);
+            }
+        },
+        adsManagerUrlFor(c) {
+            const act = String(this.metaStatus.adAccountId || '').replace(/^act_/, '');
+            const id = c?.external_campaign_id;
+            if (!act) {
+                return id
+                    ? `https://adsmanager.facebook.com/adsmanager/manage/campaigns?selected_campaign_ids=${encodeURIComponent(id)}`
+                    : 'https://adsmanager.facebook.com/adsmanager/manage/campaigns';
+            }
+            let url = `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${encodeURIComponent(act)}`;
+            if (id) url += `&selected_campaign_ids=${encodeURIComponent(id)}`;
+            return url;
+        },
+        async openInAdsManager(c) {
+            if (!this.metaStatus.adAccountId) {
+                await this.checkMetaStatus(true);
+            }
+            // Prefer server-verified deep link when available
+            this.loading.isActive = true;
+            try {
+                if (c?.external_campaign_id) {
+                    const res = await axios.get(`admin/campaigns/${c.id}/verify-meta`);
+                    const d = res.data?.data || {};
+                    if (d.ads_manager_url) {
+                        window.open(d.ads_manager_url, '_blank', 'noopener');
+                        if (d.ok) {
+                            alertService.success(d.message || 'Opening Ads Manager — clear Delivery filters to see Off campaigns.');
+                        } else {
+                            alertService.error(d.message || 'Meta verify failed — still opening Ads Manager.');
+                        }
+                        return;
+                    }
+                }
+            } catch (e) {
+                // fall through to local URL
+            } finally {
+                this.loading.isActive = false;
+            }
+            window.open(this.adsManagerUrlFor(c), '_blank', 'noopener');
+        },
+        async verifyOnMeta(c) {
+            this.loading.isActive = true;
+            try {
+                const res = await axios.get(`admin/campaigns/${c.id}/verify-meta`);
+                const d = res.data?.data || {};
+                if (d.ok) {
+                    alertService.success(d.message || 'Found on Meta');
+                    if (d.ads_manager_url && confirm(`${d.message}\n\n${d.hint || ''}\n\nOpen Ads Manager now?`)) {
+                        window.open(d.ads_manager_url, '_blank', 'noopener');
+                    }
+                } else {
+                    alertService.error(d.message || res.data?.message || 'Not found on Meta');
+                }
+            } catch (e) {
+                const d = e.response?.data?.data || {};
+                alertService.error(d.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
             }
         },
         async loadCampaigns() {
@@ -1308,13 +1413,15 @@ export default {
         },
         async pushToMeta(c) {
             if (c.external_campaign_id) {
-                alertService.success('Already linked to Meta: ' + c.external_campaign_id);
+                if (confirm('Already linked to Meta ID ' + c.external_campaign_id + '.\n\nOpen Ads Manager? (Clear Delivery filters — campaign is Off/Paused.)')) {
+                    this.openInAdsManager(c);
+                }
                 return;
             }
             const productCount = (c.products || []).length;
             const msg = productCount
-                ? `Create PAUSED Meta campaign for "${c.name}" with ${productCount} product ad(s) from store images?`
-                : `Create PAUSED Meta campaign for "${c.name}"? (No products linked — creatives will be empty until you attach products.)`;
+                ? `Create PAUSED (Off) Meta campaign for "${c.name}" with ${productCount} product ad(s) from store images?`
+                : `Create PAUSED (Off) Meta campaign for "${c.name}"? (No products linked — creatives will be empty until you attach products.)`;
             if (!confirm(msg)) return;
             this.loading.isActive = true;
             try {
@@ -1322,7 +1429,10 @@ export default {
                 const d = res.data?.data || {};
                 if (d.ok) {
                     alertService.success(d.message || 'Pushed to Meta');
-                    this.loadCampaigns();
+                    await this.loadCampaigns();
+                    if (d.ads_manager_url && confirm(`${d.message}\n\nMeta ID: ${d.external_campaign_id || ''}\n\nOpen Ads Manager? Remember: clear Delivery filters to see Off campaigns.`)) {
+                        window.open(d.ads_manager_url, '_blank', 'noopener');
+                    }
                 } else {
                     alertService.error(d.message || res.data?.message || 'Push failed');
                 }
