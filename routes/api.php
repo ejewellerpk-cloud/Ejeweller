@@ -938,6 +938,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::get('/meta/status', [MarketingCampaignController::class, 'metaStatus']);
         Route::get('/meta/campaigns', [MarketingCampaignController::class, 'metaCampaigns']);
         Route::get('/meta/pages', [MarketingCampaignController::class, 'metaPages']);
+        Route::post('/sync-meta-live', [MarketingCampaignController::class, 'syncMetaLive']);
         Route::get('/products', [MarketingCampaignController::class, 'products']);
         Route::post('/products/sync-meta-bulk', [MarketingCampaignController::class, 'syncProductsBulk']);
         Route::get('/products/{product}/prepare', [MarketingCampaignController::class, 'prepareProduct']);

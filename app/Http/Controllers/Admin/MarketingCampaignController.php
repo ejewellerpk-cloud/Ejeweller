@@ -553,10 +553,25 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
+    public function syncMetaLive()
+    {
+        try {
+            $result = $this->campaigns->syncAllMetaLiveStatuses();
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
     public function syncAdsets(MarketingCampaign $campaign)
     {
         try {
-            $result = $this->campaigns->syncCampaignAdsets($campaign);
+            $result = $this->campaigns->syncCampaignLiveFromMeta($campaign);
 
             return response([
                 'status' => (bool) ($result['ok'] ?? false),

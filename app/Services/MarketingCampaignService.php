@@ -2362,10 +2362,99 @@ class MarketingCampaignService
         ];
     }
 
-    public function syncCampaignAdsets(MarketingCampaign $campaign): array
+    /**
+     * Pull live campaign + ad set status from Meta (Ads Manager on/off → local UI).
+     */
+    public function syncCampaignLiveFromMeta(MarketingCampaign $campaign): array
     {
         [$token, $accountId] = $this->metaCredentials();
         if (!$token || !$accountId || !$campaign->external_campaign_id) {
+            return ['ok' => false, 'message' => 'Campaign must be pushed to Meta first.'];
+        }
+
+        $metaCampaignStatus = null;
+        $metaCampaignEffective = null;
+        $remote = $this->fetchMetaCampaignById($token, (string) $campaign->external_campaign_id);
+        if ($remote['ok'] ?? false) {
+            $metaCampaignStatus = strtoupper((string) ($remote['status'] ?? ''));
+            $metaCampaignEffective = strtoupper((string) ($remote['effective_status'] ?? $metaCampaignStatus));
+            if (in_array($metaCampaignStatus, ['ACTIVE', 'PAUSED'], true)) {
+                $local = $metaCampaignStatus === 'ACTIVE' ? 'active' : 'paused';
+                if ((string) $campaign->status !== $local) {
+                    $campaign->update(['status' => $local]);
+                }
+            }
+        }
+
+        $adsets = $this->syncCampaignAdsets($campaign, $token);
+
+        return [
+            'ok' => (bool) ($adsets['ok'] ?? false),
+            'message' => $adsets['message'] ?? 'Synced from Meta.',
+            'campaign_status' => $campaign->fresh()->status,
+            'meta_campaign_status' => $metaCampaignStatus,
+            'meta_campaign_effective_status' => $metaCampaignEffective,
+            'updated' => (int) ($adsets['updated'] ?? 0),
+            'adsets' => $adsets['adsets'] ?? [],
+        ];
+    }
+
+    /**
+     * Sync every Meta-linked campaign (used by live poll on campaigns page).
+     */
+    public function syncAllMetaLiveStatuses(): array
+    {
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return [
+                'ok' => false,
+                'message' => 'Meta credentials missing.',
+                'synced' => 0,
+                'campaigns' => [],
+            ];
+        }
+
+        $rows = MarketingCampaign::query()
+            ->whereNotNull('external_campaign_id')
+            ->where('external_campaign_id', '!=', '')
+            ->whereIn('channel', ['meta', 'facebook', 'instagram'])
+            ->orderByDesc('id')
+            ->limit(40)
+            ->get();
+
+        $synced = 0;
+        $updatedAdsets = 0;
+        $errors = [];
+        foreach ($rows as $campaign) {
+            $result = $this->syncCampaignLiveFromMeta($campaign);
+            if ($result['ok'] ?? false) {
+                $synced++;
+                $updatedAdsets += (int) ($result['updated'] ?? 0);
+            } else {
+                $errors[] = ($campaign->name ?: '#' . $campaign->id) . ': ' . ($result['message'] ?? 'sync failed');
+            }
+        }
+
+        return [
+            'ok' => true,
+            'synced' => $synced,
+            'updated_adsets' => $updatedAdsets,
+            'errors' => array_slice($errors, 0, 5),
+            'message' => $synced > 0
+                ? "Live-synced {$synced} campaign(s) · {$updatedAdsets} ad set(s) from Meta."
+                : ($errors[0] ?? 'No Meta-linked campaigns to sync.'),
+            'synced_at' => now()->toIso8601String(),
+        ];
+    }
+
+    public function syncCampaignAdsets(MarketingCampaign $campaign, ?string $token = null): array
+    {
+        if ($token === null) {
+            [$token, $accountId] = $this->metaCredentials();
+            if (!$token || !$accountId || !$campaign->external_campaign_id) {
+                return ['ok' => false, 'message' => 'Campaign must be pushed to Meta first.'];
+            }
+        } elseif (!$campaign->external_campaign_id) {
             return ['ok' => false, 'message' => 'Campaign must be pushed to Meta first.'];
         }
 
@@ -2388,9 +2477,10 @@ class MarketingCampaignService
                 continue;
             }
             $status = strtoupper((string) ($remote['status'] ?? $row->status));
+            $effective = strtoupper((string) ($remote['effective_status'] ?? $status));
             $row->update([
                 'status' => in_array($status, ['ACTIVE', 'PAUSED'], true) ? $status : $row->status,
-                'meta_effective_status' => $remote['effective_status'] ?? $status,
+                'meta_effective_status' => $effective !== '' ? $effective : ($remote['effective_status'] ?? $status),
                 'daily_budget' => isset($remote['daily_budget'])
                     ? round(((float) $remote['daily_budget']) / 100, 2)
                     : $row->daily_budget,

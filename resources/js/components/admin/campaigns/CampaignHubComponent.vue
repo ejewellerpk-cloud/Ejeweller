@@ -445,8 +445,8 @@
                                         />
                                         <h4 v-else class="ch-plan-card__title">{{ a.name }}</h4>
                                         <p class="ch-plan-card__meta">
-                                            <span :class="a.external_adset_id ? 'is-on' : 'is-draft'">
-                                                {{ a.external_adset_id ? (a.status === 'ACTIVE' ? 'On Meta · Running' : 'On Meta · Paused') : 'Draft' }}
+                                            <span :class="a.external_adset_id ? adsetLiveClass(a) : 'is-draft'">
+                                                {{ a.external_adset_id ? ('On Meta · ' + adsetLiveLabel(a)) : 'Draft' }}
                                             </span>
                                             · Budget {{ formatMoney(a.daily_budget) }}/day
                                             · Margin {{ formatMoney(a.margin) }}
@@ -459,7 +459,7 @@
                                         </button>
                                         <template v-if="a.external_adset_id">
                                             <button
-                                                v-if="a.status !== 'ACTIVE'"
+                                                v-if="!adsetIsConfiguredActive(a)"
                                                 type="button"
                                                 class="ch-btn ch-btn--primary ch-btn--sm"
                                                 @click="setAdsetStatus(plannerCampaign, a, 'ACTIVE')"
@@ -648,13 +648,26 @@
                         <h2 class="ch-panel__title">Active & draft campaigns</h2>
                         <p class="ch-panel__hint">
                             {{ campaigns.length }} campaign{{ campaigns.length === 1 ? '' : 's' }}
-                            · manage ad sets in Plan / Push Ads
+                            · live from Ads Manager
+                            <template v-if="lastLiveSyncLabel"> · {{ lastLiveSyncLabel }}</template>
+                            <template v-if="liveSyncing"> · syncing…</template>
                         </p>
                     </div>
-                    <button type="button" class="ch-btn ch-btn--ghost sm:hidden" @click="openCreate">
-                        <i class="lab lab-line-plus"></i>
-                        <span>New</span>
-                    </button>
+                    <div class="ch-panel__head-actions">
+                        <button
+                            type="button"
+                            class="ch-btn ch-btn--soft ch-btn--sm"
+                            :disabled="liveSyncing"
+                            @click="syncMetaLive(false)"
+                        >
+                            <i class="fa-solid fa-rotate" :class="{ 'fa-spin': liveSyncing }"></i>
+                            <span>Refresh Meta</span>
+                        </button>
+                        <button type="button" class="ch-btn ch-btn--ghost sm:hidden" @click="openCreate">
+                            <i class="lab lab-line-plus"></i>
+                            <span>New</span>
+                        </button>
+                    </div>
                 </div>
 
                 <div v-if="campaigns.length" class="ch-campaign-grid">
@@ -668,7 +681,7 @@
                             <div class="min-w-0">
                                 <div class="ch-campaign-card__badges">
                                     <span class="ch-channel" :class="'ch-channel--' + c.channel">{{ channelLabel(c.channel) }}</span>
-                                    <span class="ch-status" :class="statusClass(c.status)">{{ c.status }}</span>
+                                    <span class="ch-status" :class="statusClass(c.status)">{{ campaignStatusLabel(c) }}</span>
                                 </div>
                                 <h3 class="ch-campaign-card__name">{{ c.name }}</h3>
                                 <p v-if="c.external_campaign_id" class="ch-campaign-card__meta truncate" :title="c.external_campaign_id">
@@ -758,13 +771,13 @@
                             >
                                 <div class="ch-campaign-adset__info min-w-0">
                                     <strong class="truncate">{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
-                                    <span :class="a.status === 'ACTIVE' ? 'is-on' : 'is-off'">
-                                        {{ a.status === 'ACTIVE' ? 'Running' : 'Paused' }}
+                                    <span :class="adsetLiveClass(a)">
+                                        {{ adsetLiveLabel(a) }}
                                         · {{ formatMoney(a.daily_budget) }}/day
                                     </span>
                                 </div>
                                 <button
-                                    v-if="a.status !== 'ACTIVE'"
+                                    v-if="!adsetIsConfiguredActive(a)"
                                     type="button"
                                     class="ch-btn ch-btn--primary ch-btn--sm"
                                     @click="setAdsetStatus(c, a, 'ACTIVE')"
@@ -1400,9 +1413,22 @@ export default {
                 primaryLabel: 'Ads Manager',
                 _resolver: null,
             },
+            liveSyncTimer: null,
+            liveSyncing: false,
+            lastLiveSyncAt: null,
+            liveSyncTick: 0,
         };
     },
     computed: {
+        lastLiveSyncLabel() {
+            void this.liveSyncTick;
+            if (!this.lastLiveSyncAt) return '';
+            const sec = Math.max(0, Math.round((Date.now() - this.lastLiveSyncAt) / 1000));
+            if (sec < 5) return 'just now';
+            if (sec < 60) return `${sec}s ago`;
+            const min = Math.round(sec / 60);
+            return `${min}m ago`;
+        },
         noticeKicker() {
             if (this.notice.variant === 'meta') {
                 return {
@@ -1484,9 +1510,25 @@ export default {
             return this.catalogSync.totals || {};
         },
     },
-    mounted() {
-        this.loadCampaigns();
+    async mounted() {
+        await this.loadCampaigns();
         this.checkMetaStatus(true);
+        this.startLiveSync();
+        document.addEventListener('visibilitychange', this.onVisibilityChange);
+    },
+    beforeUnmount() {
+        this.stopLiveSync();
+        document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    },
+    watch: {
+        activeTab(id) {
+            if (id === 'campaigns' && !this.workspaceOpen) this.startLiveSync();
+            else this.stopLiveSync();
+        },
+        workspaceOpen(open) {
+            if (open) this.stopLiveSync();
+            else if (this.activeTab === 'campaigns') this.startLiveSync();
+        },
     },
     methods: {
         switchTab(id) {
@@ -1495,7 +1537,10 @@ export default {
             this.refreshActive();
         },
         refreshActive() {
-            if (this.activeTab === 'campaigns') this.loadCampaigns();
+            if (this.activeTab === 'campaigns') {
+                this.loadCampaigns();
+                this.syncMetaLive(true);
+            }
             if (this.activeTab === 'performance') this.loadPerformance();
             if (this.activeTab === 'recovery') this.loadRecovery();
             if (this.activeTab === 'audiences') this.loadAudiences();
@@ -1503,6 +1548,93 @@ export default {
                 this.loadCatalog();
                 this.loadCatalogSync();
             }
+        },
+        onVisibilityChange() {
+            if (document.hidden) return;
+            if (this.activeTab === 'campaigns' && !this.workspaceOpen) {
+                this.syncMetaLive(true);
+            }
+        },
+        startLiveSync() {
+            this.stopLiveSync();
+            if (this.activeTab !== 'campaigns' || this.workspaceOpen) return;
+            this.syncMetaLive(true);
+            this.liveSyncTimer = setInterval(() => {
+                this.liveSyncTick += 1;
+                if (!document.hidden && this.activeTab === 'campaigns' && !this.workspaceOpen) {
+                    this.syncMetaLive(true);
+                }
+            }, 20000);
+        },
+        stopLiveSync() {
+            if (this.liveSyncTimer) {
+                clearInterval(this.liveSyncTimer);
+                this.liveSyncTimer = null;
+            }
+        },
+        async syncMetaLive(silent = true) {
+            if (this.liveSyncing) return;
+            // Skip only when list is loaded and nothing is Meta-linked
+            if ((this.campaigns || []).length > 0
+                && !(this.campaigns || []).some((c) => c.external_campaign_id)) {
+                return;
+            }
+            this.liveSyncing = true;
+            try {
+                const res = await axios.post('admin/campaigns/sync-meta-live', null, { timeout: 90000 });
+                const d = res.data?.data || {};
+                if (d.ok || res.data?.status) {
+                    await this.loadCampaigns(true);
+                    if (this.plannerOpen && this.plannerCampaign?.id) {
+                        this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id) || this.plannerCampaign;
+                    }
+                    this.lastLiveSyncAt = Date.now();
+                    if (!silent) {
+                        alertService.success(d.message || 'Synced live status from Meta');
+                    }
+                } else if (!silent) {
+                    alertService.error(d.message || res.data?.message || 'Live sync failed');
+                }
+            } catch (e) {
+                if (!silent) {
+                    alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+                }
+            } finally {
+                this.liveSyncing = false;
+            }
+        },
+        campaignStatusLabel(c) {
+            const s = String(c?.status || 'draft').toLowerCase();
+            if (s === 'active') return 'Active';
+            if (s === 'paused') return 'Paused';
+            if (s === 'completed') return 'Completed';
+            return s || 'Draft';
+        },
+        adsetIsConfiguredActive(a) {
+            return String(a?.status || '').toUpperCase() === 'ACTIVE';
+        },
+        adsetLiveLabel(a) {
+            if (!a?.external_adset_id) return 'Draft';
+            const eff = String(a.meta_effective_status || a.status || '').toUpperCase();
+            return ({
+                ACTIVE: 'Running',
+                PAUSED: 'Paused',
+                CAMPAIGN_PAUSED: 'Campaign paused',
+                WITH_ISSUES: 'With issues',
+                PENDING_REVIEW: 'Pending review',
+                DISAPPROVED: 'Disapproved',
+                PREAPPROVED: 'Preapproved',
+                PENDING_BILLING_INFO: 'Billing needed',
+                ADSET_PAUSED: 'Ad set paused',
+                IN_PROCESS: 'Processing',
+                WITH_ISSUES_AND_PENDING_REVIEW: 'Issues / review',
+            })[eff] || (eff ? eff.replace(/_/g, ' ').toLowerCase() : 'Paused');
+        },
+        adsetLiveClass(a) {
+            const eff = String(a?.meta_effective_status || a?.status || '').toUpperCase();
+            if (eff === 'ACTIVE') return 'is-on';
+            if (['WITH_ISSUES', 'DISAPPROVED', 'PENDING_BILLING_INFO'].includes(eff)) return 'is-warn';
+            return 'is-off';
         },
         formatMoney(v) {
             const n = Number(v || 0);
@@ -1743,15 +1875,15 @@ export default {
                 this.loading.isActive = false;
             }
         },
-        async loadCampaigns() {
-            this.loading.isActive = true;
+        async loadCampaigns(silent = false) {
+            if (!silent) this.loading.isActive = true;
             try {
                 const res = await axios.get('admin/campaigns', { params: { paginate: 0, order_column: 'id', order_type: 'desc' } });
                 this.campaigns = res.data?.data || res.data || [];
             } catch (e) {
-                alertService.error(e.response?.data?.message || e.message);
+                if (!silent) alertService.error(e.response?.data?.message || e.message);
             } finally {
-                this.loading.isActive = false;
+                if (!silent) this.loading.isActive = false;
             }
         },
         async loadPerformance() {
@@ -2293,9 +2425,11 @@ export default {
             }
         },
         activeAdsetCount(c) {
-            return (c.adsets || []).filter(
-                (a) => a.external_adset_id && String(a.status || '').toUpperCase() === 'ACTIVE'
-            ).length;
+            return (c.adsets || []).filter((a) => {
+                if (!a.external_adset_id) return false;
+                const eff = String(a.meta_effective_status || a.status || '').toUpperCase();
+                return eff === 'ACTIVE';
+            }).length;
         },
         draftAdsetCount(c) {
             return (c.adsets || []).filter((a) => a.is_draft || !a.external_adset_id).length;
@@ -3179,6 +3313,10 @@ export default {
     color: #b45309;
     font-weight: 700;
 }
+.ch-campaign-adset__info span.is-warn {
+    color: #c2410c;
+    font-weight: 700;
+}
 .ch-campaign-card__foot {
     display: flex;
     flex-direction: column;
@@ -3588,6 +3726,13 @@ export default {
     justify-content: space-between;
     gap: 0.75rem;
     margin-bottom: 1rem;
+}
+.ch-panel__head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    flex-shrink: 0;
 }
 
 .ch-panel__title {
