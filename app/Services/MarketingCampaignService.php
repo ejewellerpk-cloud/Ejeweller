@@ -1227,77 +1227,155 @@ class MarketingCampaignService
     }
 
     /**
-     * Prefer uploading the product image to Meta (image_hash). Fall back to a public HTTPS URL.
+     * Upload product image to Meta as JPEG (image_hash). Meta rejects many .webp picture URLs.
      *
      * @return array{ok:bool,image_hash?:string,picture?:string,message?:string}
      */
     private function resolveMetaCreativeImage(string $token, string $accountId, $product): array
     {
         $media = method_exists($product, 'getMedia') ? $product->getMedia('product')->first() : null;
+        $uploadErrors = [];
 
-        // 1) Upload local original file to Meta Ad Images (most reliable).
+        // Prefer original file first, then conversions — all re-encoded to JPEG before upload.
         if ($media) {
-            $path = null;
-            foreach (['preview', 'cover', ''] as $conversion) {
+            foreach (['', 'preview', 'cover', 'thumb'] as $conversion) {
                 try {
                     $candidate = $conversion === '' ? $media->getPath() : $media->getPath($conversion);
-                    if ($candidate && is_readable($candidate)) {
-                        $path = $candidate;
-                        break;
-                    }
                 } catch (\Throwable $e) {
-                    // try next
+                    continue;
                 }
-            }
+                if (!$candidate || !is_readable($candidate)) {
+                    continue;
+                }
 
-            if ($path) {
-                $filename = basename($path);
-                $upload = Http::attach('filename', file_get_contents($path), $filename)
-                    ->post("https://graph.facebook.com/v21.0/{$accountId}/adimages", [
-                        'access_token' => $token,
-                    ]);
-
-                if ($upload->successful()) {
-                    $images = $upload->json('images') ?? [];
-                    $first = is_array($images) ? (reset($images) ?: []) : [];
-                    $hash = (string) ($first['hash'] ?? '');
-                    if ($hash !== '') {
-                        return ['ok' => true, 'image_hash' => $hash];
-                    }
+                $hash = $this->uploadLocalImageToMetaAdImages($token, $accountId, $candidate, $uploadErrors);
+                if ($hash) {
+                    return ['ok' => true, 'image_hash' => $hash];
                 }
             }
         }
 
-        // 2) Public HTTPS URL Meta can fetch (avoid relative / localhost / default placeholders).
+        // Download public URL → JPEG → upload (covers remote-only disks).
         $raw = (string) ($product->cover ?: $product->image ?: '');
         if ($media) {
             try {
-                $raw = $media->getUrl() ?: $raw; // original often JPEG/PNG — better than webp conversion for Meta
+                $raw = $media->getUrl() ?: $raw;
             } catch (\Throwable $e) {
                 // keep $raw
             }
         }
-
         $absolute = $this->absolutizePublicUrl($raw);
-        if (!$absolute || str_contains($absolute, '/images/default/product/')) {
-            return ['ok' => false, 'message' => 'missing product image with a public HTTPS URL'];
-        }
-
-        // Optional: ask Meta to pull by URL into Ad Images.
-        $byUrl = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adimages", [
-            'access_token' => $token,
-            'url' => $absolute,
-        ]);
-        if ($byUrl->successful()) {
-            $images = $byUrl->json('images') ?? [];
-            $first = is_array($images) ? (reset($images) ?: []) : [];
-            $hash = (string) ($first['hash'] ?? '');
-            if ($hash !== '') {
-                return ['ok' => true, 'image_hash' => $hash, 'picture' => $absolute];
+        if ($absolute && !str_contains($absolute, '/images/default/product/')) {
+            try {
+                $tmp = tempnam(sys_get_temp_dir(), 'metaimg_');
+                $bytes = Http::timeout(20)->get($absolute)->body();
+                if ($tmp && $bytes) {
+                    file_put_contents($tmp, $bytes);
+                    $hash = $this->uploadLocalImageToMetaAdImages($token, $accountId, $tmp, $uploadErrors);
+                    @unlink($tmp);
+                    if ($hash) {
+                        return ['ok' => true, 'image_hash' => $hash];
+                    }
+                }
+            } catch (\Throwable $e) {
+                $uploadErrors[] = $e->getMessage();
             }
         }
 
-        return ['ok' => true, 'picture' => $absolute];
+        $detail = $uploadErrors ? (' ' . implode(' | ', array_slice($uploadErrors, 0, 2))) : '';
+
+        return [
+            'ok' => false,
+            'message' => 'could not upload image to Meta as JPEG (webp/local read failed).' . $detail,
+        ];
+    }
+
+    /**
+     * @param  list<string>  $errors
+     */
+    private function uploadLocalImageToMetaAdImages(string $token, string $accountId, string $path, array &$errors = []): ?string
+    {
+        $jpeg = $this->imageFileToJpegBytes($path);
+        if ($jpeg === null) {
+            $errors[] = basename($path) . ': could not convert to JPEG';
+
+            return null;
+        }
+
+        $upload = Http::attach('filename', $jpeg, 'product.jpg', ['Content-Type' => 'image/jpeg'])
+            ->post("https://graph.facebook.com/v21.0/{$accountId}/adimages", [
+                'access_token' => $token,
+            ]);
+
+        if (!$upload->successful()) {
+            $errors[] = basename($path) . ': ' . $this->formatMetaError($upload);
+
+            return null;
+        }
+
+        $images = $upload->json('images') ?? [];
+        $first = is_array($images) ? (reset($images) ?: []) : [];
+        $hash = (string) ($first['hash'] ?? '');
+
+        return $hash !== '' ? $hash : null;
+    }
+
+    private function imageFileToJpegBytes(string $path): ?string
+    {
+        if (!is_readable($path)) {
+            return null;
+        }
+
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        // Already JPEG — upload as-is (faster).
+        if (in_array($ext, ['jpg', 'jpeg'], true)) {
+            $bytes = file_get_contents($path);
+
+            return $bytes === false ? null : $bytes;
+        }
+
+        if (!function_exists('imagecreatefromstring') || !function_exists('imagejpeg')) {
+            return null;
+        }
+
+        $raw = @file_get_contents($path);
+        if ($raw === false || $raw === '') {
+            return null;
+        }
+
+        $img = @imagecreatefromstring($raw);
+        if ($img === false && $ext === 'webp' && function_exists('imagecreatefromwebp')) {
+            $img = @imagecreatefromwebp($path);
+        }
+        if ($img === false) {
+            return null;
+        }
+
+        if (function_exists('imagepalettetotruecolor')) {
+            @imagepalettetotruecolor($img);
+        }
+        @imagealphablending($img, true);
+        @imagesavealpha($img, false);
+
+        $w = imagesx($img);
+        $h = imagesy($img);
+        $canvas = imagecreatetruecolor($w, $h);
+        if ($canvas === false) {
+            imagedestroy($img);
+
+            return null;
+        }
+        $white = imagecolorallocate($canvas, 255, 255, 255);
+        imagefilledrectangle($canvas, 0, 0, $w, $h, $white);
+        imagecopy($canvas, $img, 0, 0, 0, 0, $w, $h);
+
+        ob_start();
+        imagejpeg($canvas, null, 85);
+        $jpeg = ob_get_clean();
+        imagedestroy($img);
+        imagedestroy($canvas);
+
+        return is_string($jpeg) && $jpeg !== '' ? $jpeg : null;
     }
 
     private function absolutizePublicUrl(?string $url): ?string
