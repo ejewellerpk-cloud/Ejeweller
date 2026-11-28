@@ -1134,33 +1134,42 @@ class MarketingCampaignService
 
         $created = 0;
         $errors = [];
-        $base = rtrim(config('app.url'), '/');
+        $base = rtrim((string) config('app.url'), '/');
+        if (Str::startsWith($base, 'http://')) {
+            $base = 'https://' . substr($base, 7);
+        }
 
         foreach ($products->take(5) as $product) {
-            $image = $product->cover ?: $product->image;
             $link = $base . '/product/' . $product->slug;
             if ($campaign->utm_query) {
                 $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
             }
 
-            if (!$image || str_contains((string) $image, '/images/default/product/')) {
-                $errors[] = $product->name . ': missing product image';
+            $imagePayload = $this->resolveMetaCreativeImage($token, $accountId, $product);
+            if (!($imagePayload['ok'] ?? false)) {
+                $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
                 continue;
+            }
+
+            $linkData = [
+                'message' => Str::limit(strip_tags((string) ($product->description ?? $product->name)), 500),
+                'link' => $link,
+                'name' => $product->name,
+                'description' => 'Shop now',
+                'call_to_action' => [
+                    'type' => 'SHOP_NOW',
+                    'value' => ['link' => $link],
+                ],
+            ];
+            if (!empty($imagePayload['image_hash'])) {
+                $linkData['image_hash'] = $imagePayload['image_hash'];
+            } else {
+                $linkData['picture'] = $imagePayload['picture'];
             }
 
             $storySpec = [
                 'page_id' => $pageId,
-                'link_data' => [
-                    'message' => Str::limit(strip_tags((string) ($product->description ?? $product->name)), 500),
-                    'link' => $link,
-                    'name' => $product->name,
-                    'description' => 'Shop now',
-                    'picture' => $image,
-                    'call_to_action' => [
-                        'type' => 'SHOP_NOW',
-                        'value' => ['link' => $link],
-                    ],
-                ],
+                'link_data' => $linkData,
             ];
 
             $creativeRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
@@ -1170,7 +1179,8 @@ class MarketingCampaignService
             ]);
 
             if (!$creativeRes->successful()) {
-                $errors[] = $product->name . ': ' . ($creativeRes->json('error.message') ?? 'creative failed');
+                $errors[] = $product->name . ': ' . ($creativeRes->json('error.message') ?? 'creative failed')
+                    . (!empty($imagePayload['picture']) ? ' [' . $imagePayload['picture'] . ']' : '');
                 continue;
             }
 
@@ -1214,6 +1224,105 @@ class MarketingCampaignService
             'errors' => $errors,
             'message' => $message,
         ];
+    }
+
+    /**
+     * Prefer uploading the product image to Meta (image_hash). Fall back to a public HTTPS URL.
+     *
+     * @return array{ok:bool,image_hash?:string,picture?:string,message?:string}
+     */
+    private function resolveMetaCreativeImage(string $token, string $accountId, $product): array
+    {
+        $media = method_exists($product, 'getMedia') ? $product->getMedia('product')->first() : null;
+
+        // 1) Upload local original file to Meta Ad Images (most reliable).
+        if ($media) {
+            $path = null;
+            foreach (['preview', 'cover', ''] as $conversion) {
+                try {
+                    $candidate = $conversion === '' ? $media->getPath() : $media->getPath($conversion);
+                    if ($candidate && is_readable($candidate)) {
+                        $path = $candidate;
+                        break;
+                    }
+                } catch (\Throwable $e) {
+                    // try next
+                }
+            }
+
+            if ($path) {
+                $filename = basename($path);
+                $upload = Http::attach('filename', file_get_contents($path), $filename)
+                    ->post("https://graph.facebook.com/v21.0/{$accountId}/adimages", [
+                        'access_token' => $token,
+                    ]);
+
+                if ($upload->successful()) {
+                    $images = $upload->json('images') ?? [];
+                    $first = is_array($images) ? (reset($images) ?: []) : [];
+                    $hash = (string) ($first['hash'] ?? '');
+                    if ($hash !== '') {
+                        return ['ok' => true, 'image_hash' => $hash];
+                    }
+                }
+            }
+        }
+
+        // 2) Public HTTPS URL Meta can fetch (avoid relative / localhost / default placeholders).
+        $raw = (string) ($product->cover ?: $product->image ?: '');
+        if ($media) {
+            try {
+                $raw = $media->getUrl() ?: $raw; // original often JPEG/PNG — better than webp conversion for Meta
+            } catch (\Throwable $e) {
+                // keep $raw
+            }
+        }
+
+        $absolute = $this->absolutizePublicUrl($raw);
+        if (!$absolute || str_contains($absolute, '/images/default/product/')) {
+            return ['ok' => false, 'message' => 'missing product image with a public HTTPS URL'];
+        }
+
+        // Optional: ask Meta to pull by URL into Ad Images.
+        $byUrl = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adimages", [
+            'access_token' => $token,
+            'url' => $absolute,
+        ]);
+        if ($byUrl->successful()) {
+            $images = $byUrl->json('images') ?? [];
+            $first = is_array($images) ? (reset($images) ?: []) : [];
+            $hash = (string) ($first['hash'] ?? '');
+            if ($hash !== '') {
+                return ['ok' => true, 'image_hash' => $hash, 'picture' => $absolute];
+            }
+        }
+
+        return ['ok' => true, 'picture' => $absolute];
+    }
+
+    private function absolutizePublicUrl(?string $url): ?string
+    {
+        $url = trim((string) $url);
+        if ($url === '') {
+            return null;
+        }
+        if (Str::startsWith($url, '//')) {
+            $url = 'https:' . $url;
+        }
+        if (Str::startsWith($url, '/')) {
+            $url = rtrim((string) config('app.url'), '/') . $url;
+        }
+        if (!Str::startsWith($url, 'http')) {
+            return null;
+        }
+        if (Str::startsWith($url, 'http://')) {
+            $url = 'https://' . substr($url, 7);
+        }
+        if (str_contains($url, 'localhost') || str_contains($url, '127.0.0.1')) {
+            return null;
+        }
+
+        return $url;
     }
 
     private function resolveMetaPageId(string $token): ?string
