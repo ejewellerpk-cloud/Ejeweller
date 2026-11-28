@@ -958,6 +958,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::get('/{campaign}/verify-meta', [MarketingCampaignController::class, 'verifyMeta']);
         Route::post('/{campaign}/sync-adsets', [MarketingCampaignController::class, 'syncAdsets']);
         Route::post('/{campaign}/adsets/{adset}/status', [MarketingCampaignController::class, 'setAdsetStatus']);
+        Route::delete('/{campaign}/adsets/{adset}', [MarketingCampaignController::class, 'destroyAdset']);
         Route::post('/{campaign}/spends', [MarketingCampaignController::class, 'addSpend']);
         Route::delete('/spends/{spend}', [MarketingCampaignController::class, 'deleteSpend']);
     });

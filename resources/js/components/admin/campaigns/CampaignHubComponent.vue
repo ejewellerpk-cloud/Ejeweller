@@ -498,6 +498,13 @@
                                     >
                                         Pause
                                     </button>
+                                    <button
+                                        type="button"
+                                        class="ch-btn ch-btn--danger ch-btn--sm"
+                                        @click="destroyAdset(c, a)"
+                                    >
+                                        Delete
+                                    </button>
                                 </div>
                             </article>
                         </div>
@@ -646,6 +653,13 @@
                                                             @click="setAdsetStatus(c, a, 'PAUSED')"
                                                         >
                                                             Pause
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="ch-btn ch-btn--danger ch-btn--sm"
+                                                            @click="destroyAdset(c, a)"
+                                                        >
+                                                            Delete
                                                         </button>
                                                     </div>
                                                 </article>
@@ -1749,13 +1763,95 @@ export default {
                 this.loading.isActive = false;
             }
         },
+        async askDeleteFromMeta(label) {
+            return this.showConfirm(
+                `Also permanently delete this ${label} from Meta Ads Manager?\nYes = remove from Ads Manager too.\nNo = delete from admin only (Meta keeps it).`,
+                'Delete from Ads Manager too?',
+                { variant: 'meta', confirmLabel: 'Yes, delete on Meta', cancelLabel: 'Admin only' }
+            );
+        },
         async destroy(c) {
-            if (!confirm(`Delete campaign "${c.name}"?`)) return;
+            const ok = await this.showConfirm(
+                `Delete campaign “${c.name}” from admin?\nThis cannot be undone.`,
+                'Delete campaign',
+                { confirmLabel: 'Delete', cancelLabel: 'Cancel' }
+            );
+            if (!ok) return;
+
+            let deleteFromMeta = false;
+            if (c.external_campaign_id || (c.adsets || []).length) {
+                deleteFromMeta = await this.askDeleteFromMeta('campaign');
+            }
+
+            this.loading.isActive = true;
             try {
-                await axios.delete(`admin/campaigns/${c.id}`);
-                this.loadCampaigns();
+                const res = await axios.delete(`admin/campaigns/${c.id}`, {
+                    params: { delete_from_meta: deleteFromMeta ? 1 : 0 },
+                });
+                const d = res.data?.data || {};
+                if (res.data?.status === false || d.ok === false) {
+                    await this.showNotice({
+                        type: 'error',
+                        variant: 'meta',
+                        title: 'Delete failed',
+                        message: d.message || res.data?.message || 'Could not delete campaign',
+                    });
+                    return;
+                }
+                await this.loadCampaigns();
+                alertService.success(d.message || res.data?.message || 'Deleted');
             } catch (e) {
-                alertService.error(e.response?.data?.message || e.message);
+                const d = e.response?.data?.data || {};
+                await this.showNotice({
+                    type: 'error',
+                    variant: 'meta',
+                    title: 'Delete failed',
+                    message: d.message || e.response?.data?.message || e.message,
+                });
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async destroyAdset(c, a) {
+            const ok = await this.showConfirm(
+                `Delete ad set “${a.product_name || a.name}” from admin?`,
+                'Delete ad set',
+                { confirmLabel: 'Delete', cancelLabel: 'Cancel' }
+            );
+            if (!ok) return;
+
+            let deleteFromMeta = false;
+            if (a.external_adset_id || a.external_ad_id) {
+                deleteFromMeta = await this.askDeleteFromMeta('ad set');
+            }
+
+            this.loading.isActive = true;
+            try {
+                const res = await axios.delete(`admin/campaigns/${c.id}/adsets/${a.id}`, {
+                    params: { delete_from_meta: deleteFromMeta ? 1 : 0 },
+                });
+                const d = res.data?.data || {};
+                if (res.data?.status === false || d.ok === false) {
+                    await this.showNotice({
+                        type: 'error',
+                        variant: 'meta',
+                        title: 'Delete failed',
+                        message: d.message || res.data?.message || 'Could not delete ad set',
+                    });
+                    return;
+                }
+                await this.loadCampaigns();
+                alertService.success(d.message || res.data?.message || 'Ad set deleted');
+            } catch (e) {
+                const d = e.response?.data?.data || {};
+                await this.showNotice({
+                    type: 'error',
+                    variant: 'meta',
+                    title: 'Delete failed',
+                    message: d.message || e.response?.data?.message || e.message,
+                });
+            } finally {
+                this.loading.isActive = false;
             }
         },
         openSpend(c) {

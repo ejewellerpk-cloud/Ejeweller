@@ -71,12 +71,31 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
-    public function destroy(MarketingCampaign $campaign)
+    public function destroy(Request $request, MarketingCampaign $campaign)
     {
         try {
-            $this->campaigns->destroy($campaign);
+            $result = $this->campaigns->destroy($campaign, $request->boolean('delete_from_meta'));
 
-            return response(['status' => true, 'message' => 'Deleted']);
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function destroyAdset(Request $request, MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    {
+        try {
+            $result = $this->campaigns->destroyAdset($campaign, $adset, $request->boolean('delete_from_meta'));
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
         } catch (Exception $e) {
             return response(['status' => false, 'message' => $e->getMessage()], 422);
         }

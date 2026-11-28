@@ -203,9 +203,94 @@ class MarketingCampaignService
         ];
     }
 
-    public function destroy(MarketingCampaign $campaign): void
+    public function destroy(MarketingCampaign $campaign, bool $deleteFromMeta = false): array
     {
+        $metaResult = null;
+        if ($deleteFromMeta && !empty($campaign->external_campaign_id)) {
+            $metaResult = $this->deleteMetaObject((string) $campaign->external_campaign_id, 'campaign');
+            if (!($metaResult['ok'] ?? false)) {
+                return [
+                    'ok' => false,
+                    'message' => 'Could not delete from Meta Ads Manager: ' . ($metaResult['message'] ?? 'unknown error')
+                        . ' Admin record was not deleted. Fix Meta access / billing, or delete without Meta.',
+                    'meta' => $metaResult,
+                ];
+            }
+        }
+
         $campaign->delete();
+
+        return [
+            'ok' => true,
+            'deleted_from_meta' => (bool) ($metaResult['ok'] ?? false),
+            'message' => ($metaResult['ok'] ?? false)
+                ? 'Campaign deleted from admin and Meta Ads Manager.'
+                : 'Campaign deleted from admin only.',
+            'meta' => $metaResult,
+        ];
+    }
+
+    public function destroyAdset(MarketingCampaign $campaign, MarketingCampaignAdset $adset, bool $deleteFromMeta = false): array
+    {
+        if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
+            return ['ok' => false, 'message' => 'Ad set does not belong to this campaign.'];
+        }
+
+        $metaResult = null;
+        if ($deleteFromMeta) {
+            // Prefer deleting the ad set; Meta removes nested ads with it.
+            if ($adset->external_adset_id) {
+                $metaResult = $this->deleteMetaObject((string) $adset->external_adset_id, 'adset');
+                if (!($metaResult['ok'] ?? false)) {
+                    return [
+                        'ok' => false,
+                        'message' => 'Could not delete ad set from Meta: ' . ($metaResult['message'] ?? 'unknown error')
+                            . ' Local record kept.',
+                        'meta' => $metaResult,
+                    ];
+                }
+            } elseif ($adset->external_ad_id) {
+                $metaResult = $this->deleteMetaObject((string) $adset->external_ad_id, 'ad');
+            }
+        }
+
+        $adset->delete();
+
+        return [
+            'ok' => true,
+            'deleted_from_meta' => (bool) ($metaResult['ok'] ?? false),
+            'message' => ($metaResult['ok'] ?? false)
+                ? 'Ad set deleted from admin and Meta Ads Manager.'
+                : 'Ad set deleted from admin only.',
+            'meta' => $metaResult,
+        ];
+    }
+
+    private function deleteMetaObject(string $objectId, string $label = 'object'): array
+    {
+        [$token] = $this->metaCredentials();
+        if (!$token) {
+            return ['ok' => false, 'message' => 'Meta Marketing API token missing.'];
+        }
+
+        $response = $this->metaHttp()->delete("https://graph.facebook.com/v21.0/{$objectId}", [
+            'access_token' => $token,
+        ]);
+
+        if (!$response->successful()) {
+            return [
+                'ok' => false,
+                'message' => $this->formatMetaError($response),
+                'label' => $label,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'message' => "Meta {$label} deleted.",
+            'id' => $objectId,
+            'label' => $label,
+        ];
     }
 
     public function addSpend(MarketingCampaign $campaign, array $data): MarketingCampaignSpend
