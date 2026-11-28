@@ -130,9 +130,34 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             'targeting.genders' => ['nullable', 'array'],
             'targeting.geo_locations' => ['nullable', 'array'],
             'targeting.targeting_automation' => ['nullable', 'array'],
+            // Soft rules only — strict *.* integer rules drop dynamic product-id keys.
             'targeting.creative_media_ids' => ['nullable', 'array'],
             'targeting.auto_note' => ['nullable', 'string', 'max:500'],
+            // Top-level alias — more reliable than nested assoc keys alone
+            'creative_media_ids' => ['nullable', 'array'],
         ]);
+
+        // Always take creative picks from raw input (validated nested maps are unreliable).
+        $rawCreative = $request->input('creative_media_ids');
+        if (! is_array($rawCreative)) {
+            $rawCreative = $request->input('targeting.creative_media_ids');
+        }
+        if (is_array($rawCreative)) {
+            $clean = [];
+            foreach ($rawCreative as $productId => $ids) {
+                $pid = (string) (int) $productId;
+                if ($pid === '0' || ! is_array($ids)) {
+                    continue;
+                }
+                $mediaIds = array_values(array_unique(array_filter(array_map('intval', $ids))));
+                if ($mediaIds !== []) {
+                    $clean[$pid] = $mediaIds;
+                }
+            }
+            $data['targeting'] = array_merge($data['targeting'] ?? [], [
+                'creative_media_ids' => $clean,
+            ]);
+        }
 
         try {
             $result = $this->campaigns->updateAdsetPlan($campaign, $adset, $data);

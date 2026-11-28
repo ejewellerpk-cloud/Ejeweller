@@ -83,7 +83,7 @@ class MarketingCampaignResource extends JsonResource
                         'max_cpa' => (float) $a->max_cpa,
                         'margin_share_pct' => (int) $a->margin_share_pct,
                         'budget_reason' => $a->budget_reason,
-                        'targeting' => $a->targeting ?: new \stdClass(),
+                        'targeting' => $this->normalizeAdsetTargeting($a->targeting),
                         'sort_order' => (int) ($a->sort_order ?? 0),
                         'products' => $products->map(fn ($p) => [
                             'id' => $p->id,
@@ -112,5 +112,31 @@ class MarketingCampaignResource extends JsonResource
             'created_at' => optional($this->created_at)->toDateTimeString(),
             'updated_at' => optional($this->updated_at)->toDateTimeString(),
         ];
+    }
+
+    /**
+     * Ensure creative_media_ids keys/values are JSON-safe (string keys, int ids).
+     */
+    private function normalizeAdsetTargeting($targeting): object|array
+    {
+        if (! is_array($targeting) || $targeting === []) {
+            return new \stdClass();
+        }
+
+        if (isset($targeting['creative_media_ids']) && is_array($targeting['creative_media_ids'])) {
+            $clean = [];
+            foreach ($targeting['creative_media_ids'] as $productId => $ids) {
+                if (! is_array($ids)) {
+                    continue;
+                }
+                $nums = array_values(array_unique(array_filter(array_map('intval', $ids))));
+                if ($nums !== []) {
+                    $clean[(string) $productId] = $nums;
+                }
+            }
+            $targeting['creative_media_ids'] = $clean === [] ? new \stdClass() : $clean;
+        }
+
+        return $targeting;
     }
 }

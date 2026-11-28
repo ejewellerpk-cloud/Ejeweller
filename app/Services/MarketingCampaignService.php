@@ -522,7 +522,22 @@ class MarketingCampaignService
                 'budget_reason' => $economics['budget_reason'] ?? $adset->budget_reason,
             ]);
             if (empty($data['targeting'])) {
-                $adset->targeting = $this->autoTargetingForProducts($ordered);
+                // Preserve planner image picks when products change.
+                $keptMedia = data_get($adset->targeting, 'creative_media_ids', []);
+                $auto = $this->autoTargetingForProducts($ordered);
+                if (is_array($keptMedia) && $keptMedia !== []) {
+                    $productIdSet = array_fill_keys(array_map('strval', $ids), true);
+                    $filtered = [];
+                    foreach ($keptMedia as $pid => $mediaIds) {
+                        if (isset($productIdSet[(string) (int) $pid]) && is_array($mediaIds) && $mediaIds !== []) {
+                            $filtered[(string) (int) $pid] = array_values(array_unique(array_map('intval', $mediaIds)));
+                        }
+                    }
+                    if ($filtered !== []) {
+                        $auto['creative_media_ids'] = $filtered;
+                    }
+                }
+                $adset->targeting = $auto;
             }
             if (Schema::hasTable('marketing_campaign_adset_product')) {
                 $sync = [];
@@ -535,10 +550,19 @@ class MarketingCampaignService
 
         $adset->save();
 
+        $fresh = $adset->fresh(['products.media', 'product']);
+
         return [
             'ok' => true,
             'message' => 'Ad set updated.',
-            'adset' => $adset->fresh(['products.media', 'product']),
+            'adset' => [
+                'id' => $fresh->id,
+                'name' => $fresh->name,
+                'targeting' => $fresh->targeting ?: new \stdClass(),
+                'daily_budget' => (float) $fresh->daily_budget,
+                'is_draft' => (bool) ($fresh->is_draft ?? empty($fresh->external_adset_id)),
+                'external_adset_id' => $fresh->external_adset_id,
+            ],
         ];
     }
 
@@ -1791,6 +1815,10 @@ class MarketingCampaignService
         $host = parse_url($base, PHP_URL_HOST) ?: 'ejeweller.pk';
 
         foreach ($drafts as $draft) {
+            // Re-read targeting so planner creative_media_ids are never stale in-memory.
+            $draft->refresh();
+            $draft->load(['products' => fn ($q) => $q->with(['videos', 'media']), 'product']);
+
             $products = $draft->products;
             if ($products->isEmpty() && $draft->product) {
                 $products = collect([$draft->product->loadMissing(['videos', 'media'])]);
@@ -1805,8 +1833,11 @@ class MarketingCampaignService
             if ((float) ($draft->daily_budget ?: 0) < $minMajor) {
                 $draft->update(['daily_budget' => $budgetMajor]);
             }
+            $storedTargeting = is_array($draft->targeting) ? $draft->targeting : [];
             $targeting = $this->normalizeTargetingForMeta(
-                $draft->targeting ?: $this->autoTargetingForProducts($products->all())
+                $storedTargeting !== []
+                    ? $storedTargeting
+                    : $this->autoTargetingForProducts($products->all())
             );
 
             $adSetRes = null;
@@ -2041,6 +2072,22 @@ class MarketingCampaignService
             $targeting['age_max'] = 65;
         } else {
             $targeting['age_max'] = $preferred;
+        }
+
+        // Normalize creative picks: { "productId": [mediaId, ...] } — one Meta ad per media.
+        if (isset($targeting['creative_media_ids']) && is_array($targeting['creative_media_ids'])) {
+            $clean = [];
+            foreach ($targeting['creative_media_ids'] as $productId => $ids) {
+                $pid = (string) (int) $productId;
+                if ($pid === '0' || !is_array($ids)) {
+                    continue;
+                }
+                $mediaIds = array_values(array_unique(array_filter(array_map('intval', $ids))));
+                if ($mediaIds !== []) {
+                    $clean[$pid] = $mediaIds;
+                }
+            }
+            $targeting['creative_media_ids'] = $clean;
         }
 
         return $targeting;
@@ -2304,21 +2351,32 @@ class MarketingCampaignService
 
     /**
      * Media IDs chosen in the planner for this product (empty → default first image).
+     * Each ID becomes a separate Meta ad inside the same ad set.
      *
      * @return list<int|null>
      */
     private function selectedCreativeMediaIdsForProduct(MarketingCampaignAdset $draft, $product): array
     {
-        $map = data_get($draft->targeting, 'creative_media_ids', []);
-        if (!is_array($map)) {
+        $targeting = is_array($draft->targeting) ? $draft->targeting : [];
+        $map = $targeting['creative_media_ids'] ?? [];
+        if (!is_array($map) || $map === []) {
             return [null];
         }
-        $raw = $map[(string) $product->id] ?? $map[$product->id] ?? null;
+
+        $pid = (int) $product->id;
+        $raw = null;
+        foreach ($map as $key => $value) {
+            if ((int) $key === $pid && is_array($value)) {
+                $raw = $value;
+                break;
+            }
+        }
         if (!is_array($raw) || $raw === []) {
             return [null];
         }
         $ids = array_values(array_unique(array_filter(array_map('intval', $raw))));
 
+        // One Meta ad per selected media id (same ad set).
         return $ids !== [] ? $ids : [null];
     }
 
@@ -2332,9 +2390,15 @@ class MarketingCampaignService
         $collection = method_exists($product, 'getMedia') ? $product->getMedia('product') : collect();
         $media = null;
         if ($mediaId) {
-            $media = $collection->firstWhere('id', $mediaId);
-        }
-        if (!$media) {
+            $media = $collection->first(fn ($m) => (int) $m->id === (int) $mediaId);
+            // Do NOT silently fall back to the first gallery image — that made multi-select look broken.
+            if (!$media) {
+                return [
+                    'ok' => false,
+                    'message' => "selected image #{$mediaId} not found on product",
+                ];
+            }
+        } else {
             $media = $collection->first();
         }
         $uploadErrors = [];

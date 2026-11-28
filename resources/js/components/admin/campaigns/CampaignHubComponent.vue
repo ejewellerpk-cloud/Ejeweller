@@ -573,7 +573,7 @@
                                                     <template v-if="a.effective_price">
                                                         · offer {{ formatMoney(a.effective_price) }}
                                                     </template>
-                                                    · {{ selectedCreativeCount(a, p.id) || 'auto' }} img for Meta
+                                                    · {{ selectedCreativeCount(a, p.id) || 1 }} Meta ad{{ selectedCreativeCount(a, p.id) === 1 ? '' : 's' }} (1 per image)
                                                 </span>
                                             </div>
                                             <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
@@ -602,7 +602,7 @@
                                             class="ch-plan-prod-images"
                                         >
                                             <p class="ch-plan-prod-images__label">
-                                                Ad images — tap to select 1 or more
+                                                Ad images — select 1+ (each becomes a separate ad in this ad set)
                                             </p>
                                             <div class="ch-plan-prod-images__grid">
                                                 <button
@@ -2482,19 +2482,23 @@ export default {
                 return;
             }
 
+            const creativeMap = {
+                ...((adset.targeting && adset.targeting.creative_media_ids) || {}),
+                [String(productId)]: next,
+            };
             const targeting = {
                 ...(adset.targeting || {}),
-                creative_media_ids: {
-                    ...((adset.targeting && adset.targeting.creative_media_ids) || {}),
-                    [String(productId)]: next,
-                },
+                creative_media_ids: creativeMap,
             };
 
+            // Optimistic UI
             adset.targeting = { ...targeting };
 
             try {
                 const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${adset.id}`, {
                     targeting,
+                    // Top-level alias — survives nested Laravel validation quirks
+                    creative_media_ids: creativeMap,
                 });
                 const d = res.data?.data || {};
                 if (!d.ok) {
@@ -2502,8 +2506,15 @@ export default {
                     await this.rebuildPlanner(false);
                     return;
                 }
+                // Prefer server targeting so counts stay truthful without full reload races
+                if (d.adset?.targeting) {
+                    adset.targeting = { ...d.adset.targeting };
+                }
                 await this.loadCampaigns();
-                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+                const fresh = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+                if (fresh) {
+                    this.plannerCampaign = fresh;
+                }
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
                 await this.rebuildPlanner(false);
@@ -2531,6 +2542,7 @@ export default {
                     name: this.plannerEditForm.name,
                     daily_budget: Math.max(300, Number(this.plannerEditForm.daily_budget) || 300),
                     targeting,
+                    creative_media_ids: targeting.creative_media_ids || {},
                 });
                 const d = res.data?.data || {};
                 if (!d.ok) {
@@ -2749,8 +2761,17 @@ export default {
             if (!this.plannerCampaign || !this.plannerDrafts.length) return;
             if (!(await this.ensureMetaBillingReady())) return;
             const drafts = [...this.plannerDrafts];
+            const adEstimate = drafts.reduce((sum, a) => {
+                const products = a.products || [];
+                let n = 0;
+                products.forEach((p) => {
+                    const c = this.selectedCreativeCount(a, p.id);
+                    n += c > 0 ? c : 1;
+                });
+                return sum + Math.max(1, n);
+            }, 0);
             const ok = await this.showConfirm(
-                `Push ${drafts.length} draft ad set(s) to Meta as PAUSED?\nEach ad set keeps its products, images, and targeting.\nMinimum daily budget PKR 300 (Meta may require more — we auto-raise).`,
+                `Push ${drafts.length} draft ad set(s) → ~${adEstimate} Meta ad(s) (PAUSED)?\nEach selected product image becomes its own ad inside the same ad set.\nMinimum daily budget PKR 300 (Meta may require more — we auto-raise).`,
                 'Push planned ad sets',
                 { variant: 'meta', confirmLabel: 'Push to Meta' }
             );
