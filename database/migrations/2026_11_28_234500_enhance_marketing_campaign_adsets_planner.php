@@ -26,13 +26,20 @@ return new class extends Migration
         if (!Schema::hasTable('marketing_campaign_adset_product')) {
             Schema::create('marketing_campaign_adset_product', function (Blueprint $table) {
                 $table->id();
-                $table->foreignId('marketing_campaign_adset_id')
-                    ->constrained('marketing_campaign_adsets')
-                    ->cascadeOnDelete();
-                $table->foreignId('product_id')->constrained('products')->cascadeOnDelete();
+                // Short FK names — MySQL identifier limit is 64 chars.
+                $table->unsignedBigInteger('marketing_campaign_adset_id');
+                $table->unsignedBigInteger('product_id');
                 $table->unsignedInteger('sort_order')->default(0);
                 $table->timestamps();
 
+                $table->foreign('marketing_campaign_adset_id', 'mcap_adset_fk')
+                    ->references('id')
+                    ->on('marketing_campaign_adsets')
+                    ->cascadeOnDelete();
+                $table->foreign('product_id', 'mcap_product_fk')
+                    ->references('id')
+                    ->on('products')
+                    ->cascadeOnDelete();
                 $table->unique(['marketing_campaign_adset_id', 'product_id'], 'mcap_adset_product_unique');
             });
         }
