@@ -121,38 +121,6 @@
                 </button>
             </nav>
 
-            <!-- Meta billing readiness -->
-            <aside
-                v-show="!workspaceOpen && metaStatus.checked"
-                class="ch-billing"
-                :class="'is-' + (metaStatus.billingState || 'idle')"
-            >
-                <div class="ch-billing__icon" aria-hidden="true">
-                    <i class="fa-solid fa-credit-card"></i>
-                </div>
-                <div class="ch-billing__copy min-w-0">
-                    <p class="ch-billing__kicker">Meta billing</p>
-                    <p class="ch-billing__title">{{ billingTitle }}</p>
-                    <p class="ch-billing__msg">{{ metaStatus.billingMessage || metaStatus.message }}</p>
-                </div>
-                <div class="ch-billing__actions">
-                    <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="checkMetaStatus(false)">
-                        <i class="fa-solid fa-rotate"></i>
-                        <span>Refresh</span>
-                    </button>
-                    <a
-                        v-if="metaStatus.billingUrl"
-                        class="ch-btn ch-btn--meta ch-btn--sm"
-                        :href="metaStatus.billingUrl"
-                        target="_blank"
-                        rel="noopener"
-                    >
-                        <i class="fa-brands fa-meta"></i>
-                        <span>{{ metaStatus.billingReady ? 'Billing hub' : 'Add payment method' }}</span>
-                    </a>
-                </div>
-            </aside>
-
             <!-- CAMPAIGN EDITOR (full section, not modal) -->
             <section v-if="editorOpen" class="ch-panel ch-editor" aria-labelledby="campaign-editor-title">
                 <form class="ch-editor__form" @submit.prevent="saveCampaign">
@@ -3026,71 +2994,6 @@ export default {
     color: #9a3412;
 }
 .ch-meta-pill.is-warn .ch-meta-pill__dot { background: #ea580c; }
-
-.ch-billing {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.85rem 1rem;
-    margin: 0 0 1rem;
-    padding: 0.9rem 1.05rem;
-    border-radius: 14px;
-    border: 1px solid var(--ch-line);
-    background: #fff;
-}
-.ch-billing__icon {
-    width: 2.4rem;
-    height: 2.4rem;
-    border-radius: 12px;
-    display: grid;
-    place-items: center;
-    background: #f1f5f9;
-    color: #334155;
-    flex-shrink: 0;
-}
-.ch-billing.is-ready .ch-billing__icon { background: #ecfdf5; color: #0f766e; }
-.ch-billing.is-payment_required .ch-billing__icon,
-.ch-billing.is-unsettled .ch-billing__icon,
-.ch-billing.is-account_blocked .ch-billing__icon { background: #fff7ed; color: #c2410c; }
-.ch-billing.is-error .ch-billing__icon,
-.ch-billing.is-not_configured .ch-billing__icon { background: #fef2f2; color: #b91c1c; }
-.ch-billing__kicker {
-    margin: 0;
-    font-size: 0.68rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #64748b;
-}
-.ch-billing__title {
-    margin: 0.1rem 0 0;
-    font-size: 0.95rem;
-    font-weight: 700;
-    color: var(--ch-ink);
-}
-.ch-billing__msg {
-    margin: 0.2rem 0 0;
-    font-size: 0.8rem;
-    line-height: 1.45;
-    color: #64748b;
-}
-.ch-billing__copy { flex: 1 1 220px; }
-.ch-billing__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-    margin-left: auto;
-}
-.ch-billing.is-ready {
-    border-color: #a7f3d0;
-    background: linear-gradient(180deg, #f0fdf9 0%, #fff 70%);
-}
-.ch-billing.is-payment_required,
-.ch-billing.is-unsettled,
-.ch-billing.is-account_blocked {
-    border-color: #fdba74;
-    background: linear-gradient(180deg, #fff7ed 0%, #fff 75%);
-}
 
 .ch-campaign-grid {
     display: grid;
