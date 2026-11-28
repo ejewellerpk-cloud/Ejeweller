@@ -51,7 +51,18 @@ Route::prefix('payment')->name('payment.')->middleware(['installed'])->group(fun
     Route::get('/successful/{order}', [PaymentController::class, 'successful'])->name('successful');
 });
 
-Route::get('/manifest.json',[ManifestController::class, 'show'])->middleware(['installed'])->name('laravelpwa.manifest');
+// Prefer public/manifest.json (static). This route is a fallback when the file is missing.
+Route::get('/manifest.json', [ManifestController::class, 'show'])
+    ->middleware(['installed'])
+    ->withoutMiddleware([
+        \Illuminate\Cookie\Middleware\EncryptCookies::class,
+        \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
+        \App\Http\Middleware\ActiveUserTracker::class,
+    ])
+    ->name('laravelpwa.manifest');
 Route::get('/sitemap.xml', [SitemapController::class, 'index'])->middleware(['installed'])->name('sitemap');
 Route::get('/feeds/meta-catalog.csv', [MetaCatalogFeedController::class, 'csv'])
     ->middleware(['installed'])

@@ -18,6 +18,11 @@ class ActiveUserTracker
      */
     public function handle(Request $request, Closure $next)
     {
+        // Skip noise on static-ish assets that must stay fast under load.
+        if ($request->is('manifest.json', 'sw.js', 'service-worker.js')) {
+            return $next($request);
+        }
+
         $response = $next($request);
 
         if (Auth::check()) {

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Http\Requests\PWARequest;
 use App\Libraries\QueryExceptionLibrary;
+use App\Support\PwaManifest;
 use Exception;
 use Illuminate\Support\Facades\Log;
 use Dipokhalder\EnvEditor\EnvEditor;
@@ -156,6 +157,13 @@ class PWAService
                         'D_2048x2732' =>  $splash->getUrl('D_2048x2732')
                     ]);
                 }
+            }
+
+            // Refresh static public/manifest.json for nginx (avoids PHP 504 under load).
+            try {
+                PwaManifest::writeStaticFile();
+            } catch (Exception $e) {
+                Log::info('PWA manifest write failed: ' . $e->getMessage());
             }
 
             return $pwa;
