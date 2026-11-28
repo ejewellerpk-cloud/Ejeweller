@@ -764,6 +764,62 @@ class MarketingCampaignService
     }
 
     /**
+     * Pages the Marketing token can manage (for picking a Page ID that can run ads).
+     */
+    public function listMetaPages(): array
+    {
+        [$token] = $this->metaCredentials();
+        if (!$token) {
+            return [
+                'ok' => false,
+                'message' => 'Save Meta Marketing API Token first.',
+                'pages' => [],
+            ];
+        }
+
+        $response = Http::get('https://graph.facebook.com/v21.0/me/accounts', [
+            'access_token' => $token,
+            'fields' => 'id,name,tasks,access_token',
+            'limit' => 50,
+        ]);
+
+        if (!$response->successful()) {
+            return [
+                'ok' => false,
+                'message' => 'Could not list Pages: ' . $this->formatMetaError($response),
+                'pages' => [],
+                'hint' => 'Token needs pages_show_list / pages_manage_ads (or a System User assigned to the Page with Advertise access).',
+            ];
+        }
+
+        $configured = preg_replace('/\D+/', '', (string) (Settings::group('site')->get('site_meta_page_id') ?: '')) ?: null;
+        $pages = [];
+        foreach ($response->json('data') ?? [] as $row) {
+            $tasks = $row['tasks'] ?? [];
+            $pages[] = [
+                'id' => (string) ($row['id'] ?? ''),
+                'name' => $row['name'] ?? '',
+                'tasks' => $tasks,
+                'can_advertise' => in_array('ADVERTISE', $tasks, true) || in_array('MANAGE', $tasks, true),
+                'is_configured' => $configured && $configured === (string) ($row['id'] ?? ''),
+            ];
+        }
+
+        $configuredOk = $configured && collect($pages)->contains(fn ($p) => $p['id'] === $configured && ($p['can_advertise'] ?? false));
+
+        return [
+            'ok' => true,
+            'configured_page_id' => $configured,
+            'configured_can_advertise' => $configuredOk,
+            'pages' => $pages,
+            'message' => count($pages)
+                ? ('Token can see ' . count($pages) . ' Page(s). Pick one with Advertise access.')
+                : 'Token sees no Pages. Assign the Page to this Business / System User with Advertise permission.',
+            'hint' => 'Error 1487202 means the token/ad account cannot create ads for the saved Page ID. In Meta Business Suite → Settings → Pages → assign people/system users → Advertise (or Full control), and link the Page to your ad account.',
+        ];
+    }
+
+    /**
      * List recent campaigns on the configured Meta ad account (includes PAUSED/Off).
      */
     public function listMetaCampaigns(int $limit = 25): array

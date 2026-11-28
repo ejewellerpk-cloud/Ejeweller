@@ -60,11 +60,32 @@
 
                     <div class="form-col-12 sm:form-col-6">
                         <label class="db-field-title" for="site_meta_page_id">
-                            Meta Page ID (optional)
+                            Meta Page ID
                         </label>
                         <input v-model="form.site_meta_page_id" type="text" id="site_meta_page_id"
                             class="db-field-control" placeholder="123456789012345" />
-                        <small class="text-gray-500">Needed to auto-create ads from product images when you Push to Meta</small>
+                        <small class="text-gray-500">Must be a Page your Marketing token can Advertise on. Error 1487202 = Page ads permission missing.</small>
+                        <div class="mt-2 flex flex-wrap gap-2">
+                            <button type="button" class="db-btn border text-sm" @click="loadMetaPages">
+                                Load Pages from token
+                            </button>
+                        </div>
+                        <ul v-if="metaPages.length" class="mt-2 space-y-1 text-sm">
+                            <li
+                                v-for="p in metaPages"
+                                :key="p.id"
+                                class="flex flex-wrap items-center gap-2 rounded border px-2 py-1"
+                                :class="p.can_advertise ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'"
+                            >
+                                <button type="button" class="text-primary underline" @click="selectMetaPage(p)">
+                                    Use
+                                </button>
+                                <strong>{{ p.name }}</strong>
+                                <code>{{ p.id }}</code>
+                                <span>{{ p.can_advertise ? 'Can advertise' : 'No Advertise task' }}</span>
+                            </li>
+                        </ul>
+                        <p v-if="metaPagesHint" class="mt-2 text-xs text-gray-600">{{ metaPagesHint }}</p>
                     </div>
 
                     <div class="form-col-12 sm:form-col-6">
@@ -157,6 +178,8 @@ export default {
             },
             metaStatusOk: false,
             metaStatusMessage: "",
+            metaPages: [],
+            metaPagesHint: "",
         }
     },
     mounted() {
@@ -243,6 +266,34 @@ export default {
             } finally {
                 this.loading.isActive = false;
             }
+        },
+        async loadMetaPages() {
+            try {
+                this.loading.isActive = true;
+                const res = await axios.get("admin/campaigns/meta/pages");
+                const data = res.data?.data || {};
+                this.metaPages = data.pages || [];
+                this.metaPagesHint = data.hint || data.message || "";
+                if (data.ok) {
+                    alertService.success(data.message || "Pages loaded");
+                } else {
+                    alertService.error(data.message || "Could not load Pages");
+                }
+            } catch (err) {
+                this.metaPages = [];
+                this.metaPagesHint = err.response?.data?.data?.hint
+                    || err.response?.data?.data?.message
+                    || err.response?.data?.message
+                    || err.message;
+                alertService.error(this.metaPagesHint);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        selectMetaPage(page) {
+            if (!page?.id) return;
+            this.form.site_meta_page_id = page.id;
+            alertService.success(`Selected Page: ${page.name} (${page.id}). Save settings, then Push Ads again.`);
         },
     }
 }
