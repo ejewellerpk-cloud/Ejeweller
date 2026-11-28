@@ -401,6 +401,14 @@
                                 v-if="isMetaChannel(c.channel) && c.external_campaign_id"
                                 type="button"
                                 class="ch-btn ch-btn--primary"
+                                @click="attachMetaAds(c)"
+                            >
+                                Push Ads
+                            </button>
+                            <button
+                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                type="button"
+                                class="ch-btn ch-btn--soft"
                                 @click="openInAdsManager(c)"
                             >
                                 Ads Manager
@@ -479,6 +487,14 @@
                                             v-if="isMetaChannel(c.channel) && c.external_campaign_id"
                                             type="button"
                                             class="ch-btn ch-btn--primary ch-btn--sm"
+                                            @click="attachMetaAds(c)"
+                                        >
+                                            Push Ads
+                                        </button>
+                                        <button
+                                            v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
                                             @click="openInAdsManager(c)"
                                         >
                                             Ads Manager
@@ -1413,8 +1429,8 @@ export default {
         },
         async pushToMeta(c) {
             if (c.external_campaign_id) {
-                if (confirm('Already linked to Meta ID ' + c.external_campaign_id + '.\n\nOpen Ads Manager? (Clear Delivery filters — campaign is Off/Paused.)')) {
-                    this.openInAdsManager(c);
+                if (confirm('Campaign already on Meta.\n\nUse Push Ads to create product ads under it now?')) {
+                    await this.attachMetaAds(c);
                 }
                 return;
             }
@@ -1435,6 +1451,34 @@ export default {
                     }
                 } else {
                     alertService.error(d.message || res.data?.message || 'Push failed');
+                }
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async attachMetaAds(c) {
+            const productCount = (c.products || []).length;
+            if (!productCount) {
+                alertService.error('Pehle campaign Edit karke products link karo, Save, phir Push Ads.');
+                return;
+            }
+            if (!confirm(`Create PAUSED product ad(s) under Meta campaign "${c.name}"?\n\nProducts: ${productCount}\nMake sure Meta Page ID is saved in Facebook CAPI settings.`)) {
+                return;
+            }
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(`admin/campaigns/${c.id}/attach-meta-ads`);
+                const d = res.data?.data || {};
+                if (d.ok) {
+                    alertService.success(d.message || 'Ads created on Meta');
+                    await this.loadCampaigns();
+                    if (d.ads_manager_url && confirm(`${d.message}\n\nOpen Ads Manager → Ads tab?`)) {
+                        window.open(d.ads_manager_url, '_blank', 'noopener');
+                    }
+                } else {
+                    alertService.error(d.message || res.data?.message || 'Push Ads failed');
                 }
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);

@@ -528,11 +528,16 @@ class MarketingCampaignService
         }
 
         if (!empty($campaign->external_campaign_id)) {
+            [, $accountId] = $this->metaCredentials();
+
             return [
-                'ok' => true,
+                'ok' => false,
                 'already_exists' => true,
                 'external_campaign_id' => $campaign->external_campaign_id,
-                'message' => 'Already linked to Meta campaign ID ' . $campaign->external_campaign_id,
+                'message' => 'Campaign already pushed to Meta (ID ' . $campaign->external_campaign_id . '). Use “Push Ads” to add product ads under this campaign, or open Ads Manager.',
+                'ads_manager_url' => $accountId
+                    ? $this->adsManagerCampaignUrl($accountId, (string) $campaign->external_campaign_id)
+                    : null,
             ];
         }
 
@@ -623,6 +628,85 @@ class MarketingCampaignService
             'message' => $message,
             'ads_manager_url' => $adsManagerUrl,
             'hint' => 'Ads Manager → Filters → Delivery: include Off/Paused. Or open the deep link with this campaign pre-selected.',
+        ];
+    }
+
+    /**
+     * Attach PAUSED ad set + product ads to an already-pushed Meta campaign.
+     * Use after Page ID / products are set (first push only creates the campaign shell).
+     */
+    public function attachAdsToMeta(MarketingCampaign $campaign): array
+    {
+        if (!in_array($campaign->channel, ['meta', 'facebook', 'instagram'], true)) {
+            return [
+                'ok' => false,
+                'message' => 'Only Meta channel campaigns can receive Meta ads.',
+            ];
+        }
+
+        if (empty($campaign->external_campaign_id)) {
+            return [
+                'ok' => false,
+                'message' => 'Push the campaign to Meta first, then use Push Ads.',
+            ];
+        }
+
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return [
+                'ok' => false,
+                'message' => 'Save Meta Ad Account ID and Marketing API Token in Facebook CAPI settings first.',
+            ];
+        }
+
+        $pageId = $this->resolveMetaPageId($token);
+        if (!$pageId) {
+            return [
+                'ok' => false,
+                'message' => 'Save Meta Page ID in Facebook CAPI settings first (needed for ad creatives).',
+            ];
+        }
+
+        $campaign->load(['products' => fn ($q) => $q->with(['videos', 'media'])]);
+        if ($campaign->products->isEmpty()) {
+            return [
+                'ok' => false,
+                'message' => 'Link at least one product (with image) on this campaign, Save, then Push Ads.',
+            ];
+        }
+
+        $mediaSummary = $this->attachMetaCreativesFromProducts(
+            $token,
+            $accountId,
+            (string) $campaign->external_campaign_id,
+            $campaign,
+            $campaign->products
+        );
+
+        $adsCreated = (int) ($mediaSummary['ads_created'] ?? 0);
+        $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, (string) $campaign->external_campaign_id);
+
+        if ($adsCreated < 1) {
+            return [
+                'ok' => false,
+                'external_campaign_id' => $campaign->external_campaign_id,
+                'media' => $mediaSummary,
+                'ads_manager_url' => $adsManagerUrl,
+                'message' => $mediaSummary['message'] ?? 'Could not create ads on Meta.',
+            ];
+        }
+
+        $campaign->update([
+            'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '') . 'Attached ' . $adsCreated . ' Meta ad(s) (PAUSED).'),
+        ]);
+
+        return [
+            'ok' => true,
+            'external_campaign_id' => $campaign->external_campaign_id,
+            'ads_created' => $adsCreated,
+            'media' => $mediaSummary,
+            'ads_manager_url' => $adsManagerUrl,
+            'message' => "Created {$adsCreated} PAUSED ad(s) under your Meta campaign. Open Ads Manager → Ads tab (clear Off filters), review, then turn On.",
         ];
     }
 

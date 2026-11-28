@@ -953,6 +953,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::match(['put', 'patch', 'post'], '/{campaign}', [MarketingCampaignController::class, 'update']);
         Route::delete('/{campaign}', [MarketingCampaignController::class, 'destroy']);
         Route::post('/{campaign}/push-meta', [MarketingCampaignController::class, 'pushToMeta']);
+        Route::post('/{campaign}/attach-meta-ads', [MarketingCampaignController::class, 'attachMetaAds']);
         Route::get('/{campaign}/verify-meta', [MarketingCampaignController::class, 'verifyMeta']);
         Route::post('/{campaign}/spends', [MarketingCampaignController::class, 'addSpend']);
         Route::delete('/spends/{spend}', [MarketingCampaignController::class, 'deleteSpend']);
