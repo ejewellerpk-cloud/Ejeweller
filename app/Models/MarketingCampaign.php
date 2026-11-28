@@ -45,6 +45,11 @@ class MarketingCampaign extends Model
         return $this->hasMany(MarketingCampaignSpend::class, 'marketing_campaign_id');
     }
 
+    public function adsets(): HasMany
+    {
+        return $this->hasMany(MarketingCampaignAdset::class, 'marketing_campaign_id');
+    }
+
     public function products(): BelongsToMany
     {
         return $this->belongsToMany(Product::class, 'marketing_campaign_product')

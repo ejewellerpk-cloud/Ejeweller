@@ -6,6 +6,7 @@ use App\Http\Requests\MarketingCampaignRequest;
 use App\Http\Requests\PaginateRequest;
 use App\Http\Resources\MarketingCampaignResource;
 use App\Models\MarketingCampaign;
+use App\Models\MarketingCampaignAdset;
 use App\Models\MarketingCampaignSpend;
 use App\Models\Product;
 use App\Services\CartRecoveryService;
@@ -334,6 +335,40 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
     {
         try {
             $result = $this->campaigns->attachAdsToMeta($campaign);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function setAdsetStatus(Request $request, MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    {
+        $data = $request->validate([
+            'status' => ['required', 'string', 'in:ACTIVE,PAUSED,active,paused'],
+        ]);
+
+        try {
+            $result = $this->campaigns->setAdsetStatus($campaign, $adset, $data['status']);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function syncAdsets(MarketingCampaign $campaign)
+    {
+        try {
+            $result = $this->campaigns->syncCampaignAdsets($campaign);
 
             return response([
                 'status' => (bool) ($result['ok'] ?? false),

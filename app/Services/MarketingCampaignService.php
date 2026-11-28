@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Analytics\Models\AnalyticsSite;
 use App\Analytics\Support\AnalyticsSchema;
 use App\Http\Requests\PaginateRequest;
+use App\Libraries\AppLibrary;
 use App\Models\MarketingCampaign;
+use App\Models\MarketingCampaignAdset;
 use App\Models\MarketingCampaignSpend;
 use App\Models\Product;
 use App\Models\User;
@@ -40,7 +42,10 @@ class MarketingCampaignService
             : 'desc';
 
         return MarketingCampaign::query()
-            ->with(['products' => fn ($q) => $q->with(['videos', 'media'])])
+            ->with([
+                'products' => fn ($q) => $q->with(['videos', 'media']),
+                'adsets' => fn ($q) => $q->with('product:id,name,slug,sku')->orderByDesc('id'),
+            ])
             ->withSum(['spends as total_spend'], 'spend')
             ->where(function ($query) use ($requests) {
                 foreach ($requests as $key => $value) {
@@ -83,6 +88,7 @@ class MarketingCampaignService
         return $campaign->load([
             'spends' => fn ($q) => $q->orderByDesc('spend_date'),
             'products' => fn ($q) => $q->with(['videos', 'media']),
+            'adsets' => fn ($q) => $q->with('product:id,name,slug,sku')->orderByDesc('id'),
         ])->loadSum(['spends as total_spend'], 'spend');
     }
 
@@ -1213,7 +1219,8 @@ class MarketingCampaignService
     }
 
     /**
-     * Create PAUSED ad set + link ads from selected product cover images.
+     * Create one PAUSED Meta ad set (+ ad) per product with margin-safe daily budget.
+     * Re-push creates additional ad sets so winners can stay ACTIVE while others stay PAUSED.
      */
     private function attachMetaCreativesFromProducts(
         string $token,
@@ -1231,6 +1238,13 @@ class MarketingCampaignService
             ];
         }
 
+        if (!Schema::hasTable('marketing_campaign_adsets')) {
+            return [
+                'ads_created' => 0,
+                'message' => 'Run php artisan migrate --force to enable margin-safe ad sets.',
+            ];
+        }
+
         $pageId = $pageId ?: $this->resolveMetaPageId($token);
         if (!$pageId) {
             return [
@@ -1239,10 +1253,6 @@ class MarketingCampaignService
             ];
         }
 
-        $dailyBudget = (float) ($campaign->daily_budget ?: 500);
-        // Meta expects budget in the account's smallest currency unit (e.g. cents).
-        $budgetMinor = max(100, (int) round($dailyBudget * 100));
-
         $metaObjective = $knownObjective ?: null;
         if (!$metaObjective) {
             $remoteCampaign = $this->fetchMetaCampaignById($token, $metaCampaignId);
@@ -1250,91 +1260,83 @@ class MarketingCampaignService
         }
         $pixelId = $this->resolveMetaPixelId();
 
-        $targeting = [
-            'geo_locations' => ['countries' => ['PK']],
-            'age_min' => 18,
-            'targeting_automation' => ['advantage_audience' => 1],
-        ];
-
-        $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
-            'access_token' => $token,
-            'name' => $campaign->name . ' — Ad set',
-            'campaign_id' => $metaCampaignId,
-            'daily_budget' => $budgetMinor,
-            'billing_event' => 'IMPRESSIONS',
-            'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
-            'status' => 'PAUSED',
-            'targeting' => json_encode($targeting),
-        ], $pixelId);
-
-        $adSetRes = null;
-        $attemptErrors = [];
-        foreach ($attempts as $attempt) {
-            $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $attempt);
-            if ($adSetRes->successful()) {
-                break;
-            }
-            $attemptErrors[] = [
-                'optimization_goal' => $attempt['optimization_goal'] ?? null,
-                'destination_type' => $attempt['destination_type'] ?? null,
-                'has_pixel' => isset($attempt['promoted_object']),
-                'error' => $this->formatMetaError($adSetRes),
-                'subcode' => $adSetRes->json('error.error_subcode'),
-            ];
-            // Billing / payment blocks every further Graph write — stop retrying.
-            if ($this->isMetaBillingError($adSetRes)) {
-                break;
-            }
-        }
-
-        if (!$adSetRes || !$adSetRes->successful()) {
-            $last = $attemptErrors[array_key_last($attemptErrors)]['error'] ?? 'Unknown Meta ad set error';
-            if ($adSetRes && $this->isMetaBillingError($adSetRes)) {
-                return [
-                    'ads_created' => 0,
-                    'billing_required' => true,
-                    'message' => 'Meta blocked ad set creation: this ad account has no valid payment method. '
-                        . 'Open Ads Manager → Billing & payments and add a card, then try Push Ads again.',
-                    'meta_error' => $adSetRes->json('error'),
-                    'attempts' => $attemptErrors,
-                    'meta_objective' => $metaObjective,
-                    'pixel_id' => $pixelId,
-                ];
-            }
-            $hint = $pixelId
-                ? ''
-                : ' Tip: save Facebook Pixel ID in Facebook CAPI settings — Sales ads usually need a pixel for OFFSITE_CONVERSIONS.';
-
-            return [
-                'ads_created' => 0,
-                'message' => 'Ad set failed: ' . $last . $hint,
-                'meta_error' => $adSetRes?->json('error'),
-                'attempts' => $attemptErrors,
-                'meta_objective' => $metaObjective,
-                'pixel_id' => $pixelId,
-            ];
-        }
-
-        $adSetId = (string) ($adSetRes->json('id') ?? '');
-        if ($adSetId === '') {
-            return [
-                'ads_created' => 0,
-                'message' => 'Campaign created but Meta returned no ad set id.',
-            ];
-        }
-
         $created = 0;
         $errors = [];
         $billingBlocked = false;
+        $skippedMargin = 0;
+        $adsetRows = [];
         $base = rtrim((string) config('app.url'), '/');
         if (Str::startsWith($base, 'http://')) {
             $base = 'https://' . substr($base, 7);
         }
-
         $captionUrl = $base;
         $host = parse_url($base, PHP_URL_HOST) ?: 'ejeweller.pk';
+        $campaignCap = (float) ($campaign->daily_budget ?: 0);
 
         foreach ($products->take(5) as $product) {
+            $economics = $this->computeProductAdEconomics($product, $campaignCap);
+            if (!($economics['ok'] ?? false)) {
+                $skippedMargin++;
+                $errors[] = $product->name . ': ' . ($economics['message'] ?? 'margin too low for safe ads');
+                continue;
+            }
+
+            $budgetMinor = (int) $economics['daily_budget_minor'];
+            $adsetName = $this->sanitizeMetaAdText(
+                $campaign->name . ' · ' . $product->name . ' · v' . (MarketingCampaignAdset::query()
+                    ->where('marketing_campaign_id', $campaign->id)
+                    ->where('product_id', $product->id)
+                    ->count() + 1),
+                100
+            );
+
+            $targeting = [
+                'geo_locations' => ['countries' => ['PK']],
+                'age_min' => 18,
+                'targeting_automation' => ['advantage_audience' => 1],
+            ];
+
+            $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
+                'access_token' => $token,
+                'name' => $adsetName,
+                'campaign_id' => $metaCampaignId,
+                'daily_budget' => $budgetMinor,
+                'billing_event' => 'IMPRESSIONS',
+                'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
+                'status' => 'PAUSED',
+                'targeting' => json_encode($targeting),
+            ], $pixelId);
+
+            $adSetRes = null;
+            $attemptErrors = [];
+            foreach ($attempts as $attempt) {
+                $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $attempt);
+                if ($adSetRes->successful()) {
+                    break;
+                }
+                $attemptErrors[] = $this->formatMetaError($adSetRes);
+                if ($this->isMetaBillingError($adSetRes)) {
+                    $billingBlocked = true;
+                    break;
+                }
+            }
+
+            if ($billingBlocked) {
+                $errors[] = $product->name . ': ' . ($attemptErrors[0] ?? 'billing required');
+                break;
+            }
+
+            if (!$adSetRes || !$adSetRes->successful()) {
+                $errors[] = $product->name . ': ad set — ' . ($attemptErrors[0] ?? 'failed');
+                continue;
+            }
+
+            $adSetId = (string) ($adSetRes->json('id') ?? '');
+            if ($adSetId === '') {
+                $errors[] = $product->name . ': Meta returned no ad set id';
+                continue;
+            }
+
             $link = $base . '/product/' . ltrim((string) $product->slug, '/');
             if ($campaign->utm_query) {
                 $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
@@ -1381,8 +1383,7 @@ class MarketingCampaignService
             }
 
             if (!$creativeId) {
-                $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'creative failed')
-                    . (!empty($imagePayload['image_hash']) ? ' [hash=' . $imagePayload['image_hash'] . ']' : '');
+                $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'creative failed');
                 continue;
             }
 
@@ -1403,20 +1404,45 @@ class MarketingCampaignService
                 continue;
             }
 
+            $adId = (string) ($adRes->json('id') ?? '');
+            $row = MarketingCampaignAdset::query()->create([
+                'marketing_campaign_id' => $campaign->id,
+                'product_id' => $product->id,
+                'name' => $adsetName,
+                'external_adset_id' => $adSetId,
+                'external_ad_id' => $adId ?: null,
+                'external_creative_id' => $creativeId,
+                'status' => 'PAUSED',
+                'meta_effective_status' => 'PAUSED',
+                'daily_budget' => $economics['daily_budget'],
+                'selling_price' => $economics['selling_price'],
+                'discount_percent' => $economics['discount_percent'],
+                'effective_price' => $economics['effective_price'],
+                'buying_price' => $economics['buying_price'],
+                'shipping_cost' => $economics['shipping_cost'],
+                'margin' => $economics['margin'],
+                'max_cpa' => $economics['max_cpa'],
+                'margin_share_pct' => $economics['margin_share_pct'],
+                'budget_reason' => $economics['budget_reason'],
+                'last_synced_at' => now(),
+            ]);
+            $adsetRows[] = $row->id;
             $created++;
         }
 
         $videoHint = $products->sum(fn ($p) => $p->videos->count());
         if ($billingBlocked && $created === 0) {
             $message = 'Meta blocked ad creation: this ad account has no valid payment method. '
-                . 'Open Ads Manager → Billing & payments and add a card/payment method, then try Push Ads again. '
-                . '(Creatives are fine — billing is required even for PAUSED ads.)';
+                . 'Open Ads Manager → Billing & payments and add a card/payment method, then try Push Ads again.';
         } else {
             $message = $created > 0
-                ? "Attached {$created} product image ad(s)."
+                ? "Created {$created} margin-safe ad set(s) (PAUSED). Enable winners from the campaign list; pause the rest."
                 : 'Could not attach product creatives.';
+            if ($skippedMargin > 0) {
+                $message .= " Skipped {$skippedMargin} product(s) — margin too low after discount/cost (loss protection).";
+            }
             if ($videoHint > 0 && !$billingBlocked) {
-                $message .= " {$videoHint} product video(s) are linked in-store — upload those in Ads Manager if you want video ads (Meta requires hosted video assets).";
+                $message .= " {$videoHint} product video(s) are linked in-store — upload those in Ads Manager if you want video ads.";
             }
             if ($errors) {
                 $message .= ' Issues: ' . implode('; ', array_slice($errors, 0, 3));
@@ -1425,11 +1451,250 @@ class MarketingCampaignService
 
         return [
             'ads_created' => $created,
-            'adset_id' => $adSetId,
+            'adset_ids' => $adsetRows,
             'page_id' => $pageId,
             'errors' => $errors,
             'billing_required' => $billingBlocked,
+            'skipped_margin' => $skippedMargin,
+            'meta_objective' => $metaObjective,
+            'pixel_id' => $pixelId,
             'message' => $message,
+        ];
+    }
+
+    /**
+     * Margin-safe daily budget from product price, discount %, buying cost, shipping.
+     * Caps ad spend so admin does not lose money on ads vs product margin.
+     */
+    public function computeProductAdEconomics($product, float $campaignDailyCap = 0): array
+    {
+        $selling = (float) ($product->selling_price ?? 0);
+        $discountPct = (float) ($product->discount ?? 0);
+        $effective = AppLibrary::productOfferPrice(
+            $selling,
+            $discountPct,
+            $product->offer_start_date ?? null,
+            $product->offer_end_date ?? null
+        );
+        $buying = (float) ($product->buying_price ?? 0);
+        if ($buying <= 0 && $effective > 0) {
+            // Missing COGS → assume 50% cost so we still protect margin.
+            $buying = round($effective * 0.5, 2);
+            $costAssumed = true;
+        } else {
+            $costAssumed = false;
+        }
+
+        $shippingRaw = $product->shipping_cost ?? 0;
+        $shipping = is_numeric($shippingRaw) ? (float) $shippingRaw : 0.0;
+        $margin = round($effective - $buying - $shipping, 2);
+        $sharePct = 35; // max % of margin allowed as CPA
+        $maxCpa = round(max(0, $margin) * ($sharePct / 100), 2);
+
+        if ($effective <= 0) {
+            return ['ok' => false, 'message' => 'selling price missing'];
+        }
+        if ($margin < 50) {
+            return [
+                'ok' => false,
+                'message' => 'margin after discount/cost is PKR ' . number_format($margin, 0)
+                    . ' — too low for safe ads (need ≥ 50). Update buying price / discount.',
+                'margin' => $margin,
+                'effective_price' => $effective,
+            ];
+        }
+        if ($maxCpa < 20) {
+            return [
+                'ok' => false,
+                'message' => 'max CPA (35% of margin) is too small for Meta ads',
+                'margin' => $margin,
+                'max_cpa' => $maxCpa,
+            ];
+        }
+
+        // Daily budget ≈ up to ~3 conversions of risk, never above campaign cap or 2× margin.
+        $suggested = round(min(max($maxCpa * 2, 100), $margin * 2, $maxCpa * 3), 2);
+        if ($campaignDailyCap > 0) {
+            $suggested = min($suggested, $campaignDailyCap);
+        }
+        $suggested = max(100, $suggested);
+
+        $reason = sprintf(
+            'Price %s − discount %s%% = %s; cost %s%s + ship %s → margin %s. Max CPA %s%% = %s. Daily budget %s (PAUSED).',
+            number_format($selling, 0),
+            number_format($discountPct, 1),
+            number_format($effective, 0),
+            number_format($buying, 0),
+            $costAssumed ? ' (assumed 50%)' : '',
+            number_format($shipping, 0),
+            number_format($margin, 0),
+            $sharePct,
+            number_format($maxCpa, 0),
+            number_format($suggested, 0)
+        );
+
+        return [
+            'ok' => true,
+            'selling_price' => $selling,
+            'discount_percent' => $discountPct,
+            'effective_price' => $effective,
+            'buying_price' => $buying,
+            'shipping_cost' => $shipping,
+            'margin' => $margin,
+            'max_cpa' => $maxCpa,
+            'margin_share_pct' => $sharePct,
+            'daily_budget' => $suggested,
+            'daily_budget_minor' => max(100, (int) round($suggested * 100)),
+            'budget_reason' => $reason,
+            'cost_assumed' => $costAssumed,
+        ];
+    }
+
+    /**
+     * Enable or pause a stored Meta ad set. Enabling one pauses sibling ad sets for the same product.
+     */
+    public function setAdsetStatus(MarketingCampaign $campaign, MarketingCampaignAdset $adset, string $status): array
+    {
+        $status = strtoupper($status) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
+        if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
+            return ['ok' => false, 'message' => 'Ad set does not belong to this campaign.'];
+        }
+        if (!$adset->external_adset_id) {
+            return ['ok' => false, 'message' => 'Ad set has no Meta id — Push Ads first.'];
+        }
+
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return ['ok' => false, 'message' => 'Meta credentials missing.'];
+        }
+
+        if ($status === 'ACTIVE') {
+            $billing = $this->inspectMetaBilling($token, $accountId);
+            if (($billing['state'] ?? '') === 'payment_required' || ($billing['state'] ?? '') === 'unsettled') {
+                return [
+                    'ok' => false,
+                    'billing_required' => true,
+                    'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
+                    'message' => $billing['message'] ?? 'Add a payment method before enabling ad sets.',
+                ];
+            }
+        }
+
+        $res = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$adset->external_adset_id}", [
+            'access_token' => $token,
+            'status' => $status,
+        ]);
+        if (!$res->successful()) {
+            $adset->update(['last_error' => $this->formatMetaError($res)]);
+
+            return [
+                'ok' => false,
+                'billing_required' => $this->isMetaBillingError($res),
+                'billing_url' => $this->isMetaBillingError($res) ? $this->metaBillingUrl($accountId) : null,
+                'message' => $this->formatMetaError($res),
+            ];
+        }
+
+        if ($adset->external_ad_id) {
+            $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$adset->external_ad_id}", [
+                'access_token' => $token,
+                'status' => $status,
+            ]);
+        }
+
+        $adset->update([
+            'status' => $status,
+            'meta_effective_status' => $status,
+            'last_error' => null,
+            'last_synced_at' => now(),
+        ]);
+
+        $pausedSiblings = 0;
+        if ($status === 'ACTIVE' && $adset->product_id) {
+            $siblings = MarketingCampaignAdset::query()
+                ->where('marketing_campaign_id', $campaign->id)
+                ->where('product_id', $adset->product_id)
+                ->where('id', '!=', $adset->id)
+                ->where('status', 'ACTIVE')
+                ->get();
+            foreach ($siblings as $sib) {
+                if (!$sib->external_adset_id) {
+                    continue;
+                }
+                $pause = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$sib->external_adset_id}", [
+                    'access_token' => $token,
+                    'status' => 'PAUSED',
+                ]);
+                if ($pause->successful()) {
+                    if ($sib->external_ad_id) {
+                        $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$sib->external_ad_id}", [
+                            'access_token' => $token,
+                            'status' => 'PAUSED',
+                        ]);
+                    }
+                    $sib->update([
+                        'status' => 'PAUSED',
+                        'meta_effective_status' => 'PAUSED',
+                        'last_synced_at' => now(),
+                    ]);
+                    $pausedSiblings++;
+                }
+            }
+        }
+
+        return [
+            'ok' => true,
+            'status' => $status,
+            'paused_siblings' => $pausedSiblings,
+            'message' => $status === 'ACTIVE'
+                ? ('Ad set enabled.' . ($pausedSiblings ? " Paused {$pausedSiblings} other version(s) for this product." : ''))
+                : 'Ad set paused.',
+            'adset' => $adset->fresh('product'),
+        ];
+    }
+
+    public function syncCampaignAdsets(MarketingCampaign $campaign): array
+    {
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId || !$campaign->external_campaign_id) {
+            return ['ok' => false, 'message' => 'Campaign must be pushed to Meta first.'];
+        }
+
+        $res = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$campaign->external_campaign_id}/adsets", [
+            'access_token' => $token,
+            'fields' => 'id,name,status,effective_status,daily_budget,updated_time',
+            'limit' => 50,
+        ]);
+        if (!$res->successful()) {
+            return ['ok' => false, 'message' => $this->formatMetaError($res)];
+        }
+
+        $updated = 0;
+        foreach ($res->json('data') ?? [] as $remote) {
+            $row = MarketingCampaignAdset::query()
+                ->where('marketing_campaign_id', $campaign->id)
+                ->where('external_adset_id', (string) ($remote['id'] ?? ''))
+                ->first();
+            if (!$row) {
+                continue;
+            }
+            $status = strtoupper((string) ($remote['status'] ?? $row->status));
+            $row->update([
+                'status' => in_array($status, ['ACTIVE', 'PAUSED'], true) ? $status : $row->status,
+                'meta_effective_status' => $remote['effective_status'] ?? $status,
+                'daily_budget' => isset($remote['daily_budget'])
+                    ? round(((float) $remote['daily_budget']) / 100, 2)
+                    : $row->daily_budget,
+                'last_synced_at' => now(),
+            ]);
+            $updated++;
+        }
+
+        return [
+            'ok' => true,
+            'updated' => $updated,
+            'message' => "Synced {$updated} ad set(s) from Meta.",
+            'adsets' => $campaign->fresh(['adsets.product'])->adsets,
         ];
     }
 

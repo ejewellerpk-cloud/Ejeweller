@@ -40,6 +40,8 @@ class MarketingCampaignResource extends JsonResource
                         'sku' => $p->sku,
                         'slug' => $p->slug,
                         'selling_price' => (float) ($p->selling_price ?? 0),
+                        'discount' => (float) ($p->discount ?? 0),
+                        'buying_price' => (float) ($p->buying_price ?? 0),
                         'cover' => $p->cover,
                         'thumb' => $p->thumb,
                         'images' => array_slice($p->images ?? [], 0, 4),
@@ -50,6 +52,32 @@ class MarketingCampaignResource extends JsonResource
                             'thumbnail' => $v->thumbnail_url ?: null,
                         ])->values()->all(),
                         'url' => rtrim(config('app.url'), '/') . '/product/' . $p->slug,
+                    ];
+                })->values()->all();
+            }),
+            'adsets' => $this->whenLoaded('adsets', function () {
+                return $this->adsets->map(function ($a) {
+                    return [
+                        'id' => $a->id,
+                        'name' => $a->name,
+                        'product_id' => $a->product_id,
+                        'product_name' => $a->product?->name,
+                        'external_adset_id' => $a->external_adset_id,
+                        'external_ad_id' => $a->external_ad_id,
+                        'status' => $a->status,
+                        'meta_effective_status' => $a->meta_effective_status,
+                        'daily_budget' => (float) $a->daily_budget,
+                        'selling_price' => (float) $a->selling_price,
+                        'discount_percent' => (float) $a->discount_percent,
+                        'effective_price' => (float) $a->effective_price,
+                        'buying_price' => (float) $a->buying_price,
+                        'shipping_cost' => (float) $a->shipping_cost,
+                        'margin' => (float) $a->margin,
+                        'max_cpa' => (float) $a->max_cpa,
+                        'margin_share_pct' => (int) $a->margin_share_pct,
+                        'budget_reason' => $a->budget_reason,
+                        'last_error' => $a->last_error,
+                        'last_synced_at' => optional($a->last_synced_at)->toDateTimeString(),
                     ];
                 })->values()->all();
             }),
