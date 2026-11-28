@@ -1139,8 +1139,11 @@ class MarketingCampaignService
             $base = 'https://' . substr($base, 7);
         }
 
+        $captionUrl = $base;
+        $host = parse_url($base, PHP_URL_HOST) ?: 'ejeweller.pk';
+
         foreach ($products->take(5) as $product) {
-            $link = $base . '/product/' . $product->slug;
+            $link = $base . '/product/' . ltrim((string) $product->slug, '/');
             if ($campaign->utm_query) {
                 $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
             }
@@ -1151,55 +1154,47 @@ class MarketingCampaignService
                 continue;
             }
 
-            $linkData = [
-                'message' => Str::limit(strip_tags((string) ($product->description ?? $product->name)), 500),
-                'link' => $link,
-                'name' => $product->name,
-                'description' => 'Shop now',
-                'call_to_action' => [
-                    'type' => 'SHOP_NOW',
-                    'value' => ['link' => $link],
-                ],
-            ];
-            if (!empty($imagePayload['image_hash'])) {
-                $linkData['image_hash'] = $imagePayload['image_hash'];
-            } else {
-                $linkData['picture'] = $imagePayload['picture'];
+            $title = $this->sanitizeMetaAdText((string) $product->name, 100);
+            $message = $this->sanitizeMetaAdText(
+                strip_tags((string) ($product->description ?: $product->name)),
+                200
+            ) ?: $title;
+
+            $creativeId = null;
+            $creativeErrors = [];
+            foreach ($this->metaCreativeLinkDataAttempts($pageId, $link, $captionUrl, $host, $title, $message, $imagePayload) as $storySpec) {
+                $creativeRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
+                    'access_token' => $token,
+                    'name' => $this->sanitizeMetaAdText($campaign->name . ' - ' . $product->name, 100),
+                    'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
+                ]);
+                if ($creativeRes->successful()) {
+                    $creativeId = (string) ($creativeRes->json('id') ?? '');
+                    if ($creativeId !== '') {
+                        break;
+                    }
+                    $creativeErrors[] = 'empty creative id';
+                    continue;
+                }
+                $creativeErrors[] = $this->formatMetaError($creativeRes);
             }
 
-            $storySpec = [
-                'page_id' => $pageId,
-                'link_data' => $linkData,
-            ];
-
-            $creativeRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
-                'access_token' => $token,
-                'name' => $campaign->name . ' — ' . $product->name,
-                'object_story_spec' => json_encode($storySpec),
-            ]);
-
-            if (!$creativeRes->successful()) {
-                $errors[] = $product->name . ': ' . ($creativeRes->json('error.message') ?? 'creative failed')
-                    . (!empty($imagePayload['picture']) ? ' [' . $imagePayload['picture'] . ']' : '');
-                continue;
-            }
-
-            $creativeId = (string) ($creativeRes->json('id') ?? '');
-            if ($creativeId === '') {
-                $errors[] = $product->name . ': no creative id';
+            if (!$creativeId) {
+                $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'creative failed')
+                    . (!empty($imagePayload['image_hash']) ? ' [hash=' . $imagePayload['image_hash'] . ']' : '');
                 continue;
             }
 
             $adRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
                 'access_token' => $token,
-                'name' => $product->name,
+                'name' => $title,
                 'adset_id' => $adSetId,
                 'creative' => json_encode(['creative_id' => $creativeId]),
                 'status' => 'PAUSED',
             ]);
 
             if (!$adRes->successful()) {
-                $errors[] = $product->name . ': ' . ($adRes->json('error.message') ?? 'ad failed');
+                $errors[] = $product->name . ': ad — ' . $this->formatMetaError($adRes);
                 continue;
             }
 
@@ -1293,6 +1288,85 @@ class MarketingCampaignService
     /**
      * @param  list<string>  $errors
      */
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function metaCreativeLinkDataAttempts(
+        string $pageId,
+        string $link,
+        string $captionUrl,
+        string $host,
+        string $title,
+        string $message,
+        array $imagePayload
+    ): array {
+        $imageFields = [];
+        if (!empty($imagePayload['image_hash'])) {
+            $imageFields['image_hash'] = trim((string) $imagePayload['image_hash']);
+        } elseif (!empty($imagePayload['picture'])) {
+            $imageFields['picture'] = (string) $imagePayload['picture'];
+        }
+
+        $attempts = [];
+        foreach (['LEARN_MORE', 'SHOP_NOW', 'NO_BUTTON'] as $cta) {
+            $linkData = array_merge($imageFields, [
+                'link' => $link,
+                'message' => $message,
+                'name' => $title,
+                'caption' => $captionUrl,
+            ]);
+            if ($cta !== 'NO_BUTTON') {
+                $linkData['call_to_action'] = [
+                    'type' => $cta,
+                    'value' => ['link' => $link],
+                ];
+            }
+            $attempts[] = [
+                'page_id' => $pageId,
+                'link_data' => $linkData,
+            ];
+        }
+
+        // Minimal variant (no name/caption) — some accounts reject caption formatting.
+        $attempts[] = [
+            'page_id' => $pageId,
+            'link_data' => array_merge($imageFields, [
+                'link' => $link,
+                'message' => $message,
+                'call_to_action' => [
+                    'type' => 'LEARN_MORE',
+                    'value' => ['link' => $link],
+                ],
+            ]),
+        ];
+
+        // Caption as bare host
+        $attempts[] = [
+            'page_id' => $pageId,
+            'link_data' => array_merge($imageFields, [
+                'link' => $link,
+                'message' => $title,
+                'name' => $title,
+                'caption' => $host,
+                'call_to_action' => [
+                    'type' => 'LEARN_MORE',
+                    'value' => ['link' => $link],
+                ],
+            ]),
+        ];
+
+        return $attempts;
+    }
+
+    private function sanitizeMetaAdText(string $text, int $max = 200): string
+    {
+        $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = str_replace(["\u{2018}", "\u{2019}", "\u{201C}", "\u{201D}", "\u{2013}", "\u{2014}"], ["'", "'", '"', '"', '-', '-'], $text);
+        $text = preg_replace('/\s+/u', ' ', trim(strip_tags($text))) ?: '';
+
+        return Str::limit($text, $max, '');
+    }
+
     private function uploadLocalImageToMetaAdImages(string $token, string $accountId, string $path, array &$errors = []): ?string
     {
         $jpeg = $this->imageFileToJpegBytes($path);
@@ -1302,10 +1376,28 @@ class MarketingCampaignService
             return null;
         }
 
-        $upload = Http::attach('filename', $jpeg, 'product.jpg', ['Content-Type' => 'image/jpeg'])
-            ->post("https://graph.facebook.com/v21.0/{$accountId}/adimages", [
-                'access_token' => $token,
-            ]);
+        $tmp = tempnam(sys_get_temp_dir(), 'metajpg_');
+        if ($tmp === false) {
+            $errors[] = basename($path) . ': temp file failed';
+
+            return null;
+        }
+        $tmpJpg = $tmp . '.jpg';
+        @unlink($tmp);
+        if (file_put_contents($tmpJpg, $jpeg) === false) {
+            $errors[] = basename($path) . ': could not write JPEG temp';
+
+            return null;
+        }
+
+        try {
+            $upload = Http::attach('filename', fopen($tmpJpg, 'r'), 'product.jpg')
+                ->post("https://graph.facebook.com/v21.0/{$accountId}/adimages", [
+                    'access_token' => $token,
+                ]);
+        } finally {
+            @unlink($tmpJpg);
+        }
 
         if (!$upload->successful()) {
             $errors[] = basename($path) . ': ' . $this->formatMetaError($upload);
@@ -1315,7 +1407,7 @@ class MarketingCampaignService
 
         $images = $upload->json('images') ?? [];
         $first = is_array($images) ? (reset($images) ?: []) : [];
-        $hash = (string) ($first['hash'] ?? '');
+        $hash = trim((string) ($first['hash'] ?? ''));
 
         return $hash !== '' ? $hash : null;
     }
