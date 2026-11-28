@@ -818,30 +818,49 @@
         </div>
     </div>
 
-    <!-- Notice / confirm modal (replaces browser alert/confirm) -->
+    <!-- Notice / confirm modal -->
     <div
         v-if="notice.open"
-        class="ch-overlay ch-overlay--center"
+        class="ch-overlay ch-overlay--center ch-overlay--notice"
         @click.self="closeNotice(false)"
         role="dialog"
         aria-modal="true"
-        :aria-labelledby="'ch-notice-title'"
+        aria-labelledby="ch-notice-title"
     >
-        <div class="ch-modal ch-modal--notice" :class="'is-' + notice.type">
-            <div class="ch-drawer__head">
-                <div class="min-w-0">
-                    <p class="ch-kicker">{{ noticeKicker }}</p>
-                    <h3 id="ch-notice-title" class="ch-drawer__title">{{ notice.title }}</h3>
+        <div class="ch-dialog" :class="'is-' + notice.type">
+            <div class="ch-dialog__accent" aria-hidden="true"></div>
+
+            <button type="button" class="ch-dialog__close" aria-label="Close" @click="closeNotice(false)">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+
+            <div class="ch-dialog__top">
+                <div class="ch-dialog__icon" aria-hidden="true">
+                    <i v-if="notice.type === 'success'" class="fa-solid fa-check"></i>
+                    <i v-else-if="notice.type === 'error'" class="fa-solid fa-triangle-exclamation"></i>
+                    <i v-else-if="notice.variant === 'meta'" class="fa-brands fa-meta"></i>
+                    <i v-else class="fa-solid fa-circle-question"></i>
                 </div>
-                <button type="button" class="ch-icon-btn" aria-label="Close" @click="closeNotice(false)">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
+                <div class="min-w-0">
+                    <p class="ch-dialog__eyebrow">{{ noticeKicker }}</p>
+                    <h3 id="ch-notice-title" class="ch-dialog__title">{{ notice.title }}</h3>
+                </div>
             </div>
-            <div class="ch-drawer__body ch-notice-body">
-                <p class="ch-notice-message">{{ notice.message }}</p>
-                <pre v-if="notice.detail" class="ch-notice-detail">{{ notice.detail }}</pre>
+
+            <div class="ch-dialog__body">
+                <p v-if="noticeLead" class="ch-dialog__lead">{{ noticeLead }}</p>
+
+                <ul v-if="noticePoints.length" class="ch-dialog__points">
+                    <li v-for="(point, i) in noticePoints" :key="'np-' + i">{{ point }}</li>
+                </ul>
+
+                <div v-if="notice.detail" class="ch-dialog__detail">
+                    <p class="ch-dialog__detail-label">Details</p>
+                    <pre>{{ notice.detail }}</pre>
+                </div>
             </div>
-            <div class="ch-drawer__foot">
+
+            <div class="ch-dialog__actions">
                 <button
                     v-if="notice.type === 'confirm' || notice.cancelLabel"
                     type="button"
@@ -856,15 +875,17 @@
                     class="ch-btn ch-btn--soft"
                     @click="openNoticeUrl"
                 >
-                    {{ notice.primaryLabel || 'Open Ads Manager' }}
+                    <i class="fa-brands fa-meta"></i>
+                    <span>{{ notice.primaryLabel || 'Ads Manager' }}</span>
                 </button>
                 <button
                     type="button"
                     class="ch-btn"
-                    :class="notice.type === 'error' ? 'ch-btn--danger' : 'ch-btn--primary'"
+                    :class="noticeConfirmClass"
                     @click="closeNotice(true)"
                 >
-                    {{ notice.confirmLabel || (notice.type === 'confirm' ? 'Confirm' : 'OK') }}
+                    <i v-if="notice.variant === 'meta' && notice.type === 'confirm'" class="fa-solid fa-paper-plane"></i>
+                    <span>{{ notice.confirmLabel || (notice.type === 'confirm' ? 'Confirm' : 'OK') }}</span>
                 </button>
             </div>
         </div>
@@ -939,25 +960,53 @@ export default {
             notice: {
                 open: false,
                 type: 'info',
+                variant: '',
                 title: '',
                 message: '',
                 detail: '',
                 confirmLabel: 'OK',
                 cancelLabel: '',
                 primaryUrl: '',
-                primaryLabel: 'Open Ads Manager',
+                primaryLabel: 'Ads Manager',
                 _resolver: null,
             },
         };
     },
     computed: {
         noticeKicker() {
+            if (this.notice.variant === 'meta') {
+                return {
+                    success: 'Meta',
+                    error: 'Meta error',
+                    confirm: 'Meta campaigns',
+                    info: 'Meta',
+                }[this.notice.type] || 'Meta';
+            }
             return {
                 success: 'Success',
-                error: 'Error',
-                confirm: 'Confirm',
+                error: 'Something went wrong',
+                confirm: 'Please confirm',
                 info: 'Notice',
             }[this.notice.type] || 'Notice';
+        },
+        noticeLead() {
+            const lines = String(this.notice.message || '')
+                .split(/\n+/)
+                .map((l) => l.trim())
+                .filter(Boolean);
+            return lines[0] || '';
+        },
+        noticePoints() {
+            const lines = String(this.notice.message || '')
+                .split(/\n+/)
+                .map((l) => l.trim())
+                .filter(Boolean);
+            return lines.slice(1);
+        },
+        noticeConfirmClass() {
+            if (this.notice.type === 'error') return 'ch-btn--danger';
+            if (this.notice.variant === 'meta') return 'ch-btn--meta';
+            return 'ch-btn--primary';
         },
         performanceKpis() {
             const t = this.performance.totals || {};
@@ -1097,26 +1146,28 @@ export default {
             this.notice = {
                 open: true,
                 type: opts.type || 'info',
+                variant: opts.variant || '',
                 title: opts.title || 'Notice',
                 message: opts.message || '',
                 detail: opts.detail || '',
                 confirmLabel: opts.confirmLabel || (opts.type === 'confirm' ? 'Confirm' : 'OK'),
                 cancelLabel: opts.cancelLabel || (opts.type === 'confirm' ? 'Cancel' : ''),
                 primaryUrl: opts.primaryUrl || '',
-                primaryLabel: opts.primaryLabel || 'Open Ads Manager',
+                primaryLabel: opts.primaryLabel || 'Ads Manager',
                 _resolver: null,
             };
             return new Promise((resolve) => {
                 this.notice._resolver = resolve;
             });
         },
-        async showConfirm(message, title = 'Confirm') {
+        async showConfirm(message, title = 'Confirm', opts = {}) {
             return this.showNotice({
                 type: 'confirm',
+                variant: opts.variant || '',
                 title,
                 message,
-                confirmLabel: 'Yes, continue',
-                cancelLabel: 'Cancel',
+                confirmLabel: opts.confirmLabel || 'Yes, continue',
+                cancelLabel: opts.cancelLabel || 'Cancel',
             });
         },
         closeNotice(confirmed) {
@@ -1558,17 +1609,18 @@ export default {
         async pushToMeta(c) {
             if (c.external_campaign_id) {
                 const go = await this.showConfirm(
-                    'Campaign already on Meta. Use Push Ads to create product ads under it now?',
-                    'Already linked'
+                    'This campaign is already linked on Meta.\nUse Push Ads to create product ads under the existing campaign.',
+                    'Already linked',
+                    { variant: 'meta', confirmLabel: 'Push Ads' }
                 );
                 if (go) await this.attachMetaAds(c);
                 return;
             }
             const productCount = (c.products || []).length;
             const msg = productCount
-                ? `Create PAUSED (Off) Meta campaign for "${c.name}" with ${productCount} product ad(s) from store images?`
-                : `Create PAUSED (Off) Meta campaign for "${c.name}"? (No products linked — creatives will be empty until you attach products.)`;
-            if (!(await this.showConfirm(msg, 'Push to Meta'))) return;
+                ? `Create a PAUSED Meta campaign for “${c.name}”.\n${productCount} product image ad(s) will be prepared from your store.\nCampaign stays Off until you activate it in Ads Manager.`
+                : `Create a PAUSED Meta campaign for “${c.name}”.\nNo products linked yet — creatives will be empty until products are attached.`;
+            if (!(await this.showConfirm(msg, 'Push to Meta', { variant: 'meta', confirmLabel: 'Push campaign' }))) return;
             this.loading.isActive = true;
             try {
                 const res = await axios.post(`admin/campaigns/${c.id}/push-meta`);
@@ -1577,15 +1629,17 @@ export default {
                     await this.loadCampaigns();
                     await this.showNotice({
                         type: 'success',
-                        title: 'Pushed to Meta',
-                        message: d.message || 'Pushed to Meta',
+                        variant: 'meta',
+                        title: 'Campaign pushed',
+                        message: d.message || 'Pushed to Meta successfully.',
                         detail: d.external_campaign_id ? `Meta ID: ${d.external_campaign_id}` : '',
                         primaryUrl: d.ads_manager_url || '',
-                        confirmLabel: 'Close',
+                        confirmLabel: 'Done',
                     });
                 } else {
                     await this.showNotice({
                         type: 'error',
+                        variant: 'meta',
                         title: 'Push failed',
                         message: d.message || res.data?.message || 'Push failed',
                     });
@@ -1593,6 +1647,7 @@ export default {
             } catch (e) {
                 await this.showNotice({
                     type: 'error',
+                    variant: 'meta',
                     title: 'Push failed',
                     message: e.response?.data?.data?.message || e.response?.data?.message || e.message,
                 });
@@ -1605,14 +1660,16 @@ export default {
             if (!productCount) {
                 await this.showNotice({
                     type: 'error',
+                    variant: 'meta',
                     title: 'Products required',
-                    message: 'Pehle campaign Edit karke products link karo, Save, phir Push Ads.',
+                    message: 'Link products on this campaign first, then Save, then Push Ads.',
                 });
                 return;
             }
             const ok = await this.showConfirm(
-                `Create PAUSED product ad(s) under Meta campaign "${c.name}"?\n\nProducts: ${productCount}\nMake sure Meta Page ID + Pixel ID are saved in Facebook CAPI settings.`,
-                'Push Ads'
+                `Create paused product ads under “${c.name}”.\n${productCount} selected product(s) will be used for creatives.\nMeta Page ID and Pixel ID must be saved in Facebook CAPI settings.\nAds stay Off until you turn them on in Ads Manager.`,
+                'Push Ads to Meta',
+                { variant: 'meta', confirmLabel: 'Push Ads' }
             );
             if (!ok) return;
             this.loading.isActive = true;
@@ -1623,14 +1680,16 @@ export default {
                     await this.loadCampaigns();
                     await this.showNotice({
                         type: 'success',
+                        variant: 'meta',
                         title: 'Ads created',
-                        message: d.message || 'Ads created on Meta',
+                        message: d.message || 'Product ads were created on Meta as PAUSED.',
                         primaryUrl: d.ads_manager_url || '',
-                        confirmLabel: 'Close',
+                        confirmLabel: 'Done',
                     });
                 } else {
                     await this.showNotice({
                         type: 'error',
+                        variant: 'meta',
                         title: 'Push Ads failed',
                         message: d.message || res.data?.message || 'Push Ads failed',
                         detail: [
@@ -1646,6 +1705,7 @@ export default {
                 const d = e.response?.data?.data || {};
                 await this.showNotice({
                     type: 'error',
+                    variant: 'meta',
                     title: 'Push Ads failed',
                     message: d.message || e.response?.data?.message || e.message || 'Push Ads failed (422)',
                     detail: [
@@ -2731,41 +2791,233 @@ export default {
     overflow: hidden;
 }
 
-.ch-modal--notice {
-    width: min(100%, 32rem);
+.ch-overlay--notice {
+    z-index: 80;
+    background: rgba(28, 25, 23, 0.48);
+    backdrop-filter: blur(6px);
+    animation: ch-fade-in 0.18s ease;
 }
 
-.ch-modal--notice.is-error .ch-kicker { color: var(--ch-danger); }
-.ch-modal--notice.is-success .ch-kicker { color: var(--ch-accent); }
-.ch-modal--notice.is-confirm .ch-kicker { color: var(--ch-accent-2); }
+.ch-dialog {
+    position: relative;
+    width: min(100% - 1.5rem, 26.5rem);
+    background: #fff;
+    border-radius: 20px;
+    border: 1px solid rgba(231, 229, 228, 0.95);
+    box-shadow:
+        0 24px 60px rgba(28, 25, 23, 0.18),
+        0 2px 0 rgba(255, 255, 255, 0.7) inset;
+    overflow: hidden;
+    animation: ch-dialog-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
 
-.ch-notice-body {
+.ch-dialog__accent {
+    height: 3px;
+    background: linear-gradient(90deg, #0f766e, #0866ff 55%, #b45309);
+}
+
+.ch-dialog.is-error .ch-dialog__accent {
+    background: linear-gradient(90deg, #b91c1c, #ea580c);
+}
+
+.ch-dialog.is-success .ch-dialog__accent {
+    background: linear-gradient(90deg, #0f766e, #059669);
+}
+
+.ch-dialog__close {
+    position: absolute;
+    top: 0.85rem;
+    right: 0.85rem;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 999px;
+    border: 1px solid var(--ch-line);
+    background: #fff;
+    color: var(--ch-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.ch-dialog__close:hover {
+    color: var(--ch-ink);
+    background: var(--ch-soft);
+}
+
+.ch-dialog__top {
     display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
+    align-items: flex-start;
+    gap: 0.85rem;
+    padding: 1.25rem 1.25rem 0.35rem;
+    padding-right: 3rem;
 }
 
-.ch-notice-message {
+.ch-dialog__icon {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 1.15rem;
+    background: rgba(15, 118, 110, 0.1);
+    color: #0f766e;
+}
+
+.ch-dialog.is-confirm .ch-dialog__icon {
+    background: rgba(8, 102, 255, 0.1);
+    color: #0866ff;
+}
+
+.ch-dialog.is-success .ch-dialog__icon {
+    background: rgba(5, 150, 105, 0.12);
+    color: #047857;
+}
+
+.ch-dialog.is-error .ch-dialog__icon {
+    background: rgba(185, 28, 28, 0.1);
+    color: #b91c1c;
+}
+
+.ch-dialog__eyebrow {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ch-muted);
+}
+
+.ch-dialog.is-confirm .ch-dialog__eyebrow { color: #0866ff; }
+.ch-dialog.is-success .ch-dialog__eyebrow { color: #0f766e; }
+.ch-dialog.is-error .ch-dialog__eyebrow { color: #b91c1c; }
+
+.ch-dialog__title {
+    margin: 0.2rem 0 0;
+    font-size: 1.2rem;
+    line-height: 1.25;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    color: var(--ch-ink);
+}
+
+.ch-dialog__body {
+    padding: 0.65rem 1.25rem 0.25rem;
+}
+
+.ch-dialog__lead {
     margin: 0;
     font-size: 0.95rem;
     line-height: 1.55;
-    color: var(--ch-ink);
-    white-space: pre-wrap;
+    color: #292524;
 }
 
-.ch-notice-detail {
-    margin: 0;
-    padding: 0.75rem 0.85rem;
+.ch-dialog__points {
+    margin: 0.85rem 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.55rem;
+}
+
+.ch-dialog__points li {
+    position: relative;
+    padding: 0.7rem 0.8rem 0.7rem 2.15rem;
     border-radius: 12px;
-    background: var(--ch-soft);
-    border: 1px solid var(--ch-line);
-    font-size: 0.75rem;
+    background: #fafaf9;
+    border: 1px solid #e7e5e4;
+    font-size: 0.84rem;
+    line-height: 1.45;
+    color: #44403c;
+}
+
+.ch-dialog__points li::before {
+    content: '';
+    position: absolute;
+    left: 0.8rem;
+    top: 0.95rem;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 999px;
+    background: #0866ff;
+    box-shadow: 0 0 0 3px rgba(8, 102, 255, 0.12);
+}
+
+.ch-dialog.is-error .ch-dialog__points li::before { background: #b91c1c; box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12); }
+.ch-dialog.is-success .ch-dialog__points li::before { background: #0f766e; box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12); }
+
+.ch-dialog__detail {
+    margin-top: 0.85rem;
+    border-radius: 12px;
+    border: 1px solid #fecaca;
+    background: #fff7f7;
+    overflow: hidden;
+}
+
+.ch-dialog.is-success .ch-dialog__detail,
+.ch-dialog.is-confirm .ch-dialog__detail,
+.ch-dialog.is-info .ch-dialog__detail {
+    border-color: var(--ch-line);
+    background: #fafaf9;
+}
+
+.ch-dialog__detail-label {
+    margin: 0;
+    padding: 0.45rem 0.75rem;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ch-muted);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.ch-dialog__detail pre {
+    margin: 0;
+    padding: 0.7rem 0.75rem 0.85rem;
+    font-size: 0.72rem;
     line-height: 1.45;
     white-space: pre-wrap;
     word-break: break-word;
-    max-height: 40vh;
+    max-height: 28vh;
     overflow: auto;
-    color: #44403c;
+    color: #57534e;
+}
+
+.ch-dialog__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 1rem 1.25rem 1.2rem;
+}
+
+.ch-btn--meta {
+    background: #0866ff;
+    color: #fff;
+    border-color: #0866ff;
+}
+
+.ch-btn--meta:hover {
+    background: #0652cc;
+}
+
+@keyframes ch-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes ch-dialog-in {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.98);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
 }
 
 @media (min-width: 640px) {
