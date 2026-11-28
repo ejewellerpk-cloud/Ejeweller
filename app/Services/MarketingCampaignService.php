@@ -1201,15 +1201,27 @@ class MarketingCampaignService
             $created++;
         }
 
+        $billingBlocked = collect($errors)->contains(
+            fn ($e) => str_contains((string) $e, '1359188')
+                || str_contains(strtolower((string) $e), 'payment method')
+                || str_contains(strtolower((string) $e), 'billing and payment')
+        );
+
         $videoHint = $products->sum(fn ($p) => $p->videos->count());
-        $message = $created > 0
-            ? "Attached {$created} product image ad(s)."
-            : 'Could not attach product creatives.';
-        if ($videoHint > 0) {
-            $message .= " {$videoHint} product video(s) are linked in-store — upload those in Ads Manager if you want video ads (Meta requires hosted video assets).";
-        }
-        if ($errors) {
-            $message .= ' Issues: ' . implode('; ', array_slice($errors, 0, 3));
+        if ($billingBlocked && $created === 0) {
+            $message = 'Meta blocked ad creation: this ad account has no valid payment method. '
+                . 'Open Ads Manager → Billing & payments and add a card/payment method, then try Push Ads again. '
+                . '(Creatives are fine — billing is required even for PAUSED ads.)';
+        } else {
+            $message = $created > 0
+                ? "Attached {$created} product image ad(s)."
+                : 'Could not attach product creatives.';
+            if ($videoHint > 0 && !$billingBlocked) {
+                $message .= " {$videoHint} product video(s) are linked in-store — upload those in Ads Manager if you want video ads (Meta requires hosted video assets).";
+            }
+            if ($errors) {
+                $message .= ' Issues: ' . implode('; ', array_slice($errors, 0, 3));
+            }
         }
 
         return [
@@ -1217,6 +1229,7 @@ class MarketingCampaignService
             'adset_id' => $adSetId,
             'page_id' => $pageId,
             'errors' => $errors,
+            'billing_required' => $billingBlocked,
             'message' => $message,
         ];
     }

@@ -1690,15 +1690,17 @@ export default {
                     await this.showNotice({
                         type: 'error',
                         variant: 'meta',
-                        title: 'Push Ads failed',
+                        title: d.billing_required ? 'Payment method required' : 'Push Ads failed',
                         message: d.message || res.data?.message || 'Push Ads failed',
-                        detail: [
-                            d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
-                            d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
-                            Array.isArray(d.attempts) && d.attempts.length
-                                ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
-                                : '',
-                        ].filter(Boolean).join('\n'),
+                        detail: d.billing_required
+                            ? 'Ads Manager → Billing & payments → add a valid payment method, then Push Ads again.'
+                            : [
+                                d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
+                                d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
+                                Array.isArray(d.attempts) && d.attempts.length
+                                    ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
+                                    : '',
+                            ].filter(Boolean).join('\n'),
                     });
                 }
             } catch (e) {
@@ -1706,15 +1708,17 @@ export default {
                 await this.showNotice({
                     type: 'error',
                     variant: 'meta',
-                    title: 'Push Ads failed',
+                    title: d.billing_required ? 'Payment method required' : 'Push Ads failed',
                     message: d.message || e.response?.data?.message || e.message || 'Push Ads failed (422)',
-                    detail: [
-                        d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
-                        d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
-                        Array.isArray(d.attempts) && d.attempts.length
-                            ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
-                            : '',
-                    ].filter(Boolean).join('\n'),
+                    detail: d.billing_required
+                        ? 'Ads Manager → Billing & payments → add a valid payment method, then Push Ads again.'
+                        : [
+                            d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
+                            d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
+                            Array.isArray(d.attempts) && d.attempts.length
+                                ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
+                                : '',
+                        ].filter(Boolean).join('\n'),
                 });
             } finally {
                 this.loading.isActive = false;
