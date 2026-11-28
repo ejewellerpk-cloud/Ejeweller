@@ -44,7 +44,7 @@
                     <template v-else>
                         <div
                             class="ch-meta-pill"
-                            :class="metaStatus.ok ? 'is-ok' : metaStatus.checked ? 'is-bad' : 'is-idle'"
+                            :class="metaPillClass"
                             @click="checkMetaStatus"
                             role="button"
                             tabindex="0"
@@ -52,7 +52,8 @@
                             <span class="ch-meta-pill__dot"></span>
                             <span class="ch-meta-pill__text">
                                 <template v-if="!metaStatus.checked">Check Meta</template>
-                                <template v-else-if="metaStatus.ok">Meta connected</template>
+                                <template v-else-if="metaStatus.ok && metaStatus.billingReady">Meta · billing ready</template>
+                                <template v-else-if="metaStatus.ok">Meta · billing needed</template>
                                 <template v-else>Meta issue</template>
                             </span>
                         </div>
@@ -92,6 +93,38 @@
                     <span>{{ tab.label }}</span>
                 </button>
             </nav>
+
+            <!-- Meta billing readiness -->
+            <aside
+                v-show="!editorOpen && metaStatus.checked"
+                class="ch-billing"
+                :class="'is-' + (metaStatus.billingState || 'idle')"
+            >
+                <div class="ch-billing__icon" aria-hidden="true">
+                    <i class="fa-solid fa-credit-card"></i>
+                </div>
+                <div class="ch-billing__copy min-w-0">
+                    <p class="ch-billing__kicker">Meta billing</p>
+                    <p class="ch-billing__title">{{ billingTitle }}</p>
+                    <p class="ch-billing__msg">{{ metaStatus.billingMessage || metaStatus.message }}</p>
+                </div>
+                <div class="ch-billing__actions">
+                    <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="checkMetaStatus(false)">
+                        <i class="fa-solid fa-rotate"></i>
+                        <span>Refresh</span>
+                    </button>
+                    <a
+                        v-if="metaStatus.billingUrl"
+                        class="ch-btn ch-btn--meta ch-btn--sm"
+                        :href="metaStatus.billingUrl"
+                        target="_blank"
+                        rel="noopener"
+                    >
+                        <i class="fa-brands fa-meta"></i>
+                        <span>{{ metaStatus.billingReady ? 'Billing hub' : 'Add payment method' }}</span>
+                    </a>
+                </div>
+            </aside>
 
             <!-- CAMPAIGN EDITOR (full section, not modal) -->
             <section v-if="editorOpen" class="ch-panel ch-editor" aria-labelledby="campaign-editor-title">
@@ -956,7 +989,21 @@ export default {
             spendOpen: false,
             spendCampaign: null,
             spendForm: { spend_date: to.toISOString().slice(0, 10), spend: '', impressions: '', clicks: '' },
-            metaStatus: { checked: false, ok: false, message: '', adAccountId: '', recentCampaigns: [], adsManagerUrl: '' },
+            metaStatus: {
+                checked: false,
+                ok: false,
+                message: '',
+                adAccountId: '',
+                recentCampaigns: [],
+                adsManagerUrl: '',
+                billingReady: false,
+                billingState: 'idle',
+                billingMessage: '',
+                billingUrl: '',
+                statusLabel: '',
+                currency: '',
+                accountName: '',
+            },
             notice: {
                 open: false,
                 type: 'info',
@@ -1007,6 +1054,23 @@ export default {
             if (this.notice.type === 'error') return 'ch-btn--danger';
             if (this.notice.variant === 'meta') return 'ch-btn--meta';
             return 'ch-btn--primary';
+        },
+        billingTitle() {
+            const state = this.metaStatus.billingState;
+            if (state === 'ready') return 'Payment method on file';
+            if (state === 'payment_required') return 'Payment method required';
+            if (state === 'unsettled') return 'Account unsettled';
+            if (state === 'account_blocked') return 'Ad account blocked';
+            if (state === 'not_configured') return 'Meta not configured';
+            if (state === 'error') return 'Could not check billing';
+            if (state === 'unknown') return 'Billing not verified';
+            return this.metaStatus.ok ? 'Meta connected' : 'Meta status';
+        },
+        metaPillClass() {
+            if (!this.metaStatus.checked) return 'is-idle';
+            if (!this.metaStatus.ok) return 'is-bad';
+            if (this.metaStatus.billingReady) return 'is-ok';
+            return 'is-warn';
         },
         performanceKpis() {
             const t = this.performance.totals || {};
@@ -1070,22 +1134,27 @@ export default {
             try {
                 const res = await axios.get('admin/campaigns/meta/status');
                 const data = res.data?.data || {};
+                const billing = data.billing || {};
                 this.metaStatus = {
                     checked: true,
                     ok: !!data.ok,
                     message: data.message || '',
-                    adAccountId: data.ad_account_id || '',
+                    adAccountId: data.ad_account_id || billing.ad_account_id || '',
                     recentCampaigns: data.recent_campaigns || [],
                     adsManagerUrl: data.ads_manager_url || '',
+                    billingReady: !!(data.billing_ready ?? billing.ready),
+                    billingState: billing.state || (data.ok ? 'unknown' : 'error'),
+                    billingMessage: billing.message || data.message || '',
+                    billingUrl: data.billing_url || billing.billing_url || '',
+                    statusLabel: billing.status_label || '',
+                    currency: data.currency || billing.currency || '',
+                    accountName: data.name || billing.name || '',
                 };
                 if (!silent) {
-                    if (data.ok) {
-                        const recent = (data.recent_campaigns || [])
-                            .slice(0, 5)
-                            .map((c) => `${c.name} (${c.effective_status || c.status || 'Off'})`)
-                            .join(' · ');
-                        const extra = data.recent_campaigns_message || (recent ? `Recent: ${recent}` : 'No campaigns on this ad account yet.');
-                        alertService.success(`${data.message || 'Meta connected'} — ${data.ad_account_id || ''} — ${extra}`);
+                    if (data.ok && this.metaStatus.billingReady) {
+                        alertService.success(data.message || 'Meta connected — billing ready');
+                    } else if (data.ok) {
+                        alertService.error(this.metaStatus.billingMessage || 'Add a Meta payment method before Push Ads');
                     } else {
                         alertService.error(data.message || 'Meta not connected');
                     }
@@ -1095,9 +1164,49 @@ export default {
                     checked: true,
                     ok: false,
                     message: e.response?.data?.data?.message || e.response?.data?.message || e.message,
+                    adAccountId: '',
+                    recentCampaigns: [],
+                    adsManagerUrl: '',
+                    billingReady: false,
+                    billingState: 'error',
+                    billingMessage: e.response?.data?.data?.message || e.response?.data?.message || e.message,
+                    billingUrl: 'https://business.facebook.com/billing_hub',
+                    statusLabel: '',
+                    currency: '',
+                    accountName: '',
                 };
                 if (!silent) alertService.error(this.metaStatus.message);
             }
+        },
+        async ensureMetaBillingReady() {
+            if (!this.metaStatus.checked) {
+                await this.checkMetaStatus(true);
+            }
+            const blockStates = ['payment_required', 'unsettled', 'account_blocked', 'not_configured', 'error'];
+            if (this.metaStatus.ok && this.metaStatus.billingReady) return true;
+            if (!blockStates.includes(this.metaStatus.billingState) && this.metaStatus.ok) return true;
+
+            const openBilling = await this.showNotice({
+                type: 'error',
+                variant: 'meta',
+                title: this.billingTitle,
+                message: (this.metaStatus.billingMessage || 'Fix Meta billing before Push Ads.')
+                    + '\nOpen Billing & payments, add a valid card for this ad account.'
+                    + '\nCome back and refresh — then Push Ads again.',
+                detail: [
+                    this.metaStatus.accountName ? `Account: ${this.metaStatus.accountName}` : '',
+                    this.metaStatus.adAccountId ? `Ad account: ${this.metaStatus.adAccountId}` : '',
+                    this.metaStatus.statusLabel ? `Status: ${this.metaStatus.statusLabel}` : '',
+                    this.metaStatus.currency ? `Currency: ${this.metaStatus.currency}` : '',
+                ].filter(Boolean).join('\n'),
+                primaryUrl: this.metaStatus.billingUrl || 'https://business.facebook.com/billing_hub',
+                primaryLabel: 'Open Billing',
+                confirmLabel: 'Close',
+            });
+            if (openBilling && this.metaStatus.billingUrl) {
+                // primary button already opens URL via openNoticeUrl; confirm just closes
+            }
+            return false;
         },
         adsManagerUrlFor(c) {
             const act = String(this.metaStatus.adAccountId || '').replace(/^act_/, '');
@@ -1616,6 +1725,7 @@ export default {
                 if (go) await this.attachMetaAds(c);
                 return;
             }
+            if (!(await this.ensureMetaBillingReady())) return;
             const productCount = (c.products || []).length;
             const msg = productCount
                 ? `Create a PAUSED Meta campaign for “${c.name}”.\n${productCount} product image ad(s) will be prepared from your store.\nCampaign stays Off until you activate it in Ads Manager.`
@@ -1666,6 +1776,7 @@ export default {
                 });
                 return;
             }
+            if (!(await this.ensureMetaBillingReady())) return;
             const ok = await this.showConfirm(
                 `Create paused product ads under “${c.name}”.\n${productCount} selected product(s) will be used for creatives.\nMeta Page ID and Pixel ID must be saved in Facebook CAPI settings.\nAds stay Off until you turn them on in Ads Manager.`,
                 'Push Ads to Meta',
@@ -1678,6 +1789,7 @@ export default {
                 const d = res.data?.data || {};
                 if (d.ok) {
                     await this.loadCampaigns();
+                    await this.checkMetaStatus(true);
                     await this.showNotice({
                         type: 'success',
                         variant: 'meta',
@@ -1693,7 +1805,7 @@ export default {
                         title: d.billing_required ? 'Payment method required' : 'Push Ads failed',
                         message: d.message || res.data?.message || 'Push Ads failed',
                         detail: d.billing_required
-                            ? 'Ads Manager → Billing & payments → add a valid payment method, then Push Ads again.'
+                            ? 'Open Billing → add a valid payment method for this ad account → Refresh → Push Ads again.'
                             : [
                                 d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
                                 d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
@@ -1701,7 +1813,12 @@ export default {
                                     ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
                                     : '',
                             ].filter(Boolean).join('\n'),
+                        primaryUrl: d.billing_required
+                            ? (d.billing_url || this.metaStatus.billingUrl || '')
+                            : (d.ads_manager_url || ''),
+                        primaryLabel: d.billing_required ? 'Open Billing' : 'Ads Manager',
                     });
+                    if (d.billing_required) await this.checkMetaStatus(true);
                 }
             } catch (e) {
                 const d = e.response?.data?.data || {};
@@ -1711,7 +1828,7 @@ export default {
                     title: d.billing_required ? 'Payment method required' : 'Push Ads failed',
                     message: d.message || e.response?.data?.message || e.message || 'Push Ads failed (422)',
                     detail: d.billing_required
-                        ? 'Ads Manager → Billing & payments → add a valid payment method, then Push Ads again.'
+                        ? 'Open Billing → add a valid payment method for this ad account → Refresh → Push Ads again.'
                         : [
                             d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
                             d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
@@ -1719,7 +1836,12 @@ export default {
                                 ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
                                 : '',
                         ].filter(Boolean).join('\n'),
+                    primaryUrl: d.billing_required
+                        ? (d.billing_url || this.metaStatus.billingUrl || '')
+                        : '',
+                    primaryLabel: d.billing_required ? 'Open Billing' : 'Ads Manager',
                 });
+                if (d.billing_required) await this.checkMetaStatus(true);
             } finally {
                 this.loading.isActive = false;
             }
@@ -1848,6 +1970,77 @@ export default {
     color: #b91c1c;
 }
 .ch-meta-pill.is-bad .ch-meta-pill__dot { background: #b91c1c; }
+.ch-meta-pill.is-warn {
+    background: #fff7ed;
+    border-color: #fed7aa;
+    color: #9a3412;
+}
+.ch-meta-pill.is-warn .ch-meta-pill__dot { background: #ea580c; }
+
+.ch-billing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.85rem 1rem;
+    margin: 0 0 1rem;
+    padding: 0.9rem 1.05rem;
+    border-radius: 14px;
+    border: 1px solid var(--ch-line);
+    background: #fff;
+}
+.ch-billing__icon {
+    width: 2.4rem;
+    height: 2.4rem;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: #f1f5f9;
+    color: #334155;
+    flex-shrink: 0;
+}
+.ch-billing.is-ready .ch-billing__icon { background: #ecfdf5; color: #0f766e; }
+.ch-billing.is-payment_required .ch-billing__icon,
+.ch-billing.is-unsettled .ch-billing__icon,
+.ch-billing.is-account_blocked .ch-billing__icon { background: #fff7ed; color: #c2410c; }
+.ch-billing.is-error .ch-billing__icon,
+.ch-billing.is-not_configured .ch-billing__icon { background: #fef2f2; color: #b91c1c; }
+.ch-billing__kicker {
+    margin: 0;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #64748b;
+}
+.ch-billing__title {
+    margin: 0.1rem 0 0;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--ch-ink);
+}
+.ch-billing__msg {
+    margin: 0.2rem 0 0;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: #64748b;
+}
+.ch-billing__copy { flex: 1 1 220px; }
+.ch-billing__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-left: auto;
+}
+.ch-billing.is-ready {
+    border-color: #a7f3d0;
+    background: linear-gradient(180deg, #f0fdf9 0%, #fff 70%);
+}
+.ch-billing.is-payment_required,
+.ch-billing.is-unsettled,
+.ch-billing.is-account_blocked {
+    border-color: #fdba74;
+    background: linear-gradient(180deg, #fff7ed 0%, #fff 75%);
+}
 
 .ch-date-range {
     display: grid;

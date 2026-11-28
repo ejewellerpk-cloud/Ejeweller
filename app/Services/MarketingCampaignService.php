@@ -484,38 +484,168 @@ class MarketingCampaignService
             return [
                 'ok' => false,
                 'message' => 'Save Meta Ad Account ID and Marketing API Token in Facebook CAPI settings first.',
+                'billing' => $this->emptyBillingStatus($accountId ?? null),
             ];
         }
 
-        $response = Http::get("https://graph.facebook.com/v21.0/{$accountId}", [
-            'access_token' => $token,
-            'fields' => 'id,name,account_status,currency,timezone_name,amount_spent',
-        ]);
-
-        if (!$response->successful()) {
+        $billing = $this->inspectMetaBilling($token, $accountId);
+        if (!($billing['account_ok'] ?? false)) {
             return [
                 'ok' => false,
-                'message' => $response->json('error.message') ?? $response->body(),
+                'message' => $billing['message'] ?? 'Could not reach Meta ad account.',
                 'ad_account_id' => $accountId,
+                'billing' => $billing,
+                'ads_manager_url' => $this->adsManagerCampaignUrl($accountId),
+                'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
             ];
         }
 
-        $data = $response->json();
-
         $listed = $this->listMetaCampaigns(10);
+        $ready = (bool) ($billing['ready'] ?? false);
 
         return [
             'ok' => true,
-            'message' => 'Meta Marketing API connected.',
-            'ad_account_id' => $data['id'] ?? $accountId,
-            'name' => $data['name'] ?? null,
-            'currency' => $data['currency'] ?? null,
-            'timezone' => $data['timezone_name'] ?? null,
-            'account_status' => $data['account_status'] ?? null,
+            'message' => $ready
+                ? 'Meta Marketing API connected — billing ready.'
+                : 'Meta Marketing API connected — add a payment method before Push Ads.',
+            'ad_account_id' => $billing['ad_account_id'] ?? $accountId,
+            'name' => $billing['name'] ?? null,
+            'currency' => $billing['currency'] ?? null,
+            'timezone' => $billing['timezone'] ?? null,
+            'account_status' => $billing['account_status'] ?? null,
+            'billing' => $billing,
+            'billing_ready' => $ready,
+            'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
             'recent_campaigns' => $listed['campaigns'] ?? [],
             'recent_campaigns_message' => $listed['message'] ?? null,
             'ads_manager_url' => $this->adsManagerCampaignUrl($accountId),
         ];
+    }
+
+    /**
+     * Inspect ad-account funding / payment readiness for Push Ads.
+     *
+     * @return array{
+     *   account_ok:bool,ready:bool,state:string,message:string,ad_account_id?:string,
+     *   name?:string,currency?:string,timezone?:string,account_status?:int|null,
+     *   has_funding_source?:bool,funding_checked?:bool,billing_url?:string,disable_reason?:mixed
+     * }
+     */
+    public function inspectMetaBilling(?string $token = null, ?string $accountId = null): array
+    {
+        if (!$token || !$accountId) {
+            [$token, $accountId] = $this->metaCredentials();
+        }
+        if (!$token || !$accountId) {
+            return $this->emptyBillingStatus(null);
+        }
+
+        $response = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$accountId}", [
+            'access_token' => $token,
+            'fields' => 'id,name,account_status,currency,timezone_name,amount_spent,balance,funding_source,funding_source_details,disable_reason',
+        ]);
+
+        if (!$response->successful()) {
+            return [
+                'account_ok' => false,
+                'ready' => false,
+                'state' => 'error',
+                'message' => $this->formatMetaError($response),
+                'ad_account_id' => $accountId,
+                'billing_url' => $this->metaBillingUrl($accountId),
+                'funding_checked' => false,
+                'has_funding_source' => false,
+            ];
+        }
+
+        $data = $response->json() ?: [];
+        $status = isset($data['account_status']) ? (int) $data['account_status'] : null;
+        $fundingDetails = $data['funding_source_details'] ?? null;
+        $fundingSource = $data['funding_source'] ?? null;
+        $fundingChecked = array_key_exists('funding_source', $data)
+            || array_key_exists('funding_source_details', $data);
+        $hasFunding = (is_array($fundingDetails) && $fundingDetails !== [])
+            || ($fundingSource !== null && $fundingSource !== '' && $fundingSource !== []);
+
+        // Meta account_status: 1=ACTIVE, 3=UNSETTLED (billing), 2=DISABLED, …
+        $blockedStatuses = [2, 3, 7, 8, 9, 100, 101, 202];
+        $statusBlocked = $status !== null && in_array($status, $blockedStatuses, true);
+
+        if ($statusBlocked) {
+            $state = $status === 3 ? 'unsettled' : 'account_blocked';
+            $message = $status === 3
+                ? 'Ad account is unsettled — open Billing & payments and settle / add a valid payment method.'
+                : 'Ad account is not active for ads (status ' . $status . '). Check Billing & account quality in Meta.';
+            $ready = false;
+        } elseif ($fundingChecked && !$hasFunding) {
+            $state = 'payment_required';
+            $message = 'No payment method on this ad account. Add a card in Meta Billing, then Push Ads.';
+            $ready = false;
+        } elseif ($hasFunding) {
+            $state = 'ready';
+            $message = 'Payment method on file — ready to create paused ads.';
+            $ready = true;
+        } else {
+            // Token may lack funding fields — do not hard-block, but warn.
+            $state = 'unknown';
+            $message = 'Connected, but billing could not be verified from the API. If Push Ads fails, add a payment method in Meta Billing.';
+            $ready = true;
+        }
+
+        return [
+            'account_ok' => true,
+            'ready' => $ready,
+            'state' => $state,
+            'message' => $message,
+            'ad_account_id' => (string) ($data['id'] ?? $accountId),
+            'name' => $data['name'] ?? null,
+            'currency' => $data['currency'] ?? null,
+            'timezone' => $data['timezone_name'] ?? null,
+            'account_status' => $status,
+            'amount_spent' => $data['amount_spent'] ?? null,
+            'balance' => $data['balance'] ?? null,
+            'has_funding_source' => $hasFunding,
+            'funding_checked' => $fundingChecked,
+            'disable_reason' => $data['disable_reason'] ?? null,
+            'billing_url' => $this->metaBillingUrl($accountId),
+            'status_label' => $this->metaAccountStatusLabel($status),
+        ];
+    }
+
+    private function emptyBillingStatus(?string $accountId): array
+    {
+        return [
+            'account_ok' => false,
+            'ready' => false,
+            'state' => 'not_configured',
+            'message' => 'Save Meta Ad Account ID and Marketing API Token first.',
+            'ad_account_id' => $accountId,
+            'billing_url' => $accountId ? $this->metaBillingUrl($accountId) : 'https://business.facebook.com/billing_hub',
+            'funding_checked' => false,
+            'has_funding_source' => false,
+        ];
+    }
+
+    private function metaBillingUrl(string $accountId): string
+    {
+        $act = preg_replace('/\D+/', '', $accountId) ?: str_replace('act_', '', $accountId);
+
+        return 'https://business.facebook.com/billing_hub/payment_methods?asset_id=' . rawurlencode((string) $act);
+    }
+
+    private function metaAccountStatusLabel(?int $status): string
+    {
+        return match ($status) {
+            1 => 'Active',
+            2 => 'Disabled',
+            3 => 'Unsettled',
+            7 => 'Pending risk review',
+            8 => 'Pending settlement',
+            9 => 'In grace period',
+            100 => 'Pending closure',
+            101 => 'Closed',
+            default => $status === null ? 'Unknown' : ('Status ' . $status),
+        };
     }
 
     public function pushCampaignToMeta(MarketingCampaign $campaign): array
@@ -663,6 +793,27 @@ class MarketingCampaignService
             ];
         }
 
+        $billing = $this->inspectMetaBilling($token, $accountId);
+        if (($billing['account_ok'] ?? false) && ($billing['state'] ?? '') === 'payment_required') {
+            return [
+                'ok' => false,
+                'billing_required' => true,
+                'billing' => $billing,
+                'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
+                'message' => $billing['message']
+                    ?? 'Add a payment method in Meta Billing & payments, then try Push Ads again.',
+            ];
+        }
+        if (($billing['account_ok'] ?? false) && in_array(($billing['state'] ?? ''), ['unsettled', 'account_blocked'], true)) {
+            return [
+                'ok' => false,
+                'billing_required' => true,
+                'billing' => $billing,
+                'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
+                'message' => $billing['message'] ?? 'Ad account billing must be fixed before Push Ads.',
+            ];
+        }
+
         $pageId = $this->resolveMetaPageId($token);
         if (!$pageId) {
             return [
@@ -721,13 +872,16 @@ class MarketingCampaignService
         $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, $metaCampaignId);
 
         if ($adsCreated < 1) {
+            $billingRequired = (bool) ($mediaSummary['billing_required'] ?? false);
+
             return [
                 'ok' => false,
                 'external_campaign_id' => $metaCampaignId,
                 'media' => $mediaSummary,
                 'ads_manager_url' => $adsManagerUrl,
                 'recreated_sales_campaign' => $recreated,
-                'billing_required' => (bool) ($mediaSummary['billing_required'] ?? false),
+                'billing_required' => $billingRequired,
+                'billing_url' => $billingRequired ? $this->metaBillingUrl($accountId) : null,
                 'message' => $mediaSummary['message'] ?? 'Could not create ads on Meta.',
             ];
         }
