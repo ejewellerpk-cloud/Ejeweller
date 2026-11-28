@@ -1478,10 +1478,18 @@ export default {
                         window.open(d.ads_manager_url, '_blank', 'noopener');
                     }
                 } else {
-                    alertService.error(d.message || res.data?.message || 'Push Ads failed');
+                    const msg = d.message || res.data?.message || 'Push Ads failed';
+                    alertService.error(msg);
+                    alert(msg);
                 }
             } catch (e) {
-                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+                const d = e.response?.data?.data || {};
+                const msg = d.message || e.response?.data?.message || e.message || 'Push Ads failed (422)';
+                const detail = d.meta_objective
+                    ? `\n\nMeta objective: ${d.meta_objective}`
+                    : '';
+                alertService.error(msg);
+                alert(msg + detail);
             } finally {
                 this.loading.isActive = false;
             }

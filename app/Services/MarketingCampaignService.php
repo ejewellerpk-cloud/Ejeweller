@@ -871,6 +871,39 @@ class MarketingCampaignService
         ];
     }
 
+    /**
+     * Build ordered ad set create payloads that match Meta objective rules.
+     *
+     * @param  array<string, mixed>  $base
+     * @return list<array<string, mixed>>
+     */
+    private function metaAdSetAttemptsForObjective(string $metaObjective, array $base): array
+    {
+        if ($metaObjective === 'OUTCOME_AWARENESS') {
+            return [array_merge($base, ['optimization_goal' => 'REACH'])];
+        }
+
+        if ($metaObjective === 'OUTCOME_SALES') {
+            return [
+                array_merge($base, [
+                    'optimization_goal' => 'LINK_CLICKS',
+                    'destination_type' => 'WEBSITE',
+                ]),
+                array_merge($base, [
+                    'optimization_goal' => 'LANDING_PAGE_VIEWS',
+                    'destination_type' => 'WEBSITE',
+                ]),
+            ];
+        }
+
+        // OUTCOME_TRAFFIC (and similar): LINK_CLICKS without destination_type=WEBSITE.
+        return [
+            array_merge($base, ['optimization_goal' => 'LINK_CLICKS']),
+            array_merge($base, ['optimization_goal' => 'LANDING_PAGE_VIEWS']),
+            array_merge($base, ['optimization_goal' => 'REACH']),
+        ];
+    }
+
     private function fetchMetaCampaignById(string $token, string $metaId): array
     {
         $response = Http::get("https://graph.facebook.com/v21.0/{$metaId}", [
@@ -941,10 +974,17 @@ class MarketingCampaignService
             };
         }
 
-        // Website product-link ads: do NOT put page_id in promoted_object.
-        // page_id there implies Page-visit / engagement goals (PROFILE_VISIT) and triggers 2490408 with LINK_CLICKS.
-        // Page identity belongs only on the creative object_story_spec.
-        $adSetPayload = [
+        // Website product-link ads:
+        // - Never put page_id in promoted_object (that forces Page-visit goals → 2490408 with LINK_CLICKS).
+        // - OUTCOME_TRAFFIC does NOT allow destination_type=WEBSITE (only UNDEFINED/MESSENGER/WHATSAPP/PHONE_CALL).
+        //   Put the store URL on the creative; omit destination_type for traffic.
+        // - OUTCOME_SALES allows destination_type=WEBSITE.
+        $targeting = [
+            'geo_locations' => ['countries' => ['PK']],
+            'targeting_automation' => ['advantage_audience' => 0],
+        ];
+
+        $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
             'access_token' => $token,
             'name' => $campaign->name . ' — Ad set',
             'campaign_id' => $metaCampaignId,
@@ -952,38 +992,34 @@ class MarketingCampaignService
             'billing_event' => 'IMPRESSIONS',
             'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
             'status' => 'PAUSED',
-            'targeting' => json_encode([
-                'geo_locations' => ['countries' => ['PK']],
-            ]),
-        ];
+            'targeting' => json_encode($targeting),
+        ]);
 
-        if ($metaObjective === 'OUTCOME_AWARENESS') {
-            $adSetPayload['optimization_goal'] = 'REACH';
-        } else {
-            // OUTCOME_TRAFFIC, OUTCOME_SALES (link clicks), and other website-friendly objectives
-            $adSetPayload['optimization_goal'] = 'LINK_CLICKS';
-            $adSetPayload['destination_type'] = 'WEBSITE';
+        $adSetRes = null;
+        $attemptErrors = [];
+        foreach ($attempts as $attempt) {
+            $adSetRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $attempt);
+            if ($adSetRes->successful()) {
+                break;
+            }
+            $attemptErrors[] = [
+                'optimization_goal' => $attempt['optimization_goal'] ?? null,
+                'destination_type' => $attempt['destination_type'] ?? null,
+                'error' => $this->formatMetaError($adSetRes),
+                'subcode' => $adSetRes->json('error.error_subcode'),
+            ];
         }
 
-        $adSetRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $adSetPayload);
-        if (!$adSetRes->successful()) {
-            // One retry: some accounts reject LINK_CLICKS on SALES without pixel — try LANDING_PAGE_VIEWS.
-            $firstError = $this->formatMetaError($adSetRes);
-            $subcode = (int) ($adSetRes->json('error.error_subcode') ?? 0);
-            if ($subcode === 2490408 && ($adSetPayload['optimization_goal'] ?? '') === 'LINK_CLICKS') {
-                $adSetPayload['optimization_goal'] = 'LANDING_PAGE_VIEWS';
-                $adSetRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $adSetPayload);
-            }
+        if (!$adSetRes || !$adSetRes->successful()) {
+            $last = $attemptErrors[array_key_last($attemptErrors)]['error'] ?? 'Unknown Meta ad set error';
 
-            if (!$adSetRes->successful()) {
-                return [
-                    'ads_created' => 0,
-                    'message' => 'Campaign created but ad set failed: ' . $this->formatMetaError($adSetRes),
-                    'meta_error' => $adSetRes->json('error'),
-                    'first_error' => $firstError,
-                    'meta_objective' => $metaObjective,
-                ];
-            }
+            return [
+                'ads_created' => 0,
+                'message' => 'Ad set failed: ' . $last,
+                'meta_error' => $adSetRes?->json('error'),
+                'attempts' => $attemptErrors,
+                'meta_objective' => $metaObjective,
+            ];
         }
 
         $adSetId = (string) ($adSetRes->json('id') ?? '');
