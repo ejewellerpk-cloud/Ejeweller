@@ -817,6 +817,58 @@
             </form>
         </div>
     </div>
+
+    <!-- Notice / confirm modal (replaces browser alert/confirm) -->
+    <div
+        v-if="notice.open"
+        class="ch-overlay ch-overlay--center"
+        @click.self="closeNotice(false)"
+        role="dialog"
+        aria-modal="true"
+        :aria-labelledby="'ch-notice-title'"
+    >
+        <div class="ch-modal ch-modal--notice" :class="'is-' + notice.type">
+            <div class="ch-drawer__head">
+                <div class="min-w-0">
+                    <p class="ch-kicker">{{ noticeKicker }}</p>
+                    <h3 id="ch-notice-title" class="ch-drawer__title">{{ notice.title }}</h3>
+                </div>
+                <button type="button" class="ch-icon-btn" aria-label="Close" @click="closeNotice(false)">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="ch-drawer__body ch-notice-body">
+                <p class="ch-notice-message">{{ notice.message }}</p>
+                <pre v-if="notice.detail" class="ch-notice-detail">{{ notice.detail }}</pre>
+            </div>
+            <div class="ch-drawer__foot">
+                <button
+                    v-if="notice.type === 'confirm' || notice.cancelLabel"
+                    type="button"
+                    class="ch-btn ch-btn--soft"
+                    @click="closeNotice(false)"
+                >
+                    {{ notice.cancelLabel || 'Cancel' }}
+                </button>
+                <button
+                    v-if="notice.primaryUrl"
+                    type="button"
+                    class="ch-btn ch-btn--soft"
+                    @click="openNoticeUrl"
+                >
+                    {{ notice.primaryLabel || 'Open Ads Manager' }}
+                </button>
+                <button
+                    type="button"
+                    class="ch-btn"
+                    :class="notice.type === 'error' ? 'ch-btn--danger' : 'ch-btn--primary'"
+                    @click="closeNotice(true)"
+                >
+                    {{ notice.confirmLabel || (notice.type === 'confirm' ? 'Confirm' : 'OK') }}
+                </button>
+            </div>
+        </div>
+    </div>
 </template>
 
 <script>
@@ -884,9 +936,29 @@ export default {
             spendCampaign: null,
             spendForm: { spend_date: to.toISOString().slice(0, 10), spend: '', impressions: '', clicks: '' },
             metaStatus: { checked: false, ok: false, message: '', adAccountId: '', recentCampaigns: [], adsManagerUrl: '' },
+            notice: {
+                open: false,
+                type: 'info',
+                title: '',
+                message: '',
+                detail: '',
+                confirmLabel: 'OK',
+                cancelLabel: '',
+                primaryUrl: '',
+                primaryLabel: 'Open Ads Manager',
+                _resolver: null,
+            },
         };
     },
     computed: {
+        noticeKicker() {
+            return {
+                success: 'Success',
+                error: 'Error',
+                confirm: 'Confirm',
+                info: 'Notice',
+            }[this.notice.type] || 'Notice';
+        },
         performanceKpis() {
             const t = this.performance.totals || {};
             return [
@@ -1017,22 +1089,78 @@ export default {
             }
             window.open(this.adsManagerUrlFor(c), '_blank', 'noopener');
         },
+        showNotice(opts = {}) {
+            if (this.notice._resolver) {
+                this.notice._resolver(false);
+                this.notice._resolver = null;
+            }
+            this.notice = {
+                open: true,
+                type: opts.type || 'info',
+                title: opts.title || 'Notice',
+                message: opts.message || '',
+                detail: opts.detail || '',
+                confirmLabel: opts.confirmLabel || (opts.type === 'confirm' ? 'Confirm' : 'OK'),
+                cancelLabel: opts.cancelLabel || (opts.type === 'confirm' ? 'Cancel' : ''),
+                primaryUrl: opts.primaryUrl || '',
+                primaryLabel: opts.primaryLabel || 'Open Ads Manager',
+                _resolver: null,
+            };
+            return new Promise((resolve) => {
+                this.notice._resolver = resolve;
+            });
+        },
+        async showConfirm(message, title = 'Confirm') {
+            return this.showNotice({
+                type: 'confirm',
+                title,
+                message,
+                confirmLabel: 'Yes, continue',
+                cancelLabel: 'Cancel',
+            });
+        },
+        closeNotice(confirmed) {
+            const resolver = this.notice._resolver;
+            this.notice.open = false;
+            this.notice._resolver = null;
+            if (resolver) resolver(Boolean(confirmed));
+        },
+        openNoticeUrl() {
+            if (this.notice.primaryUrl) {
+                window.open(this.notice.primaryUrl, '_blank', 'noopener');
+            }
+        },
         async verifyOnMeta(c) {
             this.loading.isActive = true;
             try {
                 const res = await axios.get(`admin/campaigns/${c.id}/verify-meta`);
                 const d = res.data?.data || {};
                 if (d.ok) {
-                    alertService.success(d.message || 'Found on Meta');
-                    if (d.ads_manager_url && confirm(`${d.message}\n\n${d.hint || ''}\n\nOpen Ads Manager now?`)) {
-                        window.open(d.ads_manager_url, '_blank', 'noopener');
+                    const open = await this.showNotice({
+                        type: 'success',
+                        title: 'Verified on Meta',
+                        message: d.message || 'Found on Meta',
+                        detail: d.hint || '',
+                        primaryUrl: d.ads_manager_url || '',
+                        confirmLabel: 'Close',
+                    });
+                    if (open && d.ads_manager_url) {
+                        // primary button already opens; OK just closes
                     }
                 } else {
-                    alertService.error(d.message || res.data?.message || 'Not found on Meta');
+                    await this.showNotice({
+                        type: 'error',
+                        title: 'Meta verify failed',
+                        message: d.message || res.data?.message || 'Not found on Meta',
+                    });
                 }
             } catch (e) {
                 const d = e.response?.data?.data || {};
-                alertService.error(d.message || e.response?.data?.message || e.message);
+                await this.showNotice({
+                    type: 'error',
+                    title: 'Meta verify failed',
+                    message: d.message || e.response?.data?.message || e.message,
+                });
             } finally {
                 this.loading.isActive = false;
             }
@@ -1429,31 +1557,45 @@ export default {
         },
         async pushToMeta(c) {
             if (c.external_campaign_id) {
-                if (confirm('Campaign already on Meta.\n\nUse Push Ads to create product ads under it now?')) {
-                    await this.attachMetaAds(c);
-                }
+                const go = await this.showConfirm(
+                    'Campaign already on Meta. Use Push Ads to create product ads under it now?',
+                    'Already linked'
+                );
+                if (go) await this.attachMetaAds(c);
                 return;
             }
             const productCount = (c.products || []).length;
             const msg = productCount
                 ? `Create PAUSED (Off) Meta campaign for "${c.name}" with ${productCount} product ad(s) from store images?`
                 : `Create PAUSED (Off) Meta campaign for "${c.name}"? (No products linked — creatives will be empty until you attach products.)`;
-            if (!confirm(msg)) return;
+            if (!(await this.showConfirm(msg, 'Push to Meta'))) return;
             this.loading.isActive = true;
             try {
                 const res = await axios.post(`admin/campaigns/${c.id}/push-meta`);
                 const d = res.data?.data || {};
                 if (d.ok) {
-                    alertService.success(d.message || 'Pushed to Meta');
                     await this.loadCampaigns();
-                    if (d.ads_manager_url && confirm(`${d.message}\n\nMeta ID: ${d.external_campaign_id || ''}\n\nOpen Ads Manager? Remember: clear Delivery filters to see Off campaigns.`)) {
-                        window.open(d.ads_manager_url, '_blank', 'noopener');
-                    }
+                    await this.showNotice({
+                        type: 'success',
+                        title: 'Pushed to Meta',
+                        message: d.message || 'Pushed to Meta',
+                        detail: d.external_campaign_id ? `Meta ID: ${d.external_campaign_id}` : '',
+                        primaryUrl: d.ads_manager_url || '',
+                        confirmLabel: 'Close',
+                    });
                 } else {
-                    alertService.error(d.message || res.data?.message || 'Push failed');
+                    await this.showNotice({
+                        type: 'error',
+                        title: 'Push failed',
+                        message: d.message || res.data?.message || 'Push failed',
+                    });
                 }
             } catch (e) {
-                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+                await this.showNotice({
+                    type: 'error',
+                    title: 'Push failed',
+                    message: e.response?.data?.data?.message || e.response?.data?.message || e.message,
+                });
             } finally {
                 this.loading.isActive = false;
             }
@@ -1461,35 +1603,59 @@ export default {
         async attachMetaAds(c) {
             const productCount = (c.products || []).length;
             if (!productCount) {
-                alertService.error('Pehle campaign Edit karke products link karo, Save, phir Push Ads.');
+                await this.showNotice({
+                    type: 'error',
+                    title: 'Products required',
+                    message: 'Pehle campaign Edit karke products link karo, Save, phir Push Ads.',
+                });
                 return;
             }
-            if (!confirm(`Create PAUSED product ad(s) under Meta campaign "${c.name}"?\n\nProducts: ${productCount}\nMake sure Meta Page ID is saved in Facebook CAPI settings.`)) {
-                return;
-            }
+            const ok = await this.showConfirm(
+                `Create PAUSED product ad(s) under Meta campaign "${c.name}"?\n\nProducts: ${productCount}\nMake sure Meta Page ID + Pixel ID are saved in Facebook CAPI settings.`,
+                'Push Ads'
+            );
+            if (!ok) return;
             this.loading.isActive = true;
             try {
                 const res = await axios.post(`admin/campaigns/${c.id}/attach-meta-ads`);
                 const d = res.data?.data || {};
                 if (d.ok) {
-                    alertService.success(d.message || 'Ads created on Meta');
                     await this.loadCampaigns();
-                    if (d.ads_manager_url && confirm(`${d.message}\n\nOpen Ads Manager → Ads tab?`)) {
-                        window.open(d.ads_manager_url, '_blank', 'noopener');
-                    }
+                    await this.showNotice({
+                        type: 'success',
+                        title: 'Ads created',
+                        message: d.message || 'Ads created on Meta',
+                        primaryUrl: d.ads_manager_url || '',
+                        confirmLabel: 'Close',
+                    });
                 } else {
-                    const msg = d.message || res.data?.message || 'Push Ads failed';
-                    alertService.error(msg);
-                    alert(msg);
+                    await this.showNotice({
+                        type: 'error',
+                        title: 'Push Ads failed',
+                        message: d.message || res.data?.message || 'Push Ads failed',
+                        detail: [
+                            d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
+                            d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
+                            Array.isArray(d.attempts) && d.attempts.length
+                                ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
+                                : '',
+                        ].filter(Boolean).join('\n'),
+                    });
                 }
             } catch (e) {
                 const d = e.response?.data?.data || {};
-                const msg = d.message || e.response?.data?.message || e.message || 'Push Ads failed (422)';
-                const detail = d.meta_objective
-                    ? `\n\nMeta objective: ${d.meta_objective}`
-                    : '';
-                alertService.error(msg);
-                alert(msg + detail);
+                await this.showNotice({
+                    type: 'error',
+                    title: 'Push Ads failed',
+                    message: d.message || e.response?.data?.message || e.message || 'Push Ads failed (422)',
+                    detail: [
+                        d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
+                        d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
+                        Array.isArray(d.attempts) && d.attempts.length
+                            ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
+                            : '',
+                    ].filter(Boolean).join('\n'),
+                });
             } finally {
                 this.loading.isActive = false;
             }
@@ -2563,6 +2729,43 @@ export default {
     flex-direction: column;
     border-radius: 18px 18px 0 0;
     overflow: hidden;
+}
+
+.ch-modal--notice {
+    width: min(100%, 32rem);
+}
+
+.ch-modal--notice.is-error .ch-kicker { color: var(--ch-danger); }
+.ch-modal--notice.is-success .ch-kicker { color: var(--ch-accent); }
+.ch-modal--notice.is-confirm .ch-kicker { color: var(--ch-accent-2); }
+
+.ch-notice-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.ch-notice-message {
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.55;
+    color: var(--ch-ink);
+    white-space: pre-wrap;
+}
+
+.ch-notice-detail {
+    margin: 0;
+    padding: 0.75rem 0.85rem;
+    border-radius: 12px;
+    background: var(--ch-soft);
+    border: 1px solid var(--ch-line);
+    font-size: 0.75rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 40vh;
+    overflow: auto;
+    color: #44403c;
 }
 
 @media (min-width: 640px) {
