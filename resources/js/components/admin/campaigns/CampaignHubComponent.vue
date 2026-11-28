@@ -345,7 +345,7 @@
                 </div>
 
                 <!-- Mobile cards -->
-                <div class="ch-cards lg:hidden" v-if="campaigns.length">
+                <div class="ch-cards ch-cards--mobile" v-if="campaigns.length">
                     <article v-for="c in campaigns" :key="'m-' + c.id" class="ch-card">
                         <div class="ch-card__top">
                             <div class="min-w-0">
@@ -429,7 +429,7 @@
                 </div>
 
                 <!-- Desktop table -->
-                <div class="ch-table-wrap hidden lg:block" v-if="campaigns.length">
+                <div class="ch-table-wrap ch-table-wrap--desktop" v-if="campaigns.length">
                     <table class="ch-table">
                         <thead>
                             <tr>
@@ -1748,6 +1748,13 @@ export default {
     gap: 0.85rem;
 }
 
+/* Scoped display:grid was overriding Tailwind lg:hidden — hide cards on desktop */
+@media (min-width: 1025px) {
+    .ch-cards--mobile {
+        display: none !important;
+    }
+}
+
 .ch-card {
     border: 1px solid var(--ch-line);
     border-radius: 14px;
@@ -1824,6 +1831,16 @@ export default {
     -webkit-overflow-scrolling: touch;
     border: 1px solid var(--ch-line);
     border-radius: 12px;
+}
+
+.ch-table-wrap--desktop {
+    display: none;
+}
+
+@media (min-width: 1025px) {
+    .ch-table-wrap--desktop {
+        display: block;
+    }
 }
 
 .ch-table {

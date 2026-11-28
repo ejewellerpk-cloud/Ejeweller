@@ -549,13 +549,17 @@ class MarketingCampaignService
             ];
         }
 
-        // Link-ad creatives we create work best with TRAFFIC; SALES/catalog still map to OUTCOME_SALES.
+        // Product image → website URL ads are most reliable as OUTCOME_SALES + WEBSITE destination.
+        // Pure TRAFFIC shells often reject LINK_CLICKS/WEBSITE combos (subcode 2490408) on newer accounts.
         $objective = match ($campaign->objective) {
-            'traffic' => 'OUTCOME_TRAFFIC',
             'awareness' => 'OUTCOME_AWARENESS',
+            'traffic' => 'OUTCOME_TRAFFIC',
             'catalog', 'conversions' => 'OUTCOME_SALES',
-            default => 'OUTCOME_TRAFFIC',
+            default => 'OUTCOME_SALES',
         };
+        if ($campaign->products()->exists() && $objective === 'OUTCOME_TRAFFIC') {
+            $objective = 'OUTCOME_SALES';
+        }
 
         // Budget lives on the ad set, so campaign-level Advantage budget sharing must be declared.
         $payload = [
@@ -675,23 +679,53 @@ class MarketingCampaignService
             ];
         }
 
+        $metaCampaignId = (string) $campaign->external_campaign_id;
         $mediaSummary = $this->attachMetaCreativesFromProducts(
             $token,
             $accountId,
-            (string) $campaign->external_campaign_id,
+            $metaCampaignId,
             $campaign,
             $campaign->products
         );
 
+        // Product website ads often need OUTCOME_SALES + WEBSITE. Traffic campaigns can reject all goals (2490408).
+        $needsSalesShell = ($mediaSummary['ads_created'] ?? 0) < 1
+            && $this->metaErrorLooksLikeGoalMismatch($mediaSummary);
+
+        $recreated = false;
+        if ($needsSalesShell) {
+            $newMetaId = $this->createMetaCampaignShell($token, $accountId, $campaign, 'OUTCOME_SALES');
+            if (!empty($newMetaId['id'])) {
+                $oldId = $metaCampaignId;
+                $metaCampaignId = (string) $newMetaId['id'];
+                $campaign->update([
+                    'external_campaign_id' => $metaCampaignId,
+                    'objective' => 'conversions',
+                    'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '')
+                        . "Recreated Meta campaign as OUTCOME_SALES for product website ads (old Meta ID {$oldId})."),
+                ]);
+                $recreated = true;
+                $campaign = $campaign->fresh(['products.videos', 'products.media']);
+                $mediaSummary = $this->attachMetaCreativesFromProducts(
+                    $token,
+                    $accountId,
+                    $metaCampaignId,
+                    $campaign,
+                    $campaign->products
+                );
+            }
+        }
+
         $adsCreated = (int) ($mediaSummary['ads_created'] ?? 0);
-        $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, (string) $campaign->external_campaign_id);
+        $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, $metaCampaignId);
 
         if ($adsCreated < 1) {
             return [
                 'ok' => false,
-                'external_campaign_id' => $campaign->external_campaign_id,
+                'external_campaign_id' => $metaCampaignId,
                 'media' => $mediaSummary,
                 'ads_manager_url' => $adsManagerUrl,
+                'recreated_sales_campaign' => $recreated,
                 'message' => $mediaSummary['message'] ?? 'Could not create ads on Meta.',
             ];
         }
@@ -700,14 +734,56 @@ class MarketingCampaignService
             'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '') . 'Attached ' . $adsCreated . ' Meta ad(s) (PAUSED).'),
         ]);
 
+        $suffix = $recreated
+            ? ' (new OUTCOME_SALES Meta campaign — old Traffic shell left Off in Ads Manager).'
+            : '';
+
         return [
             'ok' => true,
-            'external_campaign_id' => $campaign->external_campaign_id,
+            'external_campaign_id' => $metaCampaignId,
             'ads_created' => $adsCreated,
             'media' => $mediaSummary,
             'ads_manager_url' => $adsManagerUrl,
-            'message' => "Created {$adsCreated} PAUSED ad(s) under your Meta campaign. Open Ads Manager → Ads tab (clear Off filters), review, then turn On.",
+            'recreated_sales_campaign' => $recreated,
+            'message' => "Created {$adsCreated} PAUSED ad(s) under your Meta campaign{$suffix} Open Ads Manager → Ads tab (clear Off filters), review, then turn On.",
         ];
+    }
+
+    private function metaErrorLooksLikeGoalMismatch(array $mediaSummary): bool
+    {
+        $blob = strtolower(json_encode($mediaSummary) ?: '');
+
+        return str_contains($blob, '2490408')
+            || str_contains($blob, 'performance goal')
+            || str_contains($blob, 'optimization_goal');
+    }
+
+    /**
+     * Create a PAUSED Meta campaign shell and return ['id' => string]|['error' => string].
+     */
+    private function createMetaCampaignShell(
+        string $token,
+        string $accountId,
+        MarketingCampaign $campaign,
+        string $objective
+    ): array {
+        $response = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/campaigns", [
+            'access_token' => $token,
+            'name' => trim((string) $campaign->name) ?: ('Campaign ' . $campaign->id),
+            'objective' => $objective,
+            'status' => 'PAUSED',
+            'special_ad_categories' => '[]',
+            'buying_type' => 'AUCTION',
+            'is_adset_budget_sharing_enabled' => 'false',
+        ]);
+
+        if (!$response->successful()) {
+            return ['error' => $this->formatMetaError($response)];
+        }
+
+        $id = (string) ($response->json('id') ?? '');
+
+        return $id !== '' ? ['id' => $id] : ['error' => 'Meta returned no campaign id'];
     }
 
     /**
@@ -896,11 +972,20 @@ class MarketingCampaignService
             ];
         }
 
-        // OUTCOME_TRAFFIC (and similar): LINK_CLICKS without destination_type=WEBSITE.
+        // OUTCOME_TRAFFIC: try website link combos that accounts still accept, then undefined destination.
         return [
+            array_merge($base, [
+                'optimization_goal' => 'LINK_CLICKS',
+                'destination_type' => 'WEBSITE',
+            ]),
+            array_merge($base, [
+                'optimization_goal' => 'LANDING_PAGE_VIEWS',
+                'destination_type' => 'WEBSITE',
+            ]),
             array_merge($base, ['optimization_goal' => 'LINK_CLICKS']),
             array_merge($base, ['optimization_goal' => 'LANDING_PAGE_VIEWS']),
             array_merge($base, ['optimization_goal' => 'REACH']),
+            array_merge($base, ['optimization_goal' => 'IMPRESSIONS']),
         ];
     }
 
