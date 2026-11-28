@@ -680,6 +680,33 @@ class MarketingCampaignService
         }
 
         $metaCampaignId = (string) $campaign->external_campaign_id;
+        $remote = $this->fetchMetaCampaignById($token, $metaCampaignId);
+        $remoteObjective = (string) ($remote['objective'] ?? '');
+
+        // Product website ads need OUTCOME_SALES. Do this BEFORE ad set create — Traffic shells keep returning 2490408.
+        $recreated = false;
+        if ($remoteObjective !== 'OUTCOME_SALES') {
+            $newMetaId = $this->createMetaCampaignShell($token, $accountId, $campaign, 'OUTCOME_SALES');
+            if (empty($newMetaId['id'])) {
+                return [
+                    'ok' => false,
+                    'message' => 'Could not create OUTCOME_SALES Meta campaign: ' . ($newMetaId['error'] ?? 'unknown'),
+                    'previous_objective' => $remoteObjective ?: 'unknown',
+                    'external_campaign_id' => $metaCampaignId,
+                ];
+            }
+            $oldId = $metaCampaignId;
+            $metaCampaignId = (string) $newMetaId['id'];
+            $campaign->update([
+                'external_campaign_id' => $metaCampaignId,
+                'objective' => 'conversions',
+                'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '')
+                    . "Switched Meta campaign to OUTCOME_SALES for product ads (old ID {$oldId}, objective {$remoteObjective})."),
+            ]);
+            $recreated = true;
+            $campaign = $campaign->fresh(['products.videos', 'products.media']);
+        }
+
         $mediaSummary = $this->attachMetaCreativesFromProducts(
             $token,
             $accountId,
@@ -687,34 +714,6 @@ class MarketingCampaignService
             $campaign,
             $campaign->products
         );
-
-        // Product website ads often need OUTCOME_SALES + WEBSITE. Traffic campaigns can reject all goals (2490408).
-        $needsSalesShell = ($mediaSummary['ads_created'] ?? 0) < 1
-            && $this->metaErrorLooksLikeGoalMismatch($mediaSummary);
-
-        $recreated = false;
-        if ($needsSalesShell) {
-            $newMetaId = $this->createMetaCampaignShell($token, $accountId, $campaign, 'OUTCOME_SALES');
-            if (!empty($newMetaId['id'])) {
-                $oldId = $metaCampaignId;
-                $metaCampaignId = (string) $newMetaId['id'];
-                $campaign->update([
-                    'external_campaign_id' => $metaCampaignId,
-                    'objective' => 'conversions',
-                    'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '')
-                        . "Recreated Meta campaign as OUTCOME_SALES for product website ads (old Meta ID {$oldId})."),
-                ]);
-                $recreated = true;
-                $campaign = $campaign->fresh(['products.videos', 'products.media']);
-                $mediaSummary = $this->attachMetaCreativesFromProducts(
-                    $token,
-                    $accountId,
-                    $metaCampaignId,
-                    $campaign,
-                    $campaign->products
-                );
-            }
-        }
 
         $adsCreated = (int) ($mediaSummary['ads_created'] ?? 0);
         $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, $metaCampaignId);
@@ -953,40 +952,64 @@ class MarketingCampaignService
      * @param  array<string, mixed>  $base
      * @return list<array<string, mixed>>
      */
-    private function metaAdSetAttemptsForObjective(string $metaObjective, array $base): array
+    private function metaAdSetAttemptsForObjective(string $metaObjective, array $base, ?string $pixelId = null): array
     {
         if ($metaObjective === 'OUTCOME_AWARENESS') {
             return [array_merge($base, ['optimization_goal' => 'REACH'])];
         }
 
+        $attempts = [];
+
         if ($metaObjective === 'OUTCOME_SALES') {
-            return [
-                array_merge($base, [
+            if ($pixelId) {
+                foreach (['PURCHASE', 'VIEW_CONTENT', 'ADD_TO_CART'] as $event) {
+                    $attempts[] = array_merge($base, [
+                        'optimization_goal' => 'OFFSITE_CONVERSIONS',
+                        'destination_type' => 'WEBSITE',
+                        'promoted_object' => json_encode([
+                            'pixel_id' => $pixelId,
+                            'custom_event_type' => $event,
+                        ]),
+                    ]);
+                }
+            }
+
+            $attempts[] = array_merge($base, [
+                'optimization_goal' => 'LANDING_PAGE_VIEWS',
+                'destination_type' => 'WEBSITE',
+            ]);
+            $attempts[] = array_merge($base, [
+                'optimization_goal' => 'LINK_CLICKS',
+                'destination_type' => 'WEBSITE',
+            ]);
+            if ($pixelId) {
+                $attempts[] = array_merge($base, [
                     'optimization_goal' => 'LINK_CLICKS',
                     'destination_type' => 'WEBSITE',
-                ]),
-                array_merge($base, [
-                    'optimization_goal' => 'LANDING_PAGE_VIEWS',
-                    'destination_type' => 'WEBSITE',
-                ]),
-            ];
+                    'promoted_object' => json_encode(['pixel_id' => $pixelId]),
+                ]);
+            }
+
+            return $attempts;
         }
 
-        // OUTCOME_TRAFFIC: try website link combos that accounts still accept, then undefined destination.
+        // OUTCOME_TRAFFIC fallbacks (usually avoided for product ads).
         return [
+            array_merge($base, ['optimization_goal' => 'LINK_CLICKS']),
+            array_merge($base, ['optimization_goal' => 'LANDING_PAGE_VIEWS']),
             array_merge($base, [
                 'optimization_goal' => 'LINK_CLICKS',
                 'destination_type' => 'WEBSITE',
             ]),
-            array_merge($base, [
-                'optimization_goal' => 'LANDING_PAGE_VIEWS',
-                'destination_type' => 'WEBSITE',
-            ]),
-            array_merge($base, ['optimization_goal' => 'LINK_CLICKS']),
-            array_merge($base, ['optimization_goal' => 'LANDING_PAGE_VIEWS']),
-            array_merge($base, ['optimization_goal' => 'REACH']),
-            array_merge($base, ['optimization_goal' => 'IMPRESSIONS']),
         ];
+    }
+
+    private function resolveMetaPixelId(): ?string
+    {
+        $pixel = Settings::group('site')->get('site_facebook_pixel_id');
+        $pixel = preg_replace('/\D+/', '', (string) ($pixel ?: '')) ?: null;
+
+        return $pixel;
     }
 
     private function fetchMetaCampaignById(string $token, string $metaId): array
@@ -1048,25 +1071,14 @@ class MarketingCampaignService
         // Meta expects budget in the account's smallest currency unit (e.g. cents).
         $budgetMinor = max(100, (int) round($dailyBudget * 100));
 
-        // Use Meta's real campaign objective (immutable). Mismatched optimization_goal → subcode 2490408.
         $remoteCampaign = $this->fetchMetaCampaignById($token, $metaCampaignId);
-        $metaObjective = (string) ($remoteCampaign['objective'] ?? '');
-        if ($metaObjective === '') {
-            $metaObjective = match ($campaign->objective) {
-                'awareness' => 'OUTCOME_AWARENESS',
-                'catalog', 'conversions' => 'OUTCOME_SALES',
-                default => 'OUTCOME_TRAFFIC',
-            };
-        }
+        $metaObjective = (string) ($remoteCampaign['objective'] ?? 'OUTCOME_SALES');
+        $pixelId = $this->resolveMetaPixelId();
 
-        // Website product-link ads:
-        // - Never put page_id in promoted_object (that forces Page-visit goals → 2490408 with LINK_CLICKS).
-        // - OUTCOME_TRAFFIC does NOT allow destination_type=WEBSITE (only UNDEFINED/MESSENGER/WHATSAPP/PHONE_CALL).
-        //   Put the store URL on the creative; omit destination_type for traffic.
-        // - OUTCOME_SALES allows destination_type=WEBSITE.
         $targeting = [
             'geo_locations' => ['countries' => ['PK']],
-            'targeting_automation' => ['advantage_audience' => 0],
+            'age_min' => 18,
+            'targeting_automation' => ['advantage_audience' => 1],
         ];
 
         $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
@@ -1078,7 +1090,7 @@ class MarketingCampaignService
             'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
             'status' => 'PAUSED',
             'targeting' => json_encode($targeting),
-        ]);
+        ], $pixelId);
 
         $adSetRes = null;
         $attemptErrors = [];
@@ -1090,6 +1102,7 @@ class MarketingCampaignService
             $attemptErrors[] = [
                 'optimization_goal' => $attempt['optimization_goal'] ?? null,
                 'destination_type' => $attempt['destination_type'] ?? null,
+                'has_pixel' => isset($attempt['promoted_object']),
                 'error' => $this->formatMetaError($adSetRes),
                 'subcode' => $adSetRes->json('error.error_subcode'),
             ];
@@ -1097,13 +1110,17 @@ class MarketingCampaignService
 
         if (!$adSetRes || !$adSetRes->successful()) {
             $last = $attemptErrors[array_key_last($attemptErrors)]['error'] ?? 'Unknown Meta ad set error';
+            $hint = $pixelId
+                ? ''
+                : ' Tip: save Facebook Pixel ID in Facebook CAPI settings — Sales ads usually need a pixel for OFFSITE_CONVERSIONS.';
 
             return [
                 'ads_created' => 0,
-                'message' => 'Ad set failed: ' . $last,
+                'message' => 'Ad set failed: ' . $last . $hint,
                 'meta_error' => $adSetRes?->json('error'),
                 'attempts' => $attemptErrors,
                 'meta_objective' => $metaObjective,
+                'pixel_id' => $pixelId,
             ];
         }
 
