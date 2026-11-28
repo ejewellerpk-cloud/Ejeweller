@@ -57,11 +57,17 @@ class MarketingCampaignResource extends JsonResource
             }),
             'adsets' => $this->whenLoaded('adsets', function () {
                 return $this->adsets->map(function ($a) {
+                    $products = ($a->relationLoaded('products') ? $a->products : collect());
+                    if ($products->isEmpty() && $a->product) {
+                        $products = collect([$a->product]);
+                    }
+
                     return [
                         'id' => $a->id,
                         'name' => $a->name,
                         'product_id' => $a->product_id,
                         'product_name' => $a->product?->name,
+                        'is_draft' => (bool) ($a->is_draft ?? empty($a->external_adset_id)),
                         'external_adset_id' => $a->external_adset_id,
                         'external_ad_id' => $a->external_ad_id,
                         'status' => $a->status,
@@ -76,6 +82,15 @@ class MarketingCampaignResource extends JsonResource
                         'max_cpa' => (float) $a->max_cpa,
                         'margin_share_pct' => (int) $a->margin_share_pct,
                         'budget_reason' => $a->budget_reason,
+                        'targeting' => $a->targeting ?: new \stdClass(),
+                        'sort_order' => (int) ($a->sort_order ?? 0),
+                        'products' => $products->map(fn ($p) => [
+                            'id' => $p->id,
+                            'name' => $p->name,
+                            'sku' => $p->sku,
+                            'thumb' => $p->thumb ?? $p->cover ?? null,
+                            'selling_price' => (float) ($p->selling_price ?? 0),
+                        ])->values()->all(),
                         'last_error' => $a->last_error,
                         'last_synced_at' => optional($a->last_synced_at)->toDateTimeString(),
                     ];

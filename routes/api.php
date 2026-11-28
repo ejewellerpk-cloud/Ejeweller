@@ -957,7 +957,13 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/{campaign}/attach-meta-ads', [MarketingCampaignController::class, 'attachMetaAds']);
         Route::get('/{campaign}/verify-meta', [MarketingCampaignController::class, 'verifyMeta']);
         Route::post('/{campaign}/sync-adsets', [MarketingCampaignController::class, 'syncAdsets']);
+        Route::post('/{campaign}/plan-adsets', [MarketingCampaignController::class, 'planAdsets']);
+        Route::post('/{campaign}/adsets/move-product', [MarketingCampaignController::class, 'moveAdsetProduct']);
         Route::post('/{campaign}/adsets/{adset}/status', [MarketingCampaignController::class, 'setAdsetStatus']);
+        Route::post('/{campaign}/adsets/{adset}/copy', [MarketingCampaignController::class, 'copyAdset']);
+        Route::match(['put', 'patch', 'post'], '/{campaign}/adsets/{adset}', [MarketingCampaignController::class, 'updateAdset']);
+        Route::post('/{campaign}/adsets/{adset}/products', [MarketingCampaignController::class, 'addAdsetProduct']);
+        Route::delete('/{campaign}/adsets/{adset}/products/{product}', [MarketingCampaignController::class, 'removeAdsetProduct']);
         Route::delete('/{campaign}/adsets/{adset}', [MarketingCampaignController::class, 'destroyAdset']);
         Route::post('/{campaign}/spends', [MarketingCampaignController::class, 'addSpend']);
         Route::delete('/spends/{spend}', [MarketingCampaignController::class, 'deleteSpend']);

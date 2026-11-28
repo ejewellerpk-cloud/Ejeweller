@@ -101,6 +101,122 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
+    public function planAdsets(Request $request, MarketingCampaign $campaign)
+    {
+        try {
+            $result = $this->campaigns->planAdsets($campaign, $request->boolean('reset'));
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function updateAdset(Request $request, MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    {
+        $data = $request->validate([
+            'name' => ['nullable', 'string', 'max:120'],
+            'daily_budget' => ['nullable', 'numeric', 'min:100'],
+            'product_ids' => ['nullable', 'array'],
+            'product_ids.*' => ['integer'],
+            'targeting' => ['nullable', 'array'],
+            'targeting.age_min' => ['nullable', 'integer', 'min:13', 'max:65'],
+            'targeting.age_max' => ['nullable', 'integer', 'min:13', 'max:65'],
+            'targeting.genders' => ['nullable', 'array'],
+            'targeting.geo_locations' => ['nullable', 'array'],
+            'targeting.targeting_automation' => ['nullable', 'array'],
+        ]);
+
+        try {
+            $result = $this->campaigns->updateAdsetPlan($campaign, $adset, $data);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function copyAdset(MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    {
+        try {
+            $result = $this->campaigns->copyAdset($campaign, $adset);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function moveAdsetProduct(Request $request, MarketingCampaign $campaign)
+    {
+        $data = $request->validate([
+            'product_id' => ['required', 'integer'],
+            'from_adset_id' => ['required', 'integer'],
+            'to_adset_id' => ['required', 'integer'],
+        ]);
+
+        try {
+            $result = $this->campaigns->moveProductBetweenAdsets(
+                $campaign,
+                (int) $data['product_id'],
+                (int) $data['from_adset_id'],
+                (int) $data['to_adset_id']
+            );
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function addAdsetProduct(Request $request, MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    {
+        $data = $request->validate(['product_id' => ['required', 'integer']]);
+
+        try {
+            $result = $this->campaigns->addProductToAdset($campaign, $adset, (int) $data['product_id']);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function removeAdsetProduct(MarketingCampaign $campaign, MarketingCampaignAdset $adset, Product $product)
+    {
+        try {
+            $result = $this->campaigns->removeProductFromAdset($campaign, $adset, (int) $product->id);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
     public function addSpend(Request $request, MarketingCampaign $campaign)
     {
         $data = $request->validate([

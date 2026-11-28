@@ -44,7 +44,10 @@ class MarketingCampaignService
         return MarketingCampaign::query()
             ->with([
                 'products' => fn ($q) => $q->with(['videos', 'media']),
-                'adsets' => fn ($q) => $q->with('product:id,name,slug,sku')->orderByDesc('id'),
+                'adsets' => fn ($q) => $q->with([
+                    'product:id,name,slug,sku',
+                    'products' => fn ($pq) => $pq->with('media'),
+                ])->orderBy('sort_order')->orderByDesc('id'),
             ])
             ->withSum(['spends as total_spend'], 'spend')
             ->where(function ($query) use ($requests) {
@@ -88,7 +91,10 @@ class MarketingCampaignService
         return $campaign->load([
             'spends' => fn ($q) => $q->orderByDesc('spend_date'),
             'products' => fn ($q) => $q->with(['videos', 'media']),
-            'adsets' => fn ($q) => $q->with('product:id,name,slug,sku')->orderByDesc('id'),
+            'adsets' => fn ($q) => $q->with([
+                'product:id,name,slug,sku',
+                'products' => fn ($pq) => $pq->with('media'),
+            ])->orderBy('sort_order')->orderByDesc('id'),
         ])->loadSum(['spends as total_spend'], 'spend');
     }
 
@@ -291,6 +297,347 @@ class MarketingCampaignService
             'id' => $objectId,
             'label' => $label,
         ];
+    }
+
+    /**
+     * Build draft ad sets: default 1 product → 1 ad set. Used by planner before Meta push.
+     */
+    public function planAdsets(MarketingCampaign $campaign, bool $resetUnpushed = false): array
+    {
+        if (!Schema::hasTable('marketing_campaign_adsets')) {
+            return ['ok' => false, 'message' => 'Run php artisan migrate --force first.'];
+        }
+
+        $campaign->load(['products' => fn ($q) => $q->with(['media', 'category:id,name', 'brand:id,name'])]);
+        if ($campaign->products->isEmpty()) {
+            return ['ok' => false, 'message' => 'Link products on this campaign first.'];
+        }
+
+        if ($resetUnpushed) {
+            MarketingCampaignAdset::query()
+                ->where('marketing_campaign_id', $campaign->id)
+                ->where(function ($q) {
+                    $q->where('is_draft', true)->orWhereNull('external_adset_id');
+                })
+                ->whereNull('external_adset_id')
+                ->delete();
+        }
+
+        $assigned = MarketingCampaignAdset::query()
+            ->where('marketing_campaign_id', $campaign->id)
+            ->with('products:id')
+            ->get()
+            ->flatMap(fn ($a) => $a->products->pluck('id'))
+            ->unique()
+            ->all();
+
+        // Also count legacy product_id
+        $legacy = MarketingCampaignAdset::query()
+            ->where('marketing_campaign_id', $campaign->id)
+            ->whereNotNull('product_id')
+            ->pluck('product_id')
+            ->all();
+        $assigned = array_values(array_unique(array_merge($assigned, $legacy)));
+
+        $created = 0;
+        $campaignCap = (float) ($campaign->daily_budget ?: 0);
+        $sort = (int) MarketingCampaignAdset::query()->where('marketing_campaign_id', $campaign->id)->max('sort_order');
+
+        foreach ($campaign->products as $product) {
+            if (in_array($product->id, $assigned, true)) {
+                continue;
+            }
+            $sort++;
+            $this->createDraftAdset($campaign, [$product], $campaignCap, $sort);
+            $created++;
+        }
+
+        $campaign = $this->show($campaign->fresh());
+
+        return [
+            'ok' => true,
+            'created' => $created,
+            'message' => $created > 0
+                ? "Planned {$created} ad set(s) — 1 product each. Review before Push."
+                : 'Ad set plan ready. Review, edit, then Push to Meta.',
+            'campaign' => $campaign,
+            'adsets' => $campaign->adsets,
+        ];
+    }
+
+    private function createDraftAdset(MarketingCampaign $campaign, array $products, float $campaignCap, int $sort = 0): MarketingCampaignAdset
+    {
+        $products = array_values(array_filter($products));
+        $primary = $products[0];
+        $economics = $this->aggregateAdsetEconomics($products, $campaignCap);
+        $targeting = $this->autoTargetingForProducts($products);
+        $name = count($products) === 1
+            ? ($campaign->name . ' · ' . $primary->name)
+            : ($campaign->name . ' · ' . count($products) . ' products');
+
+        $adset = MarketingCampaignAdset::query()->create([
+            'marketing_campaign_id' => $campaign->id,
+            'product_id' => $primary->id,
+            'name' => $this->sanitizeMetaAdText($name, 100),
+            'status' => 'PAUSED',
+            'is_draft' => true,
+            'daily_budget' => $economics['daily_budget'],
+            'selling_price' => $economics['selling_price'],
+            'discount_percent' => $economics['discount_percent'],
+            'effective_price' => $economics['effective_price'],
+            'buying_price' => $economics['buying_price'],
+            'shipping_cost' => $economics['shipping_cost'],
+            'margin' => $economics['margin'],
+            'max_cpa' => $economics['max_cpa'],
+            'margin_share_pct' => $economics['margin_share_pct'],
+            'budget_reason' => $economics['budget_reason'],
+            'targeting' => $targeting,
+            'sort_order' => $sort,
+        ]);
+
+        $sync = [];
+        foreach ($products as $i => $p) {
+            $sync[$p->id] = ['sort_order' => $i];
+        }
+        if (Schema::hasTable('marketing_campaign_adset_product')) {
+            $adset->products()->sync($sync);
+        }
+
+        return $adset->load(['products.media', 'product']);
+    }
+
+    private function aggregateAdsetEconomics(array $products, float $campaignCap = 0): array
+    {
+        $okRows = [];
+        foreach ($products as $product) {
+            $row = $this->computeProductAdEconomics($product, $campaignCap);
+            if ($row['ok'] ?? false) {
+                $okRows[] = $row;
+            }
+        }
+        if ($okRows === []) {
+            $fallback = $this->computeProductAdEconomics($products[0], $campaignCap);
+
+            return array_merge($fallback, [
+                'ok' => false,
+                'daily_budget' => 100,
+                'daily_budget_minor' => 10000,
+                'budget_reason' => $fallback['message'] ?? 'Margin too low',
+            ]);
+        }
+
+        // Conservative: use the tightest (lowest) safe daily budget / CPA across products.
+        usort($okRows, fn ($a, $b) => ($a['daily_budget'] <=> $b['daily_budget']));
+        $picked = $okRows[0];
+        if (count($okRows) > 1) {
+            $picked['budget_reason'] = 'Multi-product ad set — using safest budget from lowest-margin item. '
+                . ($picked['budget_reason'] ?? '');
+        }
+
+        return $picked;
+    }
+
+    public function autoTargetingForProducts(array $products): array
+    {
+        $names = collect($products)->map(fn ($p) => strtolower(
+            trim(($p->name ?? '') . ' ' . ($p->category?->name ?? '') . ' ' . ($p->brand?->name ?? ''))
+        ))->implode(' ');
+
+        $genders = null;
+        if (preg_match('/\b(women|woman|ladies|female|girl|earring|necklace|bracelet|ring|jewelry|jewellery)\b/', $names)) {
+            $genders = [2]; // female-leaning catalog — Advantage can expand
+        } elseif (preg_match('/\b(men|man|male|gents)\b/', $names)) {
+            $genders = [1];
+        }
+
+        $ageMin = 18;
+        $ageMax = 54;
+        if (preg_match('/\b(kids|child|baby)\b/', $names)) {
+            $ageMin = 18; // parents
+            $ageMax = 45;
+        }
+
+        $targeting = [
+            'geo_locations' => ['countries' => ['PK']],
+            'age_min' => $ageMin,
+            'age_max' => $ageMax,
+            'targeting_automation' => ['advantage_audience' => 1],
+            'publisher_platforms' => ['facebook', 'instagram'],
+            'auto_note' => 'Auto from product category/name — edit before push if needed.',
+        ];
+        if ($genders) {
+            $targeting['genders'] = $genders;
+        }
+
+        return $targeting;
+    }
+
+    public function updateAdsetPlan(MarketingCampaign $campaign, MarketingCampaignAdset $adset, array $data): array
+    {
+        if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
+            return ['ok' => false, 'message' => 'Ad set mismatch.'];
+        }
+        if ($adset->isPushed() && empty($data['force_pushed_edit'])) {
+            return ['ok' => false, 'message' => 'Already on Meta — pause/edit targeting in Ads Manager, or copy to a new draft.'];
+        }
+
+        if (isset($data['name'])) {
+            $adset->name = $this->sanitizeMetaAdText((string) $data['name'], 100);
+        }
+        if (array_key_exists('targeting', $data) && is_array($data['targeting'])) {
+            $adset->targeting = array_merge($adset->targeting ?? [], $data['targeting']);
+        }
+        if (isset($data['daily_budget'])) {
+            $adset->daily_budget = max(100, (float) $data['daily_budget']);
+        }
+        if (isset($data['product_ids']) && is_array($data['product_ids'])) {
+            $ids = array_values(array_unique(array_map('intval', $data['product_ids'])));
+            if ($ids === []) {
+                return ['ok' => false, 'message' => 'Ad set needs at least one product.'];
+            }
+            $products = Product::query()->with(['media', 'category:id,name', 'brand:id,name'])->whereIn('id', $ids)->get();
+            if ($products->count() !== count($ids)) {
+                return ['ok' => false, 'message' => 'One or more products not found.'];
+            }
+            $ordered = collect($ids)->map(fn ($id) => $products->firstWhere('id', $id))->filter()->all();
+            $economics = $this->aggregateAdsetEconomics($ordered, (float) ($campaign->daily_budget ?: 0));
+            $adset->fill([
+                'product_id' => $ordered[0]->id,
+                'daily_budget' => $economics['daily_budget'] ?? $adset->daily_budget,
+                'selling_price' => $economics['selling_price'] ?? 0,
+                'discount_percent' => $economics['discount_percent'] ?? 0,
+                'effective_price' => $economics['effective_price'] ?? 0,
+                'buying_price' => $economics['buying_price'] ?? 0,
+                'shipping_cost' => $economics['shipping_cost'] ?? 0,
+                'margin' => $economics['margin'] ?? 0,
+                'max_cpa' => $economics['max_cpa'] ?? 0,
+                'margin_share_pct' => $economics['margin_share_pct'] ?? 35,
+                'budget_reason' => $economics['budget_reason'] ?? $adset->budget_reason,
+            ]);
+            if (empty($data['targeting'])) {
+                $adset->targeting = $this->autoTargetingForProducts($ordered);
+            }
+            if (Schema::hasTable('marketing_campaign_adset_product')) {
+                $sync = [];
+                foreach ($ordered as $i => $p) {
+                    $sync[$p->id] = ['sort_order' => $i];
+                }
+                $adset->products()->sync($sync);
+            }
+        }
+
+        $adset->save();
+
+        return [
+            'ok' => true,
+            'message' => 'Ad set updated.',
+            'adset' => $adset->fresh(['products.media', 'product']),
+        ];
+    }
+
+    public function copyAdset(MarketingCampaign $campaign, MarketingCampaignAdset $adset): array
+    {
+        if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
+            return ['ok' => false, 'message' => 'Ad set mismatch.'];
+        }
+        $adset->load(['products.media', 'products.category', 'products.brand']);
+        $products = $adset->products->isNotEmpty()
+            ? $adset->products->all()
+            : array_filter([$adset->product]);
+        if ($products === []) {
+            return ['ok' => false, 'message' => 'Nothing to copy.'];
+        }
+        $sort = (int) MarketingCampaignAdset::query()->where('marketing_campaign_id', $campaign->id)->max('sort_order') + 1;
+        $copy = $this->createDraftAdset($campaign, $products, (float) ($campaign->daily_budget ?: 0), $sort);
+        $copy->update([
+            'name' => $this->sanitizeMetaAdText(($adset->name ?: 'Ad set') . ' (copy)', 100),
+            'targeting' => $adset->targeting ?: $copy->targeting,
+            'daily_budget' => $adset->daily_budget ?: $copy->daily_budget,
+        ]);
+
+        return [
+            'ok' => true,
+            'message' => 'Ad set copied as a new draft.',
+            'adset' => $copy->fresh(['products.media', 'product']),
+        ];
+    }
+
+    public function moveProductBetweenAdsets(
+        MarketingCampaign $campaign,
+        int $productId,
+        int $fromAdsetId,
+        int $toAdsetId
+    ): array {
+        $from = MarketingCampaignAdset::query()->where('marketing_campaign_id', $campaign->id)->find($fromAdsetId);
+        $to = MarketingCampaignAdset::query()->where('marketing_campaign_id', $campaign->id)->find($toAdsetId);
+        if (!$from || !$to) {
+            return ['ok' => false, 'message' => 'Ad set not found.'];
+        }
+        if ($from->isPushed() || $to->isPushed()) {
+            return ['ok' => false, 'message' => 'Move only works on draft (not-yet-pushed) ad sets. Copy first if needed.'];
+        }
+
+        $fromIds = $from->products()->pluck('products.id')->all();
+        if ($fromIds === [] && $from->product_id) {
+            $fromIds = [(int) $from->product_id];
+        }
+        if (!in_array($productId, array_map('intval', $fromIds), true)) {
+            return ['ok' => false, 'message' => 'Product is not in the source ad set.'];
+        }
+
+        $newFrom = array_values(array_filter($fromIds, fn ($id) => (int) $id !== $productId));
+        $toIds = $to->products()->pluck('products.id')->all();
+        if ($toIds === [] && $to->product_id) {
+            $toIds = [(int) $to->product_id];
+        }
+        $toIds[] = $productId;
+        $toIds = array_values(array_unique(array_map('intval', $toIds)));
+
+        if ($newFrom === []) {
+            $from->delete();
+        } else {
+            $this->updateAdsetPlan($campaign, $from, ['product_ids' => $newFrom]);
+        }
+        $this->updateAdsetPlan($campaign, $to->fresh(), ['product_ids' => $toIds]);
+
+        return [
+            'ok' => true,
+            'message' => 'Product moved.',
+            'campaign' => $this->show($campaign->fresh()),
+        ];
+    }
+
+    public function addProductToAdset(MarketingCampaign $campaign, MarketingCampaignAdset $adset, int $productId): array
+    {
+        if ($adset->isPushed()) {
+            return ['ok' => false, 'message' => 'Cannot edit products on a pushed ad set — copy it first.'];
+        }
+        $ids = $adset->products()->pluck('products.id')->all();
+        if ($ids === [] && $adset->product_id) {
+            $ids = [(int) $adset->product_id];
+        }
+        $ids[] = $productId;
+
+        return $this->updateAdsetPlan($campaign, $adset, ['product_ids' => array_values(array_unique($ids))]);
+    }
+
+    public function removeProductFromAdset(MarketingCampaign $campaign, MarketingCampaignAdset $adset, int $productId): array
+    {
+        if ($adset->isPushed()) {
+            return ['ok' => false, 'message' => 'Cannot edit products on a pushed ad set — copy it first.'];
+        }
+        $ids = $adset->products()->pluck('products.id')->all();
+        if ($ids === [] && $adset->product_id) {
+            $ids = [(int) $adset->product_id];
+        }
+        $ids = array_values(array_filter($ids, fn ($id) => (int) $id !== $productId));
+        if ($ids === []) {
+            $adset->delete();
+
+            return ['ok' => true, 'message' => 'Ad set removed (no products left).', 'deleted' => true];
+        }
+
+        return $this->updateAdsetPlan($campaign, $adset, ['product_ids' => $ids]);
     }
 
     public function addSpend(MarketingCampaign $campaign, array $data): MarketingCampaignSpend
@@ -949,12 +1296,29 @@ class MarketingCampaignService
             $campaign = $campaign->fresh(['products.videos', 'products.media']);
         }
 
-        $mediaSummary = $this->attachMetaCreativesFromProducts(
+        $this->planAdsets($campaign, false);
+        $drafts = MarketingCampaignAdset::query()
+            ->where('marketing_campaign_id', $campaign->id)
+            ->whereNull('external_adset_id')
+            ->with(['products' => fn ($q) => $q->with(['videos', 'media']), 'product'])
+            ->orderBy('sort_order')
+            ->get();
+
+        if ($drafts->isEmpty()) {
+            return [
+                'ok' => false,
+                'message' => 'No draft ad sets to push. Open Plan ad sets, or all ad sets were already pushed.',
+                'external_campaign_id' => $metaCampaignId,
+                'ads_manager_url' => $this->adsManagerCampaignUrl($accountId, $metaCampaignId),
+            ];
+        }
+
+        $mediaSummary = $this->pushDraftAdsetsToMeta(
             $token,
             $accountId,
             $metaCampaignId,
             $campaign,
-            $campaign->products,
+            $drafts,
             $pageId,
             'OUTCOME_SALES'
         );
@@ -1304,8 +1668,7 @@ class MarketingCampaignService
     }
 
     /**
-     * Create one PAUSED Meta ad set (+ ad) per product with margin-safe daily budget.
-     * Re-push creates additional ad sets so winners can stay ACTIVE while others stay PAUSED.
+     * First-push helper: plan 1:1 drafts then push to Meta.
      */
     private function attachMetaCreativesFromProducts(
         string $token,
@@ -1323,6 +1686,37 @@ class MarketingCampaignService
             ];
         }
 
+        $this->planAdsets($campaign, false);
+        $drafts = MarketingCampaignAdset::query()
+            ->where('marketing_campaign_id', $campaign->id)
+            ->whereNull('external_adset_id')
+            ->with(['products' => fn ($q) => $q->with(['videos', 'media']), 'product'])
+            ->orderBy('sort_order')
+            ->get();
+
+        return $this->pushDraftAdsetsToMeta(
+            $token,
+            $accountId,
+            $metaCampaignId,
+            $campaign,
+            $drafts,
+            $pageId,
+            $knownObjective
+        );
+    }
+
+    /**
+     * Push planned draft ad sets to Meta (1 Meta ad set each; 1+ product ads inside).
+     */
+    private function pushDraftAdsetsToMeta(
+        string $token,
+        string $accountId,
+        string $metaCampaignId,
+        MarketingCampaign $campaign,
+        $drafts,
+        ?string $pageId = null,
+        ?string $knownObjective = null
+    ): array {
         if (!Schema::hasTable('marketing_campaign_adsets')) {
             return [
                 'ads_created' => 0,
@@ -1338,6 +1732,13 @@ class MarketingCampaignService
             ];
         }
 
+        if ($drafts->isEmpty()) {
+            return [
+                'ads_created' => 0,
+                'message' => 'No draft ad sets to push.',
+            ];
+        }
+
         $metaObjective = $knownObjective ?: null;
         if (!$metaObjective) {
             $remoteCampaign = $this->fetchMetaCampaignById($token, $metaCampaignId);
@@ -1346,9 +1747,9 @@ class MarketingCampaignService
         $pixelId = $this->resolveMetaPixelId();
 
         $created = 0;
+        $adsCreated = 0;
         $errors = [];
         $billingBlocked = false;
-        $skippedMargin = 0;
         $adsetRows = [];
         $base = rtrim((string) config('app.url'), '/');
         if (Str::startsWith($base, 'http://')) {
@@ -1356,34 +1757,23 @@ class MarketingCampaignService
         }
         $captionUrl = $base;
         $host = parse_url($base, PHP_URL_HOST) ?: 'ejeweller.pk';
-        $campaignCap = (float) ($campaign->daily_budget ?: 0);
 
-        foreach ($products->take(5) as $product) {
-            $economics = $this->computeProductAdEconomics($product, $campaignCap);
-            if (!($economics['ok'] ?? false)) {
-                $skippedMargin++;
-                $errors[] = $product->name . ': ' . ($economics['message'] ?? 'margin too low for safe ads');
+        foreach ($drafts as $draft) {
+            $products = $draft->products;
+            if ($products->isEmpty() && $draft->product) {
+                $products = collect([$draft->product->loadMissing(['videos', 'media'])]);
+            }
+            if ($products->isEmpty()) {
+                $errors[] = ($draft->name ?: 'Ad set') . ': no products';
                 continue;
             }
 
-            $budgetMinor = (int) $economics['daily_budget_minor'];
-            $adsetName = $this->sanitizeMetaAdText(
-                $campaign->name . ' · ' . $product->name . ' · v' . (MarketingCampaignAdset::query()
-                    ->where('marketing_campaign_id', $campaign->id)
-                    ->where('product_id', $product->id)
-                    ->count() + 1),
-                100
-            );
-
-            $targeting = [
-                'geo_locations' => ['countries' => ['PK']],
-                'age_min' => 18,
-                'targeting_automation' => ['advantage_audience' => 1],
-            ];
+            $budgetMinor = max(100, (int) round(((float) $draft->daily_budget ?: 100) * 100));
+            $targeting = $this->normalizeTargetingForMeta($draft->targeting ?: $this->autoTargetingForProducts($products->all()));
 
             $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
                 'access_token' => $token,
-                'name' => $adsetName,
+                'name' => $this->sanitizeMetaAdText((string) $draft->name, 100),
                 'campaign_id' => $metaCampaignId,
                 'daily_budget' => $budgetMinor,
                 'billing_event' => 'IMPRESSIONS',
@@ -1407,144 +1797,160 @@ class MarketingCampaignService
             }
 
             if ($billingBlocked) {
-                $errors[] = $product->name . ': ' . ($attemptErrors[0] ?? 'billing required');
+                $errors[] = $draft->name . ': ' . ($attemptErrors[0] ?? 'billing required');
                 break;
             }
-
             if (!$adSetRes || !$adSetRes->successful()) {
-                $errors[] = $product->name . ': ad set — ' . ($attemptErrors[0] ?? 'failed');
+                $errors[] = $draft->name . ': ad set — ' . ($attemptErrors[0] ?? 'failed');
+                $draft->update(['last_error' => $attemptErrors[0] ?? 'ad set failed']);
                 continue;
             }
 
             $adSetId = (string) ($adSetRes->json('id') ?? '');
             if ($adSetId === '') {
-                $errors[] = $product->name . ': Meta returned no ad set id';
+                $errors[] = $draft->name . ': Meta returned no ad set id';
                 continue;
             }
 
-            $link = $base . '/product/' . ltrim((string) $product->slug, '/');
-            if ($campaign->utm_query) {
-                $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
-            }
+            $firstAdId = null;
+            $firstCreativeId = null;
+            $productAds = 0;
 
-            $imagePayload = $this->resolveMetaCreativeImage($token, $accountId, $product);
-            if (!($imagePayload['ok'] ?? false)) {
-                $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
-                continue;
-            }
+            foreach ($products as $product) {
+                $link = $base . '/product/' . ltrim((string) $product->slug, '/');
+                if ($campaign->utm_query) {
+                    $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
+                }
 
-            $title = $this->sanitizeMetaAdText((string) $product->name, 100);
-            $message = $this->sanitizeMetaAdText(
-                strip_tags((string) ($product->description ?: $product->name)),
-                200
-            ) ?: $title;
-
-            $creativeId = null;
-            $creativeErrors = [];
-            foreach ($this->metaCreativeLinkDataAttempts($pageId, $link, $captionUrl, $host, $title, $message, $imagePayload) as $storySpec) {
-                $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
-                    'access_token' => $token,
-                    'name' => $this->sanitizeMetaAdText($campaign->name . ' - ' . $product->name, 100),
-                    'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
-                ]);
-                if ($creativeRes->successful()) {
-                    $creativeId = (string) ($creativeRes->json('id') ?? '');
-                    if ($creativeId !== '') {
-                        break;
-                    }
-                    $creativeErrors[] = 'empty creative id';
+                $imagePayload = $this->resolveMetaCreativeImage($token, $accountId, $product);
+                if (!($imagePayload['ok'] ?? false)) {
+                    $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
                     continue;
                 }
-                $creativeErrors[] = $this->formatMetaError($creativeRes);
-                if ($this->isMetaBillingError($creativeRes)) {
-                    $billingBlocked = true;
-                    break;
+
+                $title = $this->sanitizeMetaAdText((string) $product->name, 100);
+                $message = $this->sanitizeMetaAdText(
+                    strip_tags((string) ($product->description ?: $product->name)),
+                    200
+                ) ?: $title;
+
+                $creativeId = null;
+                $creativeErrors = [];
+                foreach ($this->metaCreativeLinkDataAttempts($pageId, $link, $captionUrl, $host, $title, $message, $imagePayload) as $storySpec) {
+                    $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
+                        'access_token' => $token,
+                        'name' => $this->sanitizeMetaAdText($draft->name . ' - ' . $product->name, 100),
+                        'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
+                    ]);
+                    if ($creativeRes->successful()) {
+                        $creativeId = (string) ($creativeRes->json('id') ?? '');
+                        if ($creativeId !== '') {
+                            break;
+                        }
+                        $creativeErrors[] = 'empty creative id';
+                        continue;
+                    }
+                    $creativeErrors[] = $this->formatMetaError($creativeRes);
+                    if ($this->isMetaBillingError($creativeRes)) {
+                        $billingBlocked = true;
+                        break;
+                    }
                 }
+
+                if ($billingBlocked) {
+                    $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'billing required');
+                    break 2;
+                }
+                if (!$creativeId) {
+                    $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'creative failed');
+                    continue;
+                }
+
+                $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
+                    'access_token' => $token,
+                    'name' => $title,
+                    'adset_id' => $adSetId,
+                    'creative' => json_encode(['creative_id' => $creativeId]),
+                    'status' => 'PAUSED',
+                ]);
+
+                if (!$adRes->successful()) {
+                    $errors[] = $product->name . ': ad — ' . $this->formatMetaError($adRes);
+                    if ($this->isMetaBillingError($adRes)) {
+                        $billingBlocked = true;
+                        break 2;
+                    }
+                    continue;
+                }
+
+                $adId = (string) ($adRes->json('id') ?? '');
+                $firstAdId = $firstAdId ?: $adId;
+                $firstCreativeId = $firstCreativeId ?: $creativeId;
+                $productAds++;
+                $adsCreated++;
             }
 
-            if ($billingBlocked) {
-                $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'billing required');
-                break;
-            }
-
-            if (!$creativeId) {
-                $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'creative failed');
+            if ($productAds < 1) {
+                $errors[] = $draft->name . ': no ads created inside ad set';
                 continue;
             }
 
-            $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
-                'access_token' => $token,
-                'name' => $title,
-                'adset_id' => $adSetId,
-                'creative' => json_encode(['creative_id' => $creativeId]),
-                'status' => 'PAUSED',
-            ]);
-
-            if (!$adRes->successful()) {
-                $errors[] = $product->name . ': ad — ' . $this->formatMetaError($adRes);
-                if ($this->isMetaBillingError($adRes)) {
-                    $billingBlocked = true;
-                    break;
-                }
-                continue;
-            }
-
-            $adId = (string) ($adRes->json('id') ?? '');
-            $row = MarketingCampaignAdset::query()->create([
-                'marketing_campaign_id' => $campaign->id,
-                'product_id' => $product->id,
-                'name' => $adsetName,
+            $draft->update([
                 'external_adset_id' => $adSetId,
-                'external_ad_id' => $adId ?: null,
-                'external_creative_id' => $creativeId,
+                'external_ad_id' => $firstAdId,
+                'external_creative_id' => $firstCreativeId,
                 'status' => 'PAUSED',
+                'is_draft' => false,
                 'meta_effective_status' => 'PAUSED',
-                'daily_budget' => $economics['daily_budget'],
-                'selling_price' => $economics['selling_price'],
-                'discount_percent' => $economics['discount_percent'],
-                'effective_price' => $economics['effective_price'],
-                'buying_price' => $economics['buying_price'],
-                'shipping_cost' => $economics['shipping_cost'],
-                'margin' => $economics['margin'],
-                'max_cpa' => $economics['max_cpa'],
-                'margin_share_pct' => $economics['margin_share_pct'],
-                'budget_reason' => $economics['budget_reason'],
+                'last_error' => null,
                 'last_synced_at' => now(),
             ]);
-            $adsetRows[] = $row->id;
+            $adsetRows[] = $draft->id;
             $created++;
         }
 
-        $videoHint = $products->sum(fn ($p) => $p->videos->count());
         if ($billingBlocked && $created === 0) {
             $message = 'Meta blocked ad creation: this ad account has no valid payment method. '
                 . 'Open Ads Manager → Billing & payments and add a card/payment method, then try Push Ads again.';
         } else {
             $message = $created > 0
-                ? "Created {$created} margin-safe ad set(s) (PAUSED). Enable winners from the campaign list; pause the rest."
-                : 'Could not attach product creatives.';
-            if ($skippedMargin > 0) {
-                $message .= " Skipped {$skippedMargin} product(s) — margin too low after discount/cost (loss protection).";
-            }
-            if ($videoHint > 0 && !$billingBlocked) {
-                $message .= " {$videoHint} product video(s) are linked in-store — upload those in Ads Manager if you want video ads.";
-            }
+                ? "Pushed {$created} ad set(s) with {$adsCreated} product ad(s) (PAUSED). Enable winners from the campaign list."
+                : 'Could not push draft ad sets.';
             if ($errors) {
                 $message .= ' Issues: ' . implode('; ', array_slice($errors, 0, 3));
             }
         }
 
         return [
-            'ads_created' => $created,
+            'ads_created' => $adsCreated,
+            'adsets_pushed' => $created,
             'adset_ids' => $adsetRows,
             'page_id' => $pageId,
             'errors' => $errors,
             'billing_required' => $billingBlocked,
-            'skipped_margin' => $skippedMargin,
             'meta_objective' => $metaObjective,
             'pixel_id' => $pixelId,
             'message' => $message,
         ];
+    }
+
+    private function normalizeTargetingForMeta(array $targeting): array
+    {
+        $out = [
+            'geo_locations' => $targeting['geo_locations'] ?? ['countries' => ['PK']],
+            'age_min' => (int) ($targeting['age_min'] ?? 18),
+            'targeting_automation' => $targeting['targeting_automation'] ?? ['advantage_audience' => 1],
+        ];
+        if (!empty($targeting['age_max'])) {
+            $out['age_max'] = (int) $targeting['age_max'];
+        }
+        if (!empty($targeting['genders']) && is_array($targeting['genders'])) {
+            $out['genders'] = array_values(array_map('intval', $targeting['genders']));
+        }
+        // Strip UI-only keys
+        unset($out['auto_note'], $out['publisher_platforms']);
+
+        return $out;
     }
 
     /**

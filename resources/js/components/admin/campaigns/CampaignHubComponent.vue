@@ -436,7 +436,7 @@
                                 class="ch-btn ch-btn--primary"
                                 @click="attachMetaAds(c)"
                             >
-                                Push Ads
+                                Plan / Push Ads
                             </button>
                             <button
                                 v-if="isMetaChannel(c.channel) && c.external_campaign_id"
@@ -576,7 +576,7 @@
                                                 class="ch-btn ch-btn--primary ch-btn--sm"
                                                 @click="attachMetaAds(c)"
                                             >
-                                                Push Ads
+                                                Plan / Push Ads
                                             </button>
                                             <button
                                                 v-if="isMetaChannel(c.channel) && c.external_campaign_id && (c.adsets || []).length"
@@ -934,6 +934,173 @@
         </div>
     </div>
 
+    <!-- Ad set planner (preview before Meta push) -->
+    <div v-if="plannerOpen" class="ch-overlay ch-overlay--center" @click.self="closePlanner">
+        <div class="ch-modal ch-planner">
+            <div class="ch-modal__head">
+                <div>
+                    <p class="ch-kicker" style="margin:0">Meta · Ad set planner</p>
+                    <h3>{{ plannerCampaign?.name || 'Plan ad sets' }}</h3>
+                    <p class="ch-panel__hint" style="margin:0.25rem 0 0">
+                        Default: 1 product = 1 ad set. Merge, move, copy, or edit targeting — then Push to Meta.
+                    </p>
+                </div>
+                <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="closePlanner">Close</button>
+            </div>
+
+            <div class="ch-planner__toolbar">
+                <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="rebuildPlanner(true)">
+                    Reset 1:1 plan
+                </button>
+                <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="rebuildPlanner(false)">
+                    Refresh
+                </button>
+                <span class="ch-planner__count">{{ plannerDrafts.length }} draft · {{ plannerPushed.length }} on Meta</span>
+            </div>
+
+            <div class="ch-planner__list">
+                <article
+                    v-for="a in plannerAdsets"
+                    :key="'plan-' + a.id"
+                    class="ch-plan-card"
+                    :class="{ 'is-pushed': !a.is_draft && a.external_adset_id, 'is-editing': plannerEditId === a.id }"
+                >
+                    <div class="ch-plan-card__top">
+                        <div class="min-w-0">
+                            <input
+                                v-if="plannerEditId === a.id"
+                                v-model="plannerEditForm.name"
+                                class="ch-plan-card__name-input"
+                            />
+                            <h4 v-else class="ch-plan-card__title">{{ a.name }}</h4>
+                            <p class="ch-plan-card__meta">
+                                <span :class="a.external_adset_id ? 'is-on' : 'is-draft'">
+                                    {{ a.external_adset_id ? 'On Meta' : 'Draft' }}
+                                </span>
+                                · Budget {{ formatMoney(a.daily_budget) }}/day
+                                · Margin {{ formatMoney(a.margin) }}
+                                · Max CPA {{ formatMoney(a.max_cpa) }}
+                            </p>
+                        </div>
+                        <div class="ch-plan-card__actions">
+                            <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="togglePlannerEdit(a)">
+                                {{ plannerEditId === a.id ? 'Close edit' : 'Edit' }}
+                            </button>
+                            <button
+                                v-if="!a.external_adset_id"
+                                type="button"
+                                class="ch-btn ch-btn--soft ch-btn--sm"
+                                @click="copyPlannerAdset(a)"
+                            >
+                                Copy
+                            </button>
+                            <button
+                                type="button"
+                                class="ch-btn ch-btn--danger ch-btn--sm"
+                                @click="destroyAdset(plannerCampaign, a)"
+                            >
+                                Delete
+                            </button>
+                        </div>
+                    </div>
+
+                    <div v-if="plannerEditId === a.id" class="ch-plan-edit">
+                        <div class="ch-form-grid ch-form-grid--3">
+                            <div class="ch-field">
+                                <label>Daily budget</label>
+                                <input v-model.number="plannerEditForm.daily_budget" type="number" min="100" step="50" />
+                            </div>
+                            <div class="ch-field">
+                                <label>Age min</label>
+                                <input v-model.number="plannerEditForm.age_min" type="number" min="13" max="65" />
+                            </div>
+                            <div class="ch-field">
+                                <label>Age max</label>
+                                <input v-model.number="plannerEditForm.age_max" type="number" min="13" max="65" />
+                            </div>
+                            <div class="ch-field">
+                                <label>Gender</label>
+                                <select v-model="plannerEditForm.gender">
+                                    <option value="all">All (Advantage)</option>
+                                    <option value="1">Male lean</option>
+                                    <option value="2">Female lean</option>
+                                </select>
+                            </div>
+                            <div class="ch-field">
+                                <label>Country</label>
+                                <input v-model="plannerEditForm.country" maxlength="2" />
+                            </div>
+                        </div>
+                        <p class="ch-panel__hint">{{ a.budget_reason || a.targeting?.auto_note || '' }}</p>
+                        <button type="button" class="ch-btn ch-btn--primary ch-btn--sm" @click="savePlannerEdit(a)">
+                            Save targeting & budget
+                        </button>
+                    </div>
+
+                    <div class="ch-plan-products">
+                        <div
+                            v-for="p in (a.products || [])"
+                            :key="'pp-' + a.id + '-' + p.id"
+                            class="ch-plan-prod"
+                        >
+                            <img v-if="p.thumb" :src="p.thumb" :alt="p.name" />
+                            <div class="min-w-0">
+                                <strong class="truncate">{{ p.name }}</strong>
+                                <span>{{ formatMoney(p.selling_price) }}</span>
+                            </div>
+                            <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
+                                <select
+                                    class="ch-plan-move"
+                                    :value="''"
+                                    @change="movePlannerProduct(a, p.id, $event)"
+                                >
+                                    <option value="" disabled>Move to…</option>
+                                    <option
+                                        v-for="other in movableAdsetOptions(a)"
+                                        :key="'mv-' + other.id"
+                                        :value="other.id"
+                                    >
+                                        {{ other.name }}
+                                    </option>
+                                </select>
+                                <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="removePlannerProduct(a, p.id)">
+                                    Remove
+                                </button>
+                            </div>
+                        </div>
+                        <div v-if="!a.external_adset_id" class="ch-plan-add">
+                            <select :value="''" @change="addPlannerProduct(a, $event)">
+                                <option value="" disabled>+ Add product…</option>
+                                <option
+                                    v-for="p in availableProductsForAdset(a)"
+                                    :key="'add-' + a.id + '-' + p.id"
+                                    :value="p.id"
+                                >
+                                    {{ p.name }}
+                                </option>
+                            </select>
+                        </div>
+                    </div>
+                </article>
+
+                <p v-if="!plannerAdsets.length" class="ch-panel__hint">No ad sets yet — click Reset 1:1 plan.</p>
+            </div>
+
+            <div class="ch-modal__actions">
+                <button type="button" class="ch-btn ch-btn--soft" @click="closePlanner">Cancel</button>
+                <button
+                    type="button"
+                    class="ch-btn ch-btn--meta"
+                    :disabled="!plannerDrafts.length"
+                    @click="confirmPushFromPlanner"
+                >
+                    <i class="fa-solid fa-paper-plane"></i>
+                    <span>Push {{ plannerDrafts.length }} draft set(s) to Meta</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Spend modal -->
     <div v-if="spendOpen" class="ch-overlay ch-overlay--center" @click.self="spendOpen = false">
         <div class="ch-modal">
@@ -1111,6 +1278,17 @@ export default {
             spendOpen: false,
             spendCampaign: null,
             spendForm: { spend_date: to.toISOString().slice(0, 10), spend: '', impressions: '', clicks: '' },
+            plannerOpen: false,
+            plannerCampaign: null,
+            plannerEditId: null,
+            plannerEditForm: {
+                name: '',
+                daily_budget: 100,
+                age_min: 18,
+                age_max: 54,
+                gender: 'all',
+                country: 'PK',
+            },
             metaStatus: {
                 checked: false,
                 ok: false,
@@ -1193,6 +1371,15 @@ export default {
             if (!this.metaStatus.ok) return 'is-bad';
             if (this.metaStatus.billingReady) return 'is-ok';
             return 'is-warn';
+        },
+        plannerAdsets() {
+            return this.plannerCampaign?.adsets || [];
+        },
+        plannerDrafts() {
+            return this.plannerAdsets.filter((a) => a.is_draft || !a.external_adset_id);
+        },
+        plannerPushed() {
+            return this.plannerAdsets.filter((a) => !!a.external_adset_id);
         },
         performanceKpis() {
             const t = this.performance.totals || {};
@@ -1841,6 +2028,9 @@ export default {
                     return;
                 }
                 await this.loadCampaigns();
+                if (this.plannerOpen && this.plannerCampaign?.id === c.id) {
+                    this.plannerCampaign = (this.campaigns || []).find((x) => x.id === c.id) || null;
+                }
                 alertService.success(d.message || res.data?.message || 'Ad set deleted');
             } catch (e) {
                 const d = e.response?.data?.data || {};
@@ -2046,49 +2236,237 @@ export default {
                 });
                 return;
             }
+            await this.openPlanner(c);
+        },
+        closePlanner() {
+            this.plannerOpen = false;
+            this.plannerCampaign = null;
+            this.plannerEditId = null;
+        },
+        async openPlanner(c) {
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(`admin/campaigns/${c.id}/plan-adsets`, { reset: false });
+                const d = res.data?.data || {};
+                if (!d.ok && !res.data?.status) {
+                    alertService.error(d.message || res.data?.message || 'Could not plan ad sets');
+                    return;
+                }
+                await this.loadCampaigns();
+                const fresh = (this.campaigns || []).find((x) => x.id === c.id) || c;
+                this.plannerCampaign = fresh;
+                this.plannerOpen = true;
+                if (d.message) alertService.success(d.message);
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async rebuildPlanner(reset) {
+            if (!this.plannerCampaign) return;
+            if (reset) {
+                const ok = await this.showConfirm(
+                    'Rebuild draft ad sets as 1 product = 1 ad set?\nUnpushed drafts will be replaced. Ad sets already on Meta stay.',
+                    'Reset plan',
+                    { variant: 'meta', confirmLabel: 'Reset 1:1' }
+                );
+                if (!ok) return;
+            }
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/plan-adsets`, { reset: !!reset });
+                const d = res.data?.data || {};
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id) || this.plannerCampaign;
+                alertService.success(d.message || 'Plan updated');
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        togglePlannerEdit(a) {
+            if (this.plannerEditId === a.id) {
+                this.plannerEditId = null;
+                return;
+            }
+            const t = a.targeting || {};
+            const genders = t.genders || [];
+            this.plannerEditForm = {
+                name: a.name || '',
+                daily_budget: Number(a.daily_budget) || 100,
+                age_min: Number(t.age_min) || 18,
+                age_max: Number(t.age_max) || 54,
+                gender: genders[0] ? String(genders[0]) : 'all',
+                country: t.geo_locations?.countries?.[0] || 'PK',
+            };
+            this.plannerEditId = a.id;
+        },
+        async savePlannerEdit(a) {
+            const targeting = {
+                geo_locations: { countries: [(this.plannerEditForm.country || 'PK').toUpperCase()] },
+                age_min: this.plannerEditForm.age_min || 18,
+                age_max: this.plannerEditForm.age_max || 54,
+                targeting_automation: { advantage_audience: 1 },
+            };
+            if (this.plannerEditForm.gender !== 'all') {
+                targeting.genders = [Number(this.plannerEditForm.gender)];
+            }
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}`, {
+                    name: this.plannerEditForm.name,
+                    daily_budget: this.plannerEditForm.daily_budget,
+                    targeting,
+                });
+                const d = res.data?.data || {};
+                if (!d.ok) {
+                    alertService.error(d.message || 'Save failed');
+                    return;
+                }
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+                this.plannerEditId = null;
+                alertService.success('Ad set updated');
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async copyPlannerAdset(a) {
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/copy`);
+                const d = res.data?.data || {};
+                if (!d.ok) {
+                    alertService.error(d.message || 'Copy failed');
+                    return;
+                }
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+                alertService.success(d.message || 'Copied');
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        movableAdsetOptions(current) {
+            return this.plannerDrafts.filter((a) => a.id !== current.id);
+        },
+        availableProductsForAdset(a) {
+            const have = new Set((a.products || []).map((p) => p.id));
+            return (this.plannerCampaign?.products || []).filter((p) => !have.has(p.id));
+        },
+        async addPlannerProduct(a, event) {
+            const productId = Number(event.target.value);
+            event.target.value = '';
+            if (!productId) return;
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/products`, {
+                    product_id: productId,
+                });
+                const d = res.data?.data || {};
+                if (!d.ok) {
+                    alertService.error(d.message || 'Add failed');
+                    return;
+                }
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async removePlannerProduct(a, productId) {
+            this.loading.isActive = true;
+            try {
+                const res = await axios.delete(
+                    `admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/products/${productId}`
+                );
+                const d = res.data?.data || {};
+                if (!d.ok && res.data?.status === false) {
+                    alertService.error(d.message || 'Remove failed');
+                    return;
+                }
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async movePlannerProduct(fromAdset, productId, event) {
+            const toId = Number(event.target.value);
+            event.target.value = '';
+            if (!toId) return;
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/move-product`, {
+                    product_id: productId,
+                    from_adset_id: fromAdset.id,
+                    to_adset_id: toId,
+                });
+                const d = res.data?.data || {};
+                if (!d.ok) {
+                    alertService.error(d.message || 'Move failed');
+                    return;
+                }
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+                alertService.success(d.message || 'Moved');
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async confirmPushFromPlanner() {
+            if (!this.plannerCampaign || !this.plannerDrafts.length) return;
             if (!(await this.ensureMetaBillingReady())) return;
             const ok = await this.showConfirm(
-                `Create margin-safe PAUSED ad sets under “${c.name}”.\n${productCount} product(s) → one ad set each (budget from price − discount − cost).\nLow-margin products are skipped so you don’t lose money.\nEnable winners later; re-push adds new versions without deleting old ones.`,
-                'Push Ads to Meta',
-                { variant: 'meta', confirmLabel: 'Push Ads' }
+                `Push ${this.plannerDrafts.length} draft ad set(s) to Meta as PAUSED?\nEach ad set keeps its products and targeting from this planner.`,
+                'Push planned ad sets',
+                { variant: 'meta', confirmLabel: 'Push to Meta' }
             );
             if (!ok) return;
             this.loading.isActive = true;
             try {
-                const res = await axios.post(`admin/campaigns/${c.id}/attach-meta-ads`, null, { timeout: 120000 });
+                const res = await axios.post(
+                    `admin/campaigns/${this.plannerCampaign.id}/attach-meta-ads`,
+                    null,
+                    { timeout: 120000 }
+                );
                 const d = res.data?.data || {};
                 if (d.ok) {
                     await this.loadCampaigns();
                     await this.checkMetaStatus(true);
+                    this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
                     await this.showNotice({
                         type: 'success',
                         variant: 'meta',
-                        title: 'Ads created',
-                        message: d.message || 'Product ads were created on Meta as PAUSED.',
+                        title: 'Ad sets pushed',
+                        message: d.message || 'Draft ad sets were created on Meta as PAUSED.',
                         primaryUrl: d.ads_manager_url || '',
                         confirmLabel: 'Done',
                     });
+                    this.closePlanner();
                 } else {
                     await this.showNotice({
                         type: 'error',
                         variant: 'meta',
                         title: d.billing_required ? 'Payment method required' : 'Push Ads failed',
                         message: d.message || res.data?.message || 'Push Ads failed',
-                        detail: d.billing_required
-                            ? 'Open Billing → add a valid payment method for this ad account → Refresh → Push Ads again.'
-                            : [
-                                d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
-                                d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
-                                Array.isArray(d.attempts) && d.attempts.length
-                                    ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
-                                    : '',
-                            ].filter(Boolean).join('\n'),
                         primaryUrl: d.billing_required
                             ? (d.billing_url || this.metaStatus.billingUrl || '')
                             : (d.ads_manager_url || ''),
                         primaryLabel: d.billing_required ? 'Open Billing' : 'Ads Manager',
                     });
-                    if (d.billing_required) await this.checkMetaStatus(true);
                 }
             } catch (e) {
                 const d = e.response?.data?.data || {};
@@ -2097,21 +2475,9 @@ export default {
                     variant: 'meta',
                     title: d.billing_required ? 'Payment method required' : 'Push Ads failed',
                     message: d.message || e.response?.data?.message || e.message || 'Push Ads failed (422)',
-                    detail: d.billing_required
-                        ? 'Open Billing → add a valid payment method for this ad account → Refresh → Push Ads again.'
-                        : [
-                            d.meta_objective ? `Meta objective: ${d.meta_objective}` : '',
-                            d.pixel_id ? `Pixel: ${d.pixel_id}` : '',
-                            Array.isArray(d.attempts) && d.attempts.length
-                                ? d.attempts.slice(0, 3).map((a) => `${a.optimization_goal || '?'}: ${a.error || ''}`).join('\n')
-                                : '',
-                        ].filter(Boolean).join('\n'),
-                    primaryUrl: d.billing_required
-                        ? (d.billing_url || this.metaStatus.billingUrl || '')
-                        : '',
-                    primaryLabel: d.billing_required ? 'Open Billing' : 'Ads Manager',
+                    primaryUrl: d.billing_required ? (d.billing_url || this.metaStatus.billingUrl || '') : '',
+                    primaryLabel: 'Open Billing',
                 });
-                if (d.billing_required) await this.checkMetaStatus(true);
             } finally {
                 this.loading.isActive = false;
             }
@@ -2401,6 +2767,124 @@ export default {
     color: #64748b;
 }
 .ch-adset.is-on .ch-adset__status { color: #15803d; }
+
+.ch-planner {
+    width: min(920px, 96vw);
+    max-height: min(90vh, 900px);
+    display: flex;
+    flex-direction: column;
+}
+.ch-planner__toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0.75rem 0;
+}
+.ch-planner__count {
+    margin-left: auto;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #64748b;
+}
+.ch-planner__list {
+    overflow: auto;
+    display: grid;
+    gap: 0.75rem;
+    padding-right: 0.15rem;
+    flex: 1;
+}
+.ch-plan-card {
+    border: 1px solid var(--ch-line);
+    border-radius: 14px;
+    padding: 0.85rem 0.95rem;
+    background: #fff;
+}
+.ch-plan-card.is-pushed {
+    border-color: #bbf7d0;
+    background: linear-gradient(180deg, #f0fdf4 0%, #fff 60%);
+}
+.ch-plan-card__top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    align-items: flex-start;
+}
+.ch-plan-card__title {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 750;
+}
+.ch-plan-card__name-input {
+    width: min(420px, 100%);
+    border: 1px solid var(--ch-line);
+    border-radius: 8px;
+    padding: 0.4rem 0.55rem;
+    font-weight: 700;
+}
+.ch-plan-card__meta {
+    margin: 0.25rem 0 0;
+    font-size: 0.75rem;
+    color: #64748b;
+}
+.ch-plan-card__meta .is-draft { color: #c2410c; font-weight: 800; }
+.ch-plan-card__meta .is-on { color: #15803d; font-weight: 800; }
+.ch-plan-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-left: auto;
+}
+.ch-plan-edit {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px dashed var(--ch-line);
+}
+.ch-plan-products {
+    margin-top: 0.7rem;
+    display: grid;
+    gap: 0.45rem;
+}
+.ch-plan-prod {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    align-items: center;
+    padding: 0.45rem 0.55rem;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+}
+.ch-plan-prod img {
+    width: 36px;
+    height: 36px;
+    object-fit: cover;
+    border-radius: 8px;
+}
+.ch-plan-prod strong {
+    display: block;
+    font-size: 0.8rem;
+}
+.ch-plan-prod span {
+    font-size: 0.72rem;
+    color: #64748b;
+}
+.ch-plan-prod__ops {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-left: auto;
+    align-items: center;
+}
+.ch-plan-move,
+.ch-plan-add select {
+    border: 1px solid var(--ch-line);
+    border-radius: 8px;
+    padding: 0.3rem 0.45rem;
+    font-size: 0.75rem;
+    background: #fff;
+}
+.ch-plan-add { margin-top: 0.15rem; }
 
 .ch-date-range {
     display: grid;
