@@ -427,6 +427,15 @@
                                 <i class="fa-solid fa-rotate"></i>
                                 <span>Refresh</span>
                             </button>
+                            <button
+                                v-if="plannerCampaign?.external_campaign_id"
+                                type="button"
+                                class="ch-btn ch-btn--soft"
+                                @click="syncAdsets(plannerCampaign)"
+                            >
+                                <i class="fa-solid fa-cloud-arrow-down"></i>
+                                <span>Sync from Meta</span>
+                            </button>
                         </div>
                         <p class="ch-planner__rail-note">
                             Pushed sets stay editable here for products/status; new drafts need Push again.
@@ -469,7 +478,7 @@
                                         <h4 v-else class="ch-plan-card__title">{{ a.name }}</h4>
                                         <p class="ch-plan-card__meta">
                                             <span :class="a.external_adset_id ? 'is-on' : 'is-draft'">
-                                                {{ a.external_adset_id ? 'On Meta' : 'Draft' }}
+                                                {{ a.external_adset_id ? (a.status === 'ACTIVE' ? 'On Meta · Running' : 'On Meta · Paused') : 'Draft' }}
                                             </span>
                                             · Budget {{ formatMoney(a.daily_budget) }}/day
                                             · Margin {{ formatMoney(a.margin) }}
@@ -480,6 +489,24 @@
                                         <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="togglePlannerEdit(a)">
                                             {{ plannerEditId === a.id ? 'Close edit' : 'Edit' }}
                                         </button>
+                                        <template v-if="a.external_adset_id">
+                                            <button
+                                                v-if="a.status !== 'ACTIVE'"
+                                                type="button"
+                                                class="ch-btn ch-btn--primary ch-btn--sm"
+                                                @click="setAdsetStatus(plannerCampaign, a, 'ACTIVE')"
+                                            >
+                                                Enable
+                                            </button>
+                                            <button
+                                                v-else
+                                                type="button"
+                                                class="ch-btn ch-btn--soft ch-btn--sm"
+                                                @click="setAdsetStatus(plannerCampaign, a, 'PAUSED')"
+                                            >
+                                                Pause
+                                            </button>
+                                        </template>
                                         <button
                                             v-if="!a.external_adset_id"
                                             type="button"
@@ -612,7 +639,10 @@
                 <div class="ch-panel__head">
                     <div>
                         <h2 class="ch-panel__title">Active & draft campaigns</h2>
-                        <p class="ch-panel__hint">{{ campaigns.length }} campaign{{ campaigns.length === 1 ? '' : 's' }}</p>
+                        <p class="ch-panel__hint">
+                            {{ campaigns.length }} campaign{{ campaigns.length === 1 ? '' : 's' }}
+                            · manage ad sets in Plan / Push Ads
+                        </p>
                     </div>
                     <button type="button" class="ch-btn ch-btn--ghost sm:hidden" @click="openCreate">
                         <i class="lab lab-line-plus"></i>
@@ -620,323 +650,114 @@
                     </button>
                 </div>
 
-                <!-- Mobile cards -->
-                <div class="ch-cards ch-cards--mobile" v-if="campaigns.length">
-                    <article v-for="c in campaigns" :key="'m-' + c.id" class="ch-card">
-                        <div class="ch-card__top">
+                <div v-if="campaigns.length" class="ch-campaign-grid">
+                    <article
+                        v-for="c in campaigns"
+                        :key="'cg-' + c.id"
+                        class="ch-campaign-card"
+                        :class="{ 'is-linked': !!c.external_campaign_id }"
+                    >
+                        <div class="ch-campaign-card__top">
                             <div class="min-w-0">
-                                <h3 class="ch-card__name">{{ c.name }}</h3>
-                                <p class="ch-card__meta">
+                                <div class="ch-campaign-card__badges">
                                     <span class="ch-channel" :class="'ch-channel--' + c.channel">{{ channelLabel(c.channel) }}</span>
                                     <span class="ch-status" :class="statusClass(c.status)">{{ c.status }}</span>
+                                </div>
+                                <h3 class="ch-campaign-card__name">{{ c.name }}</h3>
+                                <p v-if="c.external_campaign_id" class="ch-campaign-card__meta truncate" :title="c.external_campaign_id">
+                                    Meta · {{ c.external_campaign_id }}
                                 </p>
+                                <p v-else class="ch-campaign-card__meta">Not pushed to Meta yet</p>
                             </div>
-                            <div class="ch-card__spend">
-                                <span class="ch-card__spend-label">Spend</span>
+                            <div class="ch-campaign-card__spend">
+                                <span>Spend</span>
                                 <strong>{{ formatMoney(c.total_spend) }}</strong>
                             </div>
                         </div>
 
-                        <div class="ch-card__row">
-                            <span>UTM</span>
-                            <code>{{ c.utm_campaign || '—' }}</code>
+                        <div class="ch-campaign-card__stats">
+                            <div class="ch-campaign-stat">
+                                <span>Products</span>
+                                <strong>{{ (c.products || []).length }}</strong>
+                            </div>
+                            <div class="ch-campaign-stat">
+                                <span>Ad sets</span>
+                                <strong>{{ (c.adsets || []).length }}</strong>
+                            </div>
+                            <div class="ch-campaign-stat">
+                                <span>On Meta</span>
+                                <strong>{{ pushedAdsetCount(c) }}</strong>
+                            </div>
+                            <div class="ch-campaign-stat">
+                                <span>Drafts</span>
+                                <strong>{{ draftAdsetCount(c) }}</strong>
+                            </div>
+                            <div class="ch-campaign-stat">
+                                <span>Running</span>
+                                <strong>{{ activeAdsetCount(c) }}</strong>
+                            </div>
                         </div>
-                        <div class="ch-card__row" v-if="c.external_campaign_id">
-                            <span>Meta ID</span>
-                            <code class="truncate" :title="c.external_campaign_id">{{ c.external_campaign_id }}</code>
-                        </div>
-                        <p v-if="c.external_campaign_id" class="ch-td-sub" style="margin: 0 0 8px">
-                            Status on Meta is PAUSED (shows as Off). Clear Ads Manager Delivery filters to see it.
-                        </p>
-                        <div class="ch-card__products" v-if="(c.products || []).length">
+
+                        <div class="ch-campaign-card__products" v-if="(c.products || []).length">
                             <div
-                                v-for="p in (c.products || []).slice(0, 4)"
-                                :key="'mp-' + p.id"
+                                v-for="p in (c.products || []).slice(0, 6)"
+                                :key="'cp-' + c.id + '-' + p.id"
                                 class="ch-prod-chip"
                                 :title="p.name"
                             >
                                 <img :src="p.thumb || p.cover" :alt="p.name" />
                                 <span v-if="(p.videos || []).length" class="ch-prod-chip__vid">▶</span>
                             </div>
-                            <span v-if="(c.products || []).length > 4" class="ch-prod-more">
-                                +{{ c.products.length - 4 }}
+                            <span v-if="(c.products || []).length > 6" class="ch-prod-more">
+                                +{{ c.products.length - 6 }}
                             </span>
                         </div>
 
-                        <div class="ch-card__actions">
-                            <button type="button" class="ch-btn ch-btn--soft" @click="copyUrl(c.tracking_url)">Copy link</button>
-                            <button
-                                v-if="isMetaChannel(c.channel) && !c.external_campaign_id"
-                                type="button"
-                                class="ch-btn ch-btn--primary"
-                                @click="pushToMeta(c)"
-                            >
-                                Push Meta
-                            </button>
-                            <button
-                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                                type="button"
-                                class="ch-btn ch-btn--primary"
-                                @click="attachMetaAds(c)"
-                            >
-                                Plan / Push Ads
-                            </button>
-                            <button
-                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                                type="button"
-                                class="ch-btn ch-btn--soft"
-                                @click="openInAdsManager(c)"
-                            >
-                                Ads Manager
-                            </button>
-                            <button
-                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                                type="button"
-                                class="ch-btn ch-btn--soft"
-                                @click="verifyOnMeta(c)"
-                            >
-                                Verify Meta
-                            </button>
-                            <button type="button" class="ch-btn ch-btn--soft" @click="openSpend(c)">Spend</button>
-                            <button type="button" class="ch-btn ch-btn--soft" @click="openEdit(c)">Edit</button>
-                            <button type="button" class="ch-btn ch-btn--danger" @click="destroy(c)">Delete</button>
-                        </div>
-
-                        <div v-if="(c.adsets || []).length" class="ch-adsets">
-                            <div class="ch-adsets__head">
-                                <strong>Ad sets</strong>
-                                <span>{{ c.adsets.length }}</span>
-                                <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="syncAdsets(c)">Sync</button>
+                        <div class="ch-campaign-card__foot">
+                            <div class="ch-campaign-card__primary">
+                                <button
+                                    v-if="isMetaChannel(c.channel) && !c.external_campaign_id"
+                                    type="button"
+                                    class="ch-btn ch-btn--primary"
+                                    @click="pushToMeta(c)"
+                                >
+                                    <i class="fa-brands fa-meta"></i>
+                                    <span>Push Meta</span>
+                                </button>
+                                <button
+                                    v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                    type="button"
+                                    class="ch-btn ch-btn--meta"
+                                    @click="attachMetaAds(c)"
+                                >
+                                    <i class="fa-solid fa-layer-group"></i>
+                                    <span>Plan / Push Ads</span>
+                                </button>
+                                <button type="button" class="ch-btn ch-btn--soft" @click="openEdit(c)">Edit</button>
                             </div>
-                            <article
-                                v-for="a in c.adsets"
-                                :key="'ma-' + a.id"
-                                class="ch-adset"
-                                :class="adsetCardClass(a)"
-                            >
-                                <div class="ch-adset__main">
-                                    <p class="ch-adset__name">{{ adsetTitle(a) }}</p>
-                                    <p class="ch-adset__meta">
-                                        {{ formatMoney(a.effective_price) }} offer
-                                        · −{{ formatPct(a.discount_percent) }}%
-                                        · cost {{ formatMoney(a.buying_price) }}
-                                        · margin {{ formatMoney(a.margin) }}
-                                    </p>
-                                    <p class="ch-adset__meta">
-                                        Daily {{ formatMoney(a.daily_budget) }}
-                                        · Max CPA {{ formatMoney(a.max_cpa) }}
-                                    </p>
-                                </div>
-                                <div class="ch-adset__side">
-                                    <span class="ch-adset__status">{{ adsetStatusLabel(a) }}</span>
-                                    <template v-if="a.external_adset_id">
-                                        <button
-                                            v-if="a.status !== 'ACTIVE'"
-                                            type="button"
-                                            class="ch-btn ch-btn--primary ch-btn--sm"
-                                            @click="setAdsetStatus(c, a, 'ACTIVE')"
-                                        >
-                                            Enable
-                                        </button>
-                                        <button
-                                            v-else
-                                            type="button"
-                                            class="ch-btn ch-btn--soft ch-btn--sm"
-                                            @click="setAdsetStatus(c, a, 'PAUSED')"
-                                        >
-                                            Pause
-                                        </button>
-                                    </template>
-                                    <button
-                                        v-else
-                                        type="button"
-                                        class="ch-btn ch-btn--primary ch-btn--sm"
-                                        @click="attachMetaAds(c)"
-                                    >
-                                        Review & push
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="ch-btn ch-btn--danger ch-btn--sm"
-                                        @click="destroyAdset(c, a)"
-                                    >
-                                        Delete
-                                    </button>
-                                </div>
-                            </article>
+                            <div class="ch-campaign-card__more">
+                                <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="copyUrl(c.tracking_url)">Copy link</button>
+                                <button
+                                    v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                    type="button"
+                                    class="ch-btn ch-btn--ghost ch-btn--sm"
+                                    @click="openInAdsManager(c)"
+                                >
+                                    Ads Manager
+                                </button>
+                                <button
+                                    v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                    type="button"
+                                    class="ch-btn ch-btn--ghost ch-btn--sm"
+                                    @click="verifyOnMeta(c)"
+                                >
+                                    Verify
+                                </button>
+                                <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="openSpend(c)">Spend</button>
+                                <button type="button" class="ch-btn ch-btn--danger ch-btn--sm" @click="destroy(c)">Delete</button>
+                            </div>
                         </div>
                     </article>
-                </div>
-
-                <!-- Desktop table -->
-                <div class="ch-table-wrap ch-table-wrap--desktop" v-if="campaigns.length">
-                    <table class="ch-table">
-                        <thead>
-                            <tr>
-                                <th>Campaign</th>
-                                <th>Channel</th>
-                                <th>Status</th>
-                                <th>UTM</th>
-                                <th>Tracking</th>
-                                <th class="text-right">Spend</th>
-                                <th class="text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <template v-for="c in campaigns" :key="c.id">
-                                <tr>
-                                    <td>
-                                        <div class="ch-td-title">{{ c.name }}</div>
-                                        <div v-if="c.external_campaign_id" class="ch-td-sub">Meta · {{ c.external_campaign_id }}</div>
-                                        <div class="ch-card__products ch-card__products--inline" v-if="(c.products || []).length">
-                                            <div
-                                                v-for="p in (c.products || []).slice(0, 5)"
-                                                :key="'tp-' + p.id"
-                                                class="ch-prod-chip"
-                                                :title="p.name"
-                                            >
-                                                <img :src="p.thumb || p.cover" :alt="p.name" />
-                                                <span v-if="(p.videos || []).length" class="ch-prod-chip__vid">▶</span>
-                                            </div>
-                                            <span v-if="(c.products || []).length > 5" class="ch-prod-more">
-                                                +{{ c.products.length - 5 }}
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td>
-                                        <span class="ch-channel" :class="'ch-channel--' + c.channel">{{ channelLabel(c.channel) }}</span>
-                                    </td>
-                                    <td>
-                                        <span class="ch-status" :class="statusClass(c.status)">{{ c.status }}</span>
-                                        <div v-if="(c.adsets || []).length" class="ch-td-sub">
-                                            {{ activeAdsetCount(c) }} running · {{ c.adsets.length }} ad set{{ c.adsets.length === 1 ? '' : 's' }}
-                                        </div>
-                                    </td>
-                                    <td><code class="ch-code">{{ c.utm_campaign }}</code></td>
-                                    <td>
-                                        <button type="button" class="ch-link" @click="copyUrl(c.tracking_url)">Copy link</button>
-                                    </td>
-                                    <td class="text-right tabular-nums font-semibold">{{ formatMoney(c.total_spend) }}</td>
-                                    <td>
-                                        <div class="ch-row-actions justify-end">
-                                            <button
-                                                v-if="isMetaChannel(c.channel) && !c.external_campaign_id"
-                                                type="button"
-                                                class="ch-btn ch-btn--primary ch-btn--sm"
-                                                @click="pushToMeta(c)"
-                                            >
-                                                Push Meta
-                                            </button>
-                                            <button
-                                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                                                type="button"
-                                                class="ch-btn ch-btn--primary ch-btn--sm"
-                                                @click="attachMetaAds(c)"
-                                            >
-                                                Plan / Push Ads
-                                            </button>
-                                            <button
-                                                v-if="isMetaChannel(c.channel) && c.external_campaign_id && (c.adsets || []).length"
-                                                type="button"
-                                                class="ch-btn ch-btn--soft ch-btn--sm"
-                                                @click="syncAdsets(c)"
-                                            >
-                                                Sync sets
-                                            </button>
-                                            <button
-                                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                                                type="button"
-                                                class="ch-btn ch-btn--soft ch-btn--sm"
-                                                @click="openInAdsManager(c)"
-                                            >
-                                                Ads Manager
-                                            </button>
-                                            <button
-                                                v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                                                type="button"
-                                                class="ch-btn ch-btn--soft ch-btn--sm"
-                                                @click="verifyOnMeta(c)"
-                                            >
-                                                Verify
-                                            </button>
-                                            <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="openSpend(c)">Spend</button>
-                                            <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="openEdit(c)">Edit</button>
-                                            <button type="button" class="ch-btn ch-btn--danger ch-btn--sm" @click="destroy(c)">Delete</button>
-                                        </div>
-                                    </td>
-                                </tr>
-                                <tr v-if="(c.adsets || []).length" class="ch-adsets-row">
-                                    <td colspan="7">
-                                        <div class="ch-adsets ch-adsets--table">
-                                            <div class="ch-adsets__head">
-                                                <strong>Ad sets inside this campaign</strong>
-                                                <span>{{ c.adsets.length }}</span>
-                                            </div>
-                                            <div class="ch-adsets__grid">
-                                                <article
-                                                    v-for="a in c.adsets"
-                                                    :key="'ta-' + a.id"
-                                                    class="ch-adset"
-                                                    :class="adsetCardClass(a)"
-                                                >
-                                                    <div class="ch-adset__main">
-                                                        <p class="ch-adset__name">{{ adsetTitle(a) }}</p>
-                                                        <p class="ch-adset__meta">
-                                                            {{ formatMoney(a.effective_price) }} offer
-                                                            · −{{ formatPct(a.discount_percent) }}%
-                                                            · cost {{ formatMoney(a.buying_price) }}
-                                                            · margin {{ formatMoney(a.margin) }}
-                                                        </p>
-                                                        <p class="ch-adset__meta">
-                                                            Daily {{ formatMoney(a.daily_budget) }}
-                                                            · Max CPA {{ formatMoney(a.max_cpa) }}
-                                                            · {{ a.margin_share_pct }}% of margin
-                                                        </p>
-                                                    </div>
-                                                    <div class="ch-adset__side">
-                                                        <span class="ch-adset__status">{{ adsetStatusLabel(a) }}</span>
-                                                        <template v-if="a.external_adset_id">
-                                                            <button
-                                                                v-if="a.status !== 'ACTIVE'"
-                                                                type="button"
-                                                                class="ch-btn ch-btn--primary ch-btn--sm"
-                                                                @click="setAdsetStatus(c, a, 'ACTIVE')"
-                                                            >
-                                                                Enable
-                                                            </button>
-                                                            <button
-                                                                v-else
-                                                                type="button"
-                                                                class="ch-btn ch-btn--soft ch-btn--sm"
-                                                                @click="setAdsetStatus(c, a, 'PAUSED')"
-                                                            >
-                                                                Pause
-                                                            </button>
-                                                        </template>
-                                                        <button
-                                                            v-else
-                                                            type="button"
-                                                            class="ch-btn ch-btn--primary ch-btn--sm"
-                                                            @click="attachMetaAds(c)"
-                                                        >
-                                                            Review & push
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            class="ch-btn ch-btn--danger ch-btn--sm"
-                                                            @click="destroyAdset(c, a)"
-                                                        >
-                                                            Delete
-                                                        </button>
-                                                    </div>
-                                                </article>
-                                            </div>
-                                        </div>
-                                    </td>
-                                </tr>
-                            </template>
-                        </tbody>
-                    </table>
                 </div>
 
                 <div v-if="!campaigns.length" class="ch-empty">
@@ -2369,6 +2190,12 @@ export default {
                 (a) => a.external_adset_id && String(a.status || '').toUpperCase() === 'ACTIVE'
             ).length;
         },
+        draftAdsetCount(c) {
+            return (c.adsets || []).filter((a) => a.is_draft || !a.external_adset_id).length;
+        },
+        pushedAdsetCount(c) {
+            return (c.adsets || []).filter((a) => !!a.external_adset_id).length;
+        },
         async setAdsetStatus(c, adset, status) {
             const next = String(status).toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
             if (next === 'ACTIVE') {
@@ -2390,6 +2217,9 @@ export default {
                 const d = res.data?.data || {};
                 if (d.ok) {
                     await this.loadCampaigns();
+                    if (this.plannerOpen && this.plannerCampaign?.id === c.id) {
+                        this.plannerCampaign = (this.campaigns || []).find((x) => x.id === c.id) || this.plannerCampaign;
+                    }
                     alertService.success(d.message || (next === 'ACTIVE' ? 'Ad set enabled' : 'Ad set paused'));
                 } else {
                     await this.showNotice({
@@ -2422,6 +2252,9 @@ export default {
                 const d = res.data?.data || {};
                 if (d.ok) {
                     await this.loadCampaigns();
+                    if (this.plannerOpen && this.plannerCampaign?.id === c.id) {
+                        this.plannerCampaign = (this.campaigns || []).find((x) => x.id === c.id) || this.plannerCampaign;
+                    }
                     alertService.success(d.message || 'Ad sets synced');
                 } else {
                     alertService.error(d.message || res.data?.message || 'Sync failed');
@@ -2923,100 +2756,136 @@ export default {
     background: linear-gradient(180deg, #fff7ed 0%, #fff 75%);
 }
 
-.ch-adsets {
-    margin-top: 0.85rem;
-    padding-top: 0.85rem;
-    border-top: 1px solid var(--ch-line);
-}
-.ch-adsets--table {
-    margin: 0;
-    padding: 0.75rem 0.85rem 0.9rem;
-    border: 0;
-    border-radius: 12px;
-    background: #f8fafc;
-}
-.ch-adsets-row > td {
-    padding-top: 0 !important;
-    background: #fff;
-}
-.ch-adsets__head {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.55rem;
-    font-size: 0.78rem;
-    color: #475569;
-}
-.ch-adsets__head strong {
-    color: var(--ch-ink);
-    font-size: 0.82rem;
-}
-.ch-adsets__head span {
-    margin-left: auto;
-    font-weight: 700;
-    color: #64748b;
-}
-.ch-adsets__grid {
+.ch-campaign-grid {
     display: grid;
-    gap: 0.55rem;
+    grid-template-columns: 1fr;
+    gap: 1rem;
 }
-.ch-adset {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.65rem 0.85rem;
-    align-items: flex-start;
-    padding: 0.7rem 0.8rem;
-    border-radius: 12px;
-    border: 1px solid var(--ch-line);
-    background: #fff;
+@media (min-width: 900px) {
+    .ch-campaign-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
-.ch-adset.is-on {
-    border-color: #86efac;
-    background: linear-gradient(180deg, #f0fdf4 0%, #fff 70%);
-}
-.ch-adset.is-off {
-    border-color: #e2e8f0;
-}
-.ch-adset.is-draft {
-    border-color: #fdba74;
-    background: linear-gradient(180deg, #fff7ed 0%, #fff 75%);
-}
-.ch-adset.is-draft .ch-adset__status { color: #c2410c; }
-.ch-adset__main { flex: 1 1 220px; min-width: 0; }
-.ch-adset__name {
-    margin: 0;
-    font-size: 0.86rem;
-    font-weight: 700;
-    color: var(--ch-ink);
-}
-.ch-adset__meta,
-.ch-adset__reason {
-    margin: 0.2rem 0 0;
-    font-size: 0.74rem;
-    line-height: 1.4;
-    color: #64748b;
-}
-.ch-adset__reason {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-.ch-adset__side {
+.ch-campaign-card {
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
-    gap: 0.35rem;
-    margin-left: auto;
+    gap: 0.9rem;
+    padding: 1.05rem 1.1rem 1rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 16px;
+    background:
+        linear-gradient(165deg, rgba(8, 102, 255, 0.04) 0%, transparent 40%),
+        #fff;
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.03);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.ch-adset__status {
-    font-size: 0.68rem;
+.ch-campaign-card.is-linked {
+    border-color: #c7dbff;
+}
+.ch-campaign-card:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+}
+.ch-campaign-card__top {
+    display: flex;
+    gap: 0.85rem;
+    align-items: flex-start;
+    justify-content: space-between;
+}
+.ch-campaign-card__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-bottom: 0.4rem;
+}
+.ch-campaign-card__name {
+    margin: 0;
+    font-size: 1.05rem;
     font-weight: 800;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    color: var(--ch-ink, #0f172a);
+}
+.ch-campaign-card__meta {
+    margin: 0.3rem 0 0;
+    font-size: 0.75rem;
     color: #64748b;
 }
-.ch-adset.is-on .ch-adset__status { color: #15803d; }
+.ch-campaign-card__spend {
+    text-align: right;
+    flex-shrink: 0;
+}
+.ch-campaign-card__spend span {
+    display: block;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #94a3b8;
+}
+.ch-campaign-card__spend strong {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: #0f172a;
+}
+.ch-campaign-card__stats {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.4rem;
+}
+@media (max-width: 520px) {
+    .ch-campaign-card__stats {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+.ch-campaign-stat {
+    padding: 0.55rem 0.4rem;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    text-align: center;
+}
+.ch-campaign-stat span {
+    display: block;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #94a3b8;
+}
+.ch-campaign-stat strong {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 1rem;
+    font-weight: 800;
+    color: #0f172a;
+}
+.ch-campaign-card__products {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+}
+.ch-campaign-card__foot {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    margin-top: auto;
+    padding-top: 0.75rem;
+    border-top: 1px solid #f1f5f9;
+}
+.ch-campaign-card__primary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+.ch-campaign-card__more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
 
 .ch-planner {
     padding: 0 !important;
