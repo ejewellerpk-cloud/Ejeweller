@@ -1122,6 +1122,7 @@
                         <template v-if="pushProgress.phase !== 'done'">{{ pushProgress.title || 'Pushing to Meta…' }}</template>
                         <template v-else-if="pushProgress.failed && pushProgress.ok">Partially pushed</template>
                         <template v-else-if="pushProgress.failed">Push incomplete</template>
+                        <template v-else-if="pushProgress._openPlannerCampaign">Campaign ready</template>
                         <template v-else>Push complete</template>
                     </h3>
                 </div>
@@ -1139,6 +1140,9 @@
                     <template v-if="pushProgress.phase !== 'done'">
                         <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
                         {{ pushProgress.current || 'Preparing…' }}
+                    </template>
+                    <template v-else-if="pushProgress._openPlannerCampaign">
+                        Campaign on Meta · drafts ready — push ad sets from planner
                     </template>
                     <template v-else>
                         {{ pushProgress.ok }} pushed · {{ pushProgress.failed }} failed
@@ -1159,8 +1163,17 @@
                     <i class="fa-brands fa-meta"></i>
                     <span>Ads Manager</span>
                 </button>
-                <button type="button" class="ch-btn ch-btn--meta" @click="closePushProgress">
-                    Done
+                <button
+                    v-if="pushProgress._openPlannerCampaign"
+                    type="button"
+                    class="ch-btn ch-btn--meta"
+                    @click="finishCampaignPushAndOpenPlanner"
+                >
+                    <i class="fa-solid fa-layer-group"></i>
+                    <span>Plan / Push Ads</span>
+                </button>
+                <button type="button" class="ch-btn ch-btn--soft" @click="closePushProgress">
+                    {{ pushProgress._openPlannerCampaign ? 'Later' : 'Done' }}
                 </button>
             </div>
         </div>
@@ -1327,6 +1340,7 @@ export default {
                 errors: [],
                 adsManagerUrl: '',
                 closePlannerOnDone: false,
+                _openPlannerCampaign: null,
             },
             metaStatus: {
                 checked: false,
@@ -2179,9 +2193,9 @@ export default {
         async pushToMeta(c) {
             if (c.external_campaign_id) {
                 const go = await this.showConfirm(
-                    'This campaign is already linked on Meta.\nUse Push Ads to create product ads under the existing campaign.',
+                    'This campaign is already linked on Meta.\nOpen Plan / Push Ads to review draft ad sets and push them when ready.',
                     'Already linked',
-                    { variant: 'meta', confirmLabel: 'Push Ads' }
+                    { variant: 'meta', confirmLabel: 'Plan / Push Ads' }
                 );
                 if (go) await this.attachMetaAds(c);
                 return;
@@ -2189,19 +2203,19 @@ export default {
             if (!(await this.ensureMetaBillingReady())) return;
             const productCount = (c.products || []).length;
             const msg = productCount
-                ? `Create a PAUSED Meta campaign for “${c.name}”.\nThen push ${productCount} product ad set(s) with a live progress bar.\nCampaign stays Off until you activate it in Ads Manager.`
-                : `Create a PAUSED Meta campaign for “${c.name}”.\nNo products linked yet — you can Plan / Push Ads after linking products.`;
-            if (!(await this.showConfirm(msg, 'Push to Meta', { variant: 'meta', confirmLabel: 'Push campaign' }))) return;
+                ? `Create a PAUSED Meta campaign for “${c.name}”.\n${productCount} draft ad set(s) will be prepared locally — they are NOT pushed yet.\nOpen Plan / Push Ads afterwards to review images/budget and push.`
+                : `Create a PAUSED Meta campaign for “${c.name}”.\nLink products, then open Plan / Push Ads to build and push ad sets.`;
+            if (!(await this.showConfirm(msg, 'Push campaign only', { variant: 'meta', confirmLabel: 'Create on Meta' }))) return;
 
             this.pushProgress = {
                 open: true,
                 phase: 'pushing',
                 title: 'Creating Meta campaign…',
-                total: Math.max(1, productCount + 1),
+                total: 1,
                 done: 0,
                 ok: 0,
                 failed: 0,
-                current: 'Creating campaign shell on Meta…',
+                current: 'Creating campaign shell + draft ad sets…',
                 errors: [],
                 adsManagerUrl: '',
                 closePlannerOnDone: false,
@@ -2214,37 +2228,35 @@ export default {
                     { timeout: 120000 }
                 );
                 const d = res.data?.data || {};
+                await this.loadCampaigns();
+                const fresh = (this.campaigns || []).find((x) => x.id === c.id) || c;
+
                 if (!d.ok) {
                     this.pushProgress.failed = 1;
-                    this.pushProgress.done = this.pushProgress.total;
+                    this.pushProgress.done = 1;
                     this.pushProgress.errors.push(d.message || res.data?.message || 'Campaign create failed');
                     this.pushProgress.phase = 'done';
                     this.pushProgress.current = '';
                     return;
                 }
+
                 if (d.ads_manager_url) this.pushProgress.adsManagerUrl = d.ads_manager_url;
-                this.pushProgress.ok += 1;
+                this.pushProgress.ok = 1;
                 this.pushProgress.done = 1;
-                this.pushProgress.title = 'Pushing ad sets…';
-                this.pushProgress.current = 'Preparing draft ad sets…';
+                this.pushProgress.phase = 'done';
+                this.pushProgress.title = 'Campaign created';
+                this.pushProgress.current = '';
+                const drafts = Number(d.draft_adsets || this.draftAdsetCount(fresh) || 0);
+                this.pushProgress.errors = drafts > 0
+                    ? [`${drafts} draft ad set(s) ready — open Plan / Push Ads to review and push.`]
+                    : ['No draft ad sets yet — link products, then Plan / Push Ads.'];
 
-                await this.loadCampaigns();
-                const fresh = (this.campaigns || []).find((x) => x.id === c.id) || c;
-                const drafts = (fresh.adsets || []).filter((a) => a.is_draft || !a.external_adset_id);
-
-                if (!drafts.length) {
-                    this.pushProgress.phase = 'done';
-                    this.pushProgress.current = '';
-                    this.pushProgress.title = 'Campaign created';
-                    return;
-                }
-
-                this.pushProgress.total = 1 + drafts.length;
-                await this.pushDraftsWithProgress(fresh, drafts, { closePlannerOnDone: false, resetProgress: false });
+                // Offer planner after Done is closed via a follow-up confirm
+                this.pushProgress._openPlannerCampaign = fresh;
             } catch (e) {
                 const d = e.response?.data?.data || {};
-                this.pushProgress.failed += 1;
-                this.pushProgress.done = this.pushProgress.total;
+                this.pushProgress.failed = 1;
+                this.pushProgress.done = 1;
                 this.pushProgress.errors.push(d.message || e.response?.data?.message || e.message || 'Push failed');
                 this.pushProgress.phase = 'done';
                 this.pushProgress.current = '';
@@ -2640,8 +2652,14 @@ export default {
                 errors: [],
                 adsManagerUrl: '',
                 closePlannerOnDone: false,
+                _openPlannerCampaign: null,
             };
             if (closePlanner) this.closePlanner();
+        },
+        async finishCampaignPushAndOpenPlanner() {
+            const c = this.pushProgress._openPlannerCampaign;
+            this.closePushProgress();
+            if (c) await this.openPlanner(c);
         },
         openPushAdsManager() {
             if (this.pushProgress.adsManagerUrl) {

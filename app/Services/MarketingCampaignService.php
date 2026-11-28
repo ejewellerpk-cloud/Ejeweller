@@ -1165,76 +1165,37 @@ class MarketingCampaignService
             ];
         }
 
+        // Always create campaign shell only. Ad sets are planned as drafts and pushed
+        // later from Plan / Push Ads — never auto-pushed with the campaign.
+        unset($shellOnly);
+        $this->planAdsets($campaign->fresh(['products.media', 'products.category', 'products.brand']), false);
+        $draftCount = MarketingCampaignAdset::query()
+            ->where('marketing_campaign_id', $campaign->id)
+            ->whereNull('external_adset_id')
+            ->count();
+
         $campaign->update([
             'external_campaign_id' => $metaId,
             'status' => $campaign->status === 'draft' ? 'paused' : $campaign->status,
+            'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '')
+                . "Meta campaign created (PAUSED). {$draftCount} draft ad set(s) ready — open Plan / Push Ads to review and push."),
         ]);
 
-        $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, $metaId);
-
-        // Shell-only: create campaign, plan drafts — client pushes ad sets with a progress bar.
-        if ($shellOnly) {
-            $this->planAdsets($campaign->fresh(['products']), false);
-            $draftCount = MarketingCampaignAdset::query()
-                ->where('marketing_campaign_id', $campaign->id)
-                ->whereNull('external_adset_id')
-                ->count();
-            $campaign->update([
-                'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '')
-                    . 'Meta campaign created (PAUSED). Ready to push draft ad sets.'),
-            ]);
-
-            return [
-                'ok' => true,
-                'shell_only' => true,
-                'external_campaign_id' => $metaId,
-                'ads_created' => 0,
-                'draft_adsets' => $draftCount,
-                'message' => 'Meta campaign created as PAUSED. Pushing ad sets next…',
-                'ads_manager_url' => $adsManagerUrl,
-                'hint' => 'Ads Manager → Filters → Delivery: include Off/Paused.',
-            ];
-        }
-
-        $campaign->load(['products' => fn ($q) => $q->with(['videos', 'media'])]);
-        $products = $campaign->products;
-        $mediaSummary = $this->attachMetaCreativesFromProducts(
-            $token,
-            $accountId,
-            $metaId,
-            $campaign,
-            $products
-        );
-
-        $noteParts = ['Meta campaign created (PAUSED).'];
-        if (($mediaSummary['ads_created'] ?? 0) > 0) {
-            $noteParts[] = 'Created ' . $mediaSummary['ads_created'] . ' ad(s) from product images.';
-        } elseif (!empty($mediaSummary['message'])) {
-            $noteParts[] = $mediaSummary['message'];
-        } else {
-            $noteParts[] = 'No products linked — add products in Campaign Hub, then recreate or finish creatives in Ads Manager.';
-        }
-
-        $campaign->update([
-            'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '') . implode(' ', $noteParts)),
-        ]);
-
-        $adsCreated = (int) ($mediaSummary['ads_created'] ?? 0);
         $verified = $this->fetchMetaCampaignById($token, $metaId);
-
-        $message = $adsCreated > 0
-            ? "Meta campaign created as PAUSED (Off) with {$adsCreated} product ad(s). Open Ads Manager and clear Delivery filters — Off campaigns are hidden when filter is Active only."
-            : ('Meta campaign created as PAUSED (Off). ' . ($mediaSummary['message'] ?? 'Finish creatives in Ads Manager.') . ' Clear Delivery filters to see Off campaigns.');
+        $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, $metaId);
 
         return [
             'ok' => true,
+            'shell_only' => true,
             'external_campaign_id' => $metaId,
-            'ads_created' => $adsCreated,
-            'media' => $mediaSummary,
+            'ads_created' => 0,
+            'draft_adsets' => $draftCount,
             'verified' => $verified,
-            'message' => $message,
+            'message' => $draftCount > 0
+                ? "Meta campaign created as PAUSED with {$draftCount} draft ad set(s). Open Plan / Push Ads to review images, budget, and push."
+                : 'Meta campaign created as PAUSED. Link products, then open Plan / Push Ads.',
             'ads_manager_url' => $adsManagerUrl,
-            'hint' => 'Ads Manager → Filters → Delivery: include Off/Paused. Or open the deep link with this campaign pre-selected.',
+            'hint' => 'Ad sets are not pushed yet — use Plan / Push Ads when ready.',
         ];
     }
 
