@@ -714,6 +714,32 @@
                             </div>
                         </div>
 
+                        <div
+                            v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                            class="ch-campaign-card__status-ops"
+                            :class="String(c.status).toLowerCase() === 'active' ? 'is-running' : 'is-paused'"
+                        >
+                            <button
+                                v-if="String(c.status).toLowerCase() !== 'active'"
+                                type="button"
+                                class="ch-btn ch-btn--primary ch-btn--sm"
+                                @click="setCampaignStatus(c, 'ACTIVE')"
+                            >
+                                Enable campaign
+                            </button>
+                            <button
+                                v-else
+                                type="button"
+                                class="ch-btn ch-btn--soft ch-btn--sm"
+                                @click="setCampaignStatus(c, 'PAUSED')"
+                            >
+                                Pause campaign
+                            </button>
+                            <span class="ch-campaign-card__status-hint">
+                                Campaign shell on Meta · ad sets below still need their own on/off
+                            </span>
+                        </div>
+
                         <div class="ch-campaign-card__stats">
                             <div class="ch-campaign-stat">
                                 <span>Products</span>
@@ -750,6 +776,42 @@
                             <span v-if="(c.products || []).length > 6" class="ch-prod-more">
                                 +{{ c.products.length - 6 }}
                             </span>
+                        </div>
+
+                        <div
+                            v-if="pushedAdsets(c).length"
+                            class="ch-campaign-card__adsets"
+                        >
+                            <p class="ch-campaign-card__adsets-label">Ad sets on Meta</p>
+                            <div
+                                v-for="a in pushedAdsets(c)"
+                                :key="'cas-' + c.id + '-' + a.id"
+                                class="ch-campaign-adset"
+                            >
+                                <div class="ch-campaign-adset__info min-w-0">
+                                    <strong class="truncate">{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
+                                    <span :class="a.status === 'ACTIVE' ? 'is-on' : 'is-off'">
+                                        {{ a.status === 'ACTIVE' ? 'Running' : 'Paused' }}
+                                        · {{ formatMoney(a.daily_budget) }}/day
+                                    </span>
+                                </div>
+                                <button
+                                    v-if="a.status !== 'ACTIVE'"
+                                    type="button"
+                                    class="ch-btn ch-btn--primary ch-btn--sm"
+                                    @click="setAdsetStatus(c, a, 'ACTIVE')"
+                                >
+                                    Enable
+                                </button>
+                                <button
+                                    v-else
+                                    type="button"
+                                    class="ch-btn ch-btn--soft ch-btn--sm"
+                                    @click="setAdsetStatus(c, a, 'PAUSED')"
+                                >
+                                    Pause
+                                </button>
+                            </div>
                         </div>
 
                         <div class="ch-campaign-card__foot">
@@ -2273,6 +2335,62 @@ export default {
         pushedAdsetCount(c) {
             return (c.adsets || []).filter((a) => !!a.external_adset_id).length;
         },
+        pushedAdsets(c) {
+            return (c.adsets || []).filter((a) => !!a.external_adset_id);
+        },
+        async setCampaignStatus(c, status) {
+            const next = String(status).toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
+            if (next === 'ACTIVE') {
+                const ok = await this.showConfirm(
+                    `Enable campaign “${c.name}” on Meta?\nAd sets stay paused until you Enable each one below.`,
+                    'Enable campaign',
+                    { variant: 'meta', confirmLabel: 'Enable' }
+                );
+                if (!ok) return;
+                if (!(await this.ensureMetaBillingReady())) return;
+            } else {
+                const ok = await this.showConfirm(
+                    `Pause campaign “${c.name}” on Meta?\nDelivery stops at campaign level (ad sets keep their own status).`,
+                    'Pause campaign',
+                    { variant: 'meta', confirmLabel: 'Pause' }
+                );
+                if (!ok) return;
+            }
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(
+                    `admin/campaigns/${c.id}/status`,
+                    { status: next },
+                    { timeout: 60000 }
+                );
+                const d = res.data?.data || {};
+                if (d.ok) {
+                    await this.loadCampaigns();
+                    alertService.success(d.message || (next === 'ACTIVE' ? 'Campaign enabled' : 'Campaign paused'));
+                } else {
+                    await this.showNotice({
+                        type: 'error',
+                        variant: 'meta',
+                        title: d.billing_required ? 'Payment method required' : 'Campaign update failed',
+                        message: d.message || res.data?.message || 'Could not update campaign',
+                        primaryUrl: d.billing_required ? (d.billing_url || this.metaStatus.billingUrl || '') : '',
+                        primaryLabel: 'Open Billing',
+                    });
+                }
+            } catch (e) {
+                const d = e.response?.data?.data || {};
+                await this.showNotice({
+                    type: 'error',
+                    variant: 'meta',
+                    title: d.billing_required ? 'Payment method required' : 'Campaign update failed',
+                    message: d.message || e.response?.data?.message || e.message,
+                    primaryUrl: d.billing_required ? (d.billing_url || this.metaStatus.billingUrl || '') : '',
+                    primaryLabel: 'Open Billing',
+                });
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
         async setAdsetStatus(c, adset, status) {
             const next = String(status).toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
             if (next === 'ACTIVE') {
@@ -3085,6 +3203,78 @@ export default {
     flex-wrap: wrap;
     gap: 0.4rem;
     align-items: center;
+}
+.ch-campaign-card__status-ops {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.65rem;
+    border-radius: 12px;
+}
+.ch-campaign-card__status-ops.is-paused {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+}
+.ch-campaign-card__status-ops.is-running {
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+}
+.ch-campaign-card__status-hint {
+    font-size: 0.72rem;
+    line-height: 1.35;
+}
+.ch-campaign-card__status-ops.is-paused .ch-campaign-card__status-hint {
+    color: #92400e;
+}
+.ch-campaign-card__status-ops.is-running .ch-campaign-card__status-hint {
+    color: #047857;
+}
+.ch-campaign-card__adsets {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+.ch-campaign-card__adsets-label {
+    margin: 0;
+    font-size: 0.65rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #94a3b8;
+}
+.ch-campaign-adset {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.5rem 0.6rem;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+}
+.ch-campaign-adset__info {
+    flex: 1;
+    min-width: 0;
+}
+.ch-campaign-adset__info strong {
+    display: block;
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+.ch-campaign-adset__info span {
+    display: block;
+    margin-top: 0.1rem;
+    font-size: 0.72rem;
+    color: #64748b;
+}
+.ch-campaign-adset__info span.is-on {
+    color: #047857;
+    font-weight: 700;
+}
+.ch-campaign-adset__info span.is-off {
+    color: #b45309;
+    font-weight: 700;
 }
 .ch-campaign-card__foot {
     display: flex;

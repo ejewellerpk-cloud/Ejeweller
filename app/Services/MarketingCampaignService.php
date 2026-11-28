@@ -2202,6 +2202,64 @@ class MarketingCampaignService
     }
 
     /**
+     * Enable or pause the Meta campaign shell (and mirror local status active/paused).
+     */
+    public function setCampaignMetaStatus(MarketingCampaign $campaign, string $status): array
+    {
+        $status = strtoupper($status) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
+        if (!in_array($campaign->channel, ['meta', 'facebook', 'instagram'], true)) {
+            return ['ok' => false, 'message' => 'Only Meta channel campaigns support this.'];
+        }
+        if (empty($campaign->external_campaign_id)) {
+            return ['ok' => false, 'message' => 'Push the campaign to Meta first.'];
+        }
+
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return ['ok' => false, 'message' => 'Meta credentials missing.'];
+        }
+
+        if ($status === 'ACTIVE') {
+            $billing = $this->inspectMetaBilling($token, $accountId);
+            if (in_array(($billing['state'] ?? ''), ['payment_required', 'unsettled', 'account_blocked'], true)) {
+                return [
+                    'ok' => false,
+                    'billing_required' => true,
+                    'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
+                    'message' => $billing['message'] ?? 'Fix billing before enabling the campaign.',
+                ];
+            }
+        }
+
+        $res = $this->metaHttp()->asForm()->post(
+            "https://graph.facebook.com/v21.0/{$campaign->external_campaign_id}",
+            [
+                'access_token' => $token,
+                'status' => $status,
+            ]
+        );
+        if (!$res->successful()) {
+            return [
+                'ok' => false,
+                'billing_required' => $this->isMetaBillingError($res),
+                'billing_url' => $this->isMetaBillingError($res) ? $this->metaBillingUrl($accountId) : null,
+                'message' => $this->formatMetaError($res),
+            ];
+        }
+
+        $local = $status === 'ACTIVE' ? 'active' : 'paused';
+        $campaign->update(['status' => $local]);
+
+        return [
+            'ok' => true,
+            'status' => $local,
+            'meta_status' => $status,
+            'message' => $status === 'ACTIVE' ? 'Campaign enabled on Meta.' : 'Campaign paused on Meta.',
+            'campaign' => $this->show($campaign->fresh()),
+        ];
+    }
+
+    /**
      * Enable or pause a stored Meta ad set. Enabling one pauses sibling ad sets for the same product.
      */
     public function setAdsetStatus(MarketingCampaign $campaign, MarketingCampaignAdset $adset, string $status): array

@@ -515,6 +515,25 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
+    public function setCampaignStatus(Request $request, MarketingCampaign $campaign)
+    {
+        $data = $request->validate([
+            'status' => ['required', 'string', 'in:ACTIVE,PAUSED,active,paused'],
+        ]);
+
+        try {
+            $result = $this->campaigns->setCampaignMetaStatus($campaign, $data['status']);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
     public function setAdsetStatus(Request $request, MarketingCampaign $campaign, MarketingCampaignAdset $adset)
     {
         $data = $request->validate([
