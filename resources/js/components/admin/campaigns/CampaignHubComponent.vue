@@ -1623,7 +1623,7 @@ export default {
             if (!(await this.showConfirm(msg, 'Push to Meta', { variant: 'meta', confirmLabel: 'Push campaign' }))) return;
             this.loading.isActive = true;
             try {
-                const res = await axios.post(`admin/campaigns/${c.id}/push-meta`);
+                const res = await axios.post(`admin/campaigns/${c.id}/push-meta`, null, { timeout: 120000 });
                 const d = res.data?.data || {};
                 if (d.ok) {
                     await this.loadCampaigns();
@@ -1674,7 +1674,7 @@ export default {
             if (!ok) return;
             this.loading.isActive = true;
             try {
-                const res = await axios.post(`admin/campaigns/${c.id}/attach-meta-ads`);
+                const res = await axios.post(`admin/campaigns/${c.id}/attach-meta-ads`, null, { timeout: 120000 });
                 const d = res.data?.data || {};
                 if (d.ok) {
                     await this.loadCampaigns();

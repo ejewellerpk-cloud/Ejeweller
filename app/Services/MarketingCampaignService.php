@@ -712,7 +712,9 @@ class MarketingCampaignService
             $accountId,
             $metaCampaignId,
             $campaign,
-            $campaign->products
+            $campaign->products,
+            $pageId,
+            'OUTCOME_SALES'
         );
 
         $adsCreated = (int) ($mediaSummary['ads_created'] ?? 0);
@@ -725,6 +727,7 @@ class MarketingCampaignService
                 'media' => $mediaSummary,
                 'ads_manager_url' => $adsManagerUrl,
                 'recreated_sales_campaign' => $recreated,
+                'billing_required' => (bool) ($mediaSummary['billing_required'] ?? false),
                 'message' => $mediaSummary['message'] ?? 'Could not create ads on Meta.',
             ];
         }
@@ -961,17 +964,16 @@ class MarketingCampaignService
         $attempts = [];
 
         if ($metaObjective === 'OUTCOME_SALES') {
+            // Keep attempts short — each failed Graph call adds several seconds.
             if ($pixelId) {
-                foreach (['PURCHASE', 'VIEW_CONTENT', 'ADD_TO_CART'] as $event) {
-                    $attempts[] = array_merge($base, [
-                        'optimization_goal' => 'OFFSITE_CONVERSIONS',
-                        'destination_type' => 'WEBSITE',
-                        'promoted_object' => json_encode([
-                            'pixel_id' => $pixelId,
-                            'custom_event_type' => $event,
-                        ]),
-                    ]);
-                }
+                $attempts[] = array_merge($base, [
+                    'optimization_goal' => 'OFFSITE_CONVERSIONS',
+                    'destination_type' => 'WEBSITE',
+                    'promoted_object' => json_encode([
+                        'pixel_id' => $pixelId,
+                        'custom_event_type' => 'PURCHASE',
+                    ]),
+                ]);
             }
 
             $attempts[] = array_merge($base, [
@@ -982,13 +984,6 @@ class MarketingCampaignService
                 'optimization_goal' => 'LINK_CLICKS',
                 'destination_type' => 'WEBSITE',
             ]);
-            if ($pixelId) {
-                $attempts[] = array_merge($base, [
-                    'optimization_goal' => 'LINK_CLICKS',
-                    'destination_type' => 'WEBSITE',
-                    'promoted_object' => json_encode(['pixel_id' => $pixelId]),
-                ]);
-            }
 
             return $attempts;
         }
@@ -1012,9 +1007,30 @@ class MarketingCampaignService
         return $pixel;
     }
 
+    private function metaHttp()
+    {
+        return Http::timeout(18)->connectTimeout(6);
+    }
+
+    private function isMetaBillingError($response): bool
+    {
+        $sub = (string) ($response->json('error.error_subcode') ?? '');
+        $blob = strtolower(implode(' ', array_filter([
+            (string) ($response->json('error.error_user_msg') ?? ''),
+            (string) ($response->json('error.error_user_title') ?? ''),
+            (string) ($response->json('error.message') ?? ''),
+            $sub,
+        ])));
+
+        return $sub === '1359188'
+            || str_contains($blob, 'payment method')
+            || str_contains($blob, 'billing and payment')
+            || str_contains($blob, 'no payment method');
+    }
+
     private function fetchMetaCampaignById(string $token, string $metaId): array
     {
-        $response = Http::get("https://graph.facebook.com/v21.0/{$metaId}", [
+        $response = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$metaId}", [
             'access_token' => $token,
             'fields' => 'id,name,status,effective_status,configured_status,account_id,objective,updated_time',
         ]);
@@ -1050,7 +1066,9 @@ class MarketingCampaignService
         string $accountId,
         string $metaCampaignId,
         MarketingCampaign $campaign,
-        $products
+        $products,
+        ?string $pageId = null,
+        ?string $knownObjective = null
     ): array {
         if ($products->isEmpty()) {
             return [
@@ -1059,7 +1077,7 @@ class MarketingCampaignService
             ];
         }
 
-        $pageId = $this->resolveMetaPageId($token);
+        $pageId = $pageId ?: $this->resolveMetaPageId($token);
         if (!$pageId) {
             return [
                 'ads_created' => 0,
@@ -1071,8 +1089,11 @@ class MarketingCampaignService
         // Meta expects budget in the account's smallest currency unit (e.g. cents).
         $budgetMinor = max(100, (int) round($dailyBudget * 100));
 
-        $remoteCampaign = $this->fetchMetaCampaignById($token, $metaCampaignId);
-        $metaObjective = (string) ($remoteCampaign['objective'] ?? 'OUTCOME_SALES');
+        $metaObjective = $knownObjective ?: null;
+        if (!$metaObjective) {
+            $remoteCampaign = $this->fetchMetaCampaignById($token, $metaCampaignId);
+            $metaObjective = (string) ($remoteCampaign['objective'] ?? 'OUTCOME_SALES');
+        }
         $pixelId = $this->resolveMetaPixelId();
 
         $targeting = [
@@ -1095,7 +1116,7 @@ class MarketingCampaignService
         $adSetRes = null;
         $attemptErrors = [];
         foreach ($attempts as $attempt) {
-            $adSetRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $attempt);
+            $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $attempt);
             if ($adSetRes->successful()) {
                 break;
             }
@@ -1106,10 +1127,26 @@ class MarketingCampaignService
                 'error' => $this->formatMetaError($adSetRes),
                 'subcode' => $adSetRes->json('error.error_subcode'),
             ];
+            // Billing / payment blocks every further Graph write — stop retrying.
+            if ($this->isMetaBillingError($adSetRes)) {
+                break;
+            }
         }
 
         if (!$adSetRes || !$adSetRes->successful()) {
             $last = $attemptErrors[array_key_last($attemptErrors)]['error'] ?? 'Unknown Meta ad set error';
+            if ($adSetRes && $this->isMetaBillingError($adSetRes)) {
+                return [
+                    'ads_created' => 0,
+                    'billing_required' => true,
+                    'message' => 'Meta blocked ad set creation: this ad account has no valid payment method. '
+                        . 'Open Ads Manager → Billing & payments and add a card, then try Push Ads again.',
+                    'meta_error' => $adSetRes->json('error'),
+                    'attempts' => $attemptErrors,
+                    'meta_objective' => $metaObjective,
+                    'pixel_id' => $pixelId,
+                ];
+            }
             $hint = $pixelId
                 ? ''
                 : ' Tip: save Facebook Pixel ID in Facebook CAPI settings — Sales ads usually need a pixel for OFFSITE_CONVERSIONS.';
@@ -1134,6 +1171,7 @@ class MarketingCampaignService
 
         $created = 0;
         $errors = [];
+        $billingBlocked = false;
         $base = rtrim((string) config('app.url'), '/');
         if (Str::startsWith($base, 'http://')) {
             $base = 'https://' . substr($base, 7);
@@ -1163,7 +1201,7 @@ class MarketingCampaignService
             $creativeId = null;
             $creativeErrors = [];
             foreach ($this->metaCreativeLinkDataAttempts($pageId, $link, $captionUrl, $host, $title, $message, $imagePayload) as $storySpec) {
-                $creativeRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
+                $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
                     'access_token' => $token,
                     'name' => $this->sanitizeMetaAdText($campaign->name . ' - ' . $product->name, 100),
                     'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
@@ -1177,6 +1215,15 @@ class MarketingCampaignService
                     continue;
                 }
                 $creativeErrors[] = $this->formatMetaError($creativeRes);
+                if ($this->isMetaBillingError($creativeRes)) {
+                    $billingBlocked = true;
+                    break;
+                }
+            }
+
+            if ($billingBlocked) {
+                $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'billing required');
+                break;
             }
 
             if (!$creativeId) {
@@ -1185,7 +1232,7 @@ class MarketingCampaignService
                 continue;
             }
 
-            $adRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
+            $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
                 'access_token' => $token,
                 'name' => $title,
                 'adset_id' => $adSetId,
@@ -1195,17 +1242,15 @@ class MarketingCampaignService
 
             if (!$adRes->successful()) {
                 $errors[] = $product->name . ': ad — ' . $this->formatMetaError($adRes);
+                if ($this->isMetaBillingError($adRes)) {
+                    $billingBlocked = true;
+                    break;
+                }
                 continue;
             }
 
             $created++;
         }
-
-        $billingBlocked = collect($errors)->contains(
-            fn ($e) => str_contains((string) $e, '1359188')
-                || str_contains(strtolower((string) $e), 'payment method')
-                || str_contains(strtolower((string) $e), 'billing and payment')
-        );
 
         $videoHint = $products->sum(fn ($p) => $p->videos->count());
         if ($billingBlocked && $created === 0) {
@@ -1244,9 +1289,9 @@ class MarketingCampaignService
         $media = method_exists($product, 'getMedia') ? $product->getMedia('product')->first() : null;
         $uploadErrors = [];
 
-        // Prefer original file first, then conversions — all re-encoded to JPEG before upload.
+        // Prefer original, then one conversion — avoid 3–4 sequential Meta uploads per product.
         if ($media) {
-            foreach (['', 'preview', 'cover', 'thumb'] as $conversion) {
+            foreach (['', 'preview'] as $conversion) {
                 try {
                     $candidate = $conversion === '' ? $media->getPath() : $media->getPath($conversion);
                 } catch (\Throwable $e) {
@@ -1308,11 +1353,12 @@ class MarketingCampaignService
         string $pageId,
         string $link,
         string $captionUrl,
-        string $host,
+        string $host, // kept for call-site compatibility
         string $title,
         string $message,
         array $imagePayload
     ): array {
+        unset($host);
         $imageFields = [];
         if (!empty($imagePayload['image_hash'])) {
             $imageFields['image_hash'] = trim((string) $imagePayload['image_hash']);
@@ -1320,55 +1366,33 @@ class MarketingCampaignService
             $imageFields['picture'] = (string) $imagePayload['picture'];
         }
 
-        $attempts = [];
-        foreach (['LEARN_MORE', 'SHOP_NOW', 'NO_BUTTON'] as $cta) {
-            $linkData = array_merge($imageFields, [
-                'link' => $link,
-                'message' => $message,
-                'name' => $title,
-                'caption' => $captionUrl,
-            ]);
-            if ($cta !== 'NO_BUTTON') {
-                $linkData['call_to_action'] = [
-                    'type' => $cta,
-                    'value' => ['link' => $link],
-                ];
-            }
-            $attempts[] = [
+        // Primary + one minimal fallback (extra CTA variants added latency without helping).
+        return [
+            [
                 'page_id' => $pageId,
-                'link_data' => $linkData,
-            ];
-        }
-
-        // Minimal variant (no name/caption) — some accounts reject caption formatting.
-        $attempts[] = [
-            'page_id' => $pageId,
-            'link_data' => array_merge($imageFields, [
-                'link' => $link,
-                'message' => $message,
-                'call_to_action' => [
-                    'type' => 'LEARN_MORE',
-                    'value' => ['link' => $link],
-                ],
-            ]),
+                'link_data' => array_merge($imageFields, [
+                    'link' => $link,
+                    'message' => $message,
+                    'name' => $title,
+                    'caption' => $captionUrl,
+                    'call_to_action' => [
+                        'type' => 'LEARN_MORE',
+                        'value' => ['link' => $link],
+                    ],
+                ]),
+            ],
+            [
+                'page_id' => $pageId,
+                'link_data' => array_merge($imageFields, [
+                    'link' => $link,
+                    'message' => $message,
+                    'call_to_action' => [
+                        'type' => 'SHOP_NOW',
+                        'value' => ['link' => $link],
+                    ],
+                ]),
+            ],
         ];
-
-        // Caption as bare host
-        $attempts[] = [
-            'page_id' => $pageId,
-            'link_data' => array_merge($imageFields, [
-                'link' => $link,
-                'message' => $title,
-                'name' => $title,
-                'caption' => $host,
-                'call_to_action' => [
-                    'type' => 'LEARN_MORE',
-                    'value' => ['link' => $link],
-                ],
-            ]),
-        ];
-
-        return $attempts;
     }
 
     private function sanitizeMetaAdText(string $text, int $max = 200): string
@@ -1404,7 +1428,7 @@ class MarketingCampaignService
         }
 
         try {
-            $upload = Http::attach('filename', fopen($tmpJpg, 'r'), 'product.jpg')
+            $upload = $this->metaHttp()->attach('filename', fopen($tmpJpg, 'r'), 'product.jpg')
                 ->post("https://graph.facebook.com/v21.0/{$accountId}/adimages", [
                     'access_token' => $token,
                 ]);
