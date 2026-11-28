@@ -502,14 +502,14 @@
                                     <div class="ch-form-grid ch-form-grid--3">
                                         <div class="ch-field">
                                             <label>Daily budget</label>
-                                            <input v-model.number="plannerEditForm.daily_budget" type="number" min="100" step="50" />
+                                            <input v-model.number="plannerEditForm.daily_budget" type="number" min="250" step="50" />
                                         </div>
                                         <div class="ch-field">
                                             <label>Age min</label>
                                             <input v-model.number="plannerEditForm.age_min" type="number" min="13" max="65" />
                                         </div>
                                         <div class="ch-field">
-                                            <label>Age max</label>
+                                            <label>Age max (Advantage+ uses 65)</label>
                                             <input v-model.number="plannerEditForm.age_max" type="number" min="13" max="65" />
                                         </div>
                                         <div class="ch-field">
@@ -1240,6 +1240,72 @@
         </div>
     </div>
 
+    <!-- Push progress -->
+    <div
+        v-if="pushProgress.open"
+        class="ch-overlay ch-overlay--center ch-overlay--notice"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ch-push-progress-title"
+    >
+        <div class="ch-dialog ch-push-progress" :class="'is-' + (pushProgress.phase === 'done' ? (pushProgress.failed ? 'error' : 'success') : 'info')">
+            <div class="ch-dialog__accent" aria-hidden="true"></div>
+            <div class="ch-dialog__top">
+                <div class="ch-dialog__icon" aria-hidden="true">
+                    <i v-if="pushProgress.phase === 'done' && !pushProgress.failed" class="fa-solid fa-check"></i>
+                    <i v-else-if="pushProgress.phase === 'done'" class="fa-solid fa-triangle-exclamation"></i>
+                    <i v-else class="fa-brands fa-meta"></i>
+                </div>
+                <div class="min-w-0">
+                    <p class="ch-dialog__eyebrow">Meta · Push Ads</p>
+                    <h3 id="ch-push-progress-title" class="ch-dialog__title">
+                        <template v-if="pushProgress.phase !== 'done'">Pushing ad sets…</template>
+                        <template v-else-if="pushProgress.failed && pushProgress.ok">Partially pushed</template>
+                        <template v-else-if="pushProgress.failed">Push incomplete</template>
+                        <template v-else>Push complete</template>
+                    </h3>
+                </div>
+            </div>
+
+            <div class="ch-dialog__body">
+                <div class="ch-push-progress__meter" aria-hidden="true">
+                    <div class="ch-push-progress__bar" :style="{ width: pushProgressPct + '%' }"></div>
+                </div>
+                <div class="ch-push-progress__meta">
+                    <span>{{ pushProgress.done }} / {{ pushProgress.total }}</span>
+                    <strong>{{ pushProgressPct }}%</strong>
+                </div>
+                <p class="ch-push-progress__current">
+                    <template v-if="pushProgress.phase !== 'done'">
+                        <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+                        {{ pushProgress.current || 'Preparing…' }}
+                    </template>
+                    <template v-else>
+                        {{ pushProgress.ok }} pushed · {{ pushProgress.failed }} failed
+                    </template>
+                </p>
+                <ul v-if="pushProgress.errors.length" class="ch-dialog__points">
+                    <li v-for="(err, i) in pushProgress.errors.slice(0, 6)" :key="'pe-' + i">{{ err }}</li>
+                </ul>
+            </div>
+
+            <div v-if="pushProgress.phase === 'done'" class="ch-dialog__actions">
+                <button
+                    v-if="pushProgress.adsManagerUrl"
+                    type="button"
+                    class="ch-btn ch-btn--soft"
+                    @click="openPushAdsManager"
+                >
+                    <i class="fa-brands fa-meta"></i>
+                    <span>Ads Manager</span>
+                </button>
+                <button type="button" class="ch-btn ch-btn--meta" @click="closePushProgress">
+                    Done
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Notice / confirm modal -->
     <div
         v-if="notice.open"
@@ -1383,11 +1449,22 @@ export default {
             plannerEditId: null,
             plannerEditForm: {
                 name: '',
-                daily_budget: 100,
+                daily_budget: 250,
                 age_min: 18,
-                age_max: 54,
+                age_max: 65,
                 gender: 'all',
                 country: 'PK',
+            },
+            pushProgress: {
+                open: false,
+                phase: 'idle',
+                total: 0,
+                done: 0,
+                ok: 0,
+                failed: 0,
+                current: '',
+                errors: [],
+                adsManagerUrl: '',
             },
             metaStatus: {
                 checked: false,
@@ -1457,6 +1534,10 @@ export default {
         },
         workspaceOpen() {
             return this.editorOpen || this.plannerOpen;
+        },
+        pushProgressPct() {
+            if (!this.pushProgress.total) return 0;
+            return Math.min(100, Math.round((this.pushProgress.done / this.pushProgress.total) * 100));
         },
         billingTitle() {
             const state = this.metaStatus.billingState;
@@ -2425,19 +2506,21 @@ export default {
             const genders = t.genders || [];
             this.plannerEditForm = {
                 name: a.name || '',
-                daily_budget: Number(a.daily_budget) || 100,
+                daily_budget: Math.max(250, Number(a.daily_budget) || 250),
                 age_min: Number(t.age_min) || 18,
-                age_max: Number(t.age_max) || 54,
+                age_max: Number(t.preferred_age_max || t.age_max) || 65,
                 gender: genders[0] ? String(genders[0]) : 'all',
                 country: t.geo_locations?.countries?.[0] || 'PK',
             };
             this.plannerEditId = a.id;
         },
         async savePlannerEdit(a) {
+            const preferredMax = Math.min(65, Math.max(this.plannerEditForm.age_min || 18, this.plannerEditForm.age_max || 65));
             const targeting = {
                 geo_locations: { countries: [(this.plannerEditForm.country || 'PK').toUpperCase()] },
                 age_min: this.plannerEditForm.age_min || 18,
-                age_max: this.plannerEditForm.age_max || 54,
+                age_max: 65,
+                preferred_age_max: preferredMax,
                 targeting_automation: { advantage_audience: 1 },
             };
             if (this.plannerEditForm.gender !== 'all') {
@@ -2447,7 +2530,7 @@ export default {
             try {
                 const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}`, {
                     name: this.plannerEditForm.name,
-                    daily_budget: this.plannerEditForm.daily_budget,
+                    daily_budget: Math.max(250, Number(this.plannerEditForm.daily_budget) || 250),
                     targeting,
                 });
                 const d = res.data?.data || {};
@@ -2556,61 +2639,93 @@ export default {
                 this.loading.isActive = false;
             }
         },
+        closePushProgress() {
+            const hadOk = this.pushProgress.ok > 0;
+            this.pushProgress = {
+                open: false,
+                phase: 'idle',
+                total: 0,
+                done: 0,
+                ok: 0,
+                failed: 0,
+                current: '',
+                errors: [],
+                adsManagerUrl: '',
+            };
+            if (hadOk) this.closePlanner();
+        },
+        openPushAdsManager() {
+            if (this.pushProgress.adsManagerUrl) {
+                window.open(this.pushProgress.adsManagerUrl, '_blank', 'noopener');
+            }
+        },
         async confirmPushFromPlanner() {
             if (!this.plannerCampaign || !this.plannerDrafts.length) return;
             if (!(await this.ensureMetaBillingReady())) return;
+            const drafts = [...this.plannerDrafts];
             const ok = await this.showConfirm(
-                `Push ${this.plannerDrafts.length} draft ad set(s) to Meta as PAUSED?\nEach ad set keeps its products and targeting from this planner.`,
+                `Push ${drafts.length} draft ad set(s) to Meta as PAUSED?\nEach ad set keeps its products and targeting from this planner.\nMinimum daily budget PKR 250 (Meta PK).`,
                 'Push planned ad sets',
                 { variant: 'meta', confirmLabel: 'Push to Meta' }
             );
             if (!ok) return;
-            this.loading.isActive = true;
-            try {
-                const res = await axios.post(
-                    `admin/campaigns/${this.plannerCampaign.id}/attach-meta-ads`,
-                    null,
-                    { timeout: 120000 }
-                );
-                const d = res.data?.data || {};
-                if (d.ok) {
-                    await this.loadCampaigns();
-                    await this.checkMetaStatus(true);
-                    this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
-                    await this.showNotice({
-                        type: 'success',
-                        variant: 'meta',
-                        title: 'Ad sets pushed',
-                        message: d.message || 'Draft ad sets were created on Meta as PAUSED.',
-                        primaryUrl: d.ads_manager_url || '',
-                        confirmLabel: 'Done',
-                    });
-                    this.closePlanner();
-                } else {
-                    await this.showNotice({
-                        type: 'error',
-                        variant: 'meta',
-                        title: d.billing_required ? 'Payment method required' : 'Push Ads failed',
-                        message: d.message || res.data?.message || 'Push Ads failed',
-                        primaryUrl: d.billing_required
-                            ? (d.billing_url || this.metaStatus.billingUrl || '')
-                            : (d.ads_manager_url || ''),
-                        primaryLabel: d.billing_required ? 'Open Billing' : 'Ads Manager',
-                    });
+
+            this.pushProgress = {
+                open: true,
+                phase: 'pushing',
+                total: drafts.length,
+                done: 0,
+                ok: 0,
+                failed: 0,
+                current: 'Starting…',
+                errors: [],
+                adsManagerUrl: '',
+            };
+
+            for (const draft of drafts) {
+                this.pushProgress.current = draft.name || `Ad set #${draft.id}`;
+                try {
+                    const res = await axios.post(
+                        `admin/campaigns/${this.plannerCampaign.id}/attach-meta-ads`,
+                        { adset_id: draft.id },
+                        { timeout: 120000 }
+                    );
+                    const d = res.data?.data || {};
+                    if (d.ads_manager_url) this.pushProgress.adsManagerUrl = d.ads_manager_url;
+                    if (d.ok) {
+                        this.pushProgress.ok += 1;
+                    } else {
+                        this.pushProgress.failed += 1;
+                        const msg = d.message || res.data?.message || 'Push failed';
+                        this.pushProgress.errors.push(`${draft.name}: ${msg}`);
+                        if (d.billing_required) {
+                            this.pushProgress.done = drafts.length;
+                            break;
+                        }
+                    }
+                } catch (e) {
+                    this.pushProgress.failed += 1;
+                    const d = e.response?.data?.data || {};
+                    const msg = d.message || e.response?.data?.message || e.message || 'Push failed';
+                    this.pushProgress.errors.push(`${draft.name}: ${msg}`);
+                    if (d.billing_required) {
+                        if (d.billing_url) this.pushProgress.adsManagerUrl = d.billing_url;
+                        this.pushProgress.done = drafts.length;
+                        break;
+                    }
+                } finally {
+                    this.pushProgress.done = Math.min(
+                        drafts.length,
+                        this.pushProgress.ok + this.pushProgress.failed
+                    );
                 }
-            } catch (e) {
-                const d = e.response?.data?.data || {};
-                await this.showNotice({
-                    type: 'error',
-                    variant: 'meta',
-                    title: d.billing_required ? 'Payment method required' : 'Push Ads failed',
-                    message: d.message || e.response?.data?.message || e.message || 'Push Ads failed (422)',
-                    primaryUrl: d.billing_required ? (d.billing_url || this.metaStatus.billingUrl || '') : '',
-                    primaryLabel: 'Open Billing',
-                });
-            } finally {
-                this.loading.isActive = false;
             }
+
+            await this.loadCampaigns();
+            await this.checkMetaStatus(true);
+            this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id) || this.plannerCampaign;
+            this.pushProgress.phase = 'done';
+            this.pushProgress.current = '';
         },
         async copyUrl(url) {
             try {
@@ -4097,6 +4212,55 @@ export default {
     background: rgba(28, 25, 23, 0.48);
     backdrop-filter: blur(6px);
     animation: ch-fade-in 0.18s ease;
+}
+
+.ch-push-progress {
+    width: min(100% - 1.5rem, 28rem);
+}
+.ch-push-progress__meter {
+    height: 10px;
+    border-radius: 999px;
+    background: #e8eef7;
+    overflow: hidden;
+    margin-top: 0.35rem;
+}
+.ch-push-progress__bar {
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #0866ff 0%, #4b9bff 55%, #0866ff 100%);
+    background-size: 200% 100%;
+    transition: width 0.35s ease;
+    animation: ch-push-shimmer 1.4s linear infinite;
+}
+.ch-push-progress__meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-top: 0.55rem;
+    font-size: 0.78rem;
+    color: #64748b;
+}
+.ch-push-progress__meta strong {
+    font-size: 0.95rem;
+    color: #0f172a;
+}
+.ch-push-progress__current {
+    margin: 0.75rem 0 0;
+    font-size: 0.86rem;
+    font-weight: 650;
+    color: #334155;
+    display: flex;
+    gap: 0.45rem;
+    align-items: flex-start;
+    line-height: 1.4;
+}
+.ch-push-progress__current i {
+    margin-top: 0.15rem;
+    color: #0866ff;
+}
+@keyframes ch-push-shimmer {
+    0% { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
 }
 
 .ch-dialog {

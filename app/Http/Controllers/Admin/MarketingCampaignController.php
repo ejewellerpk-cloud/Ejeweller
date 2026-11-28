@@ -466,10 +466,15 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
-    public function attachMetaAds(MarketingCampaign $campaign)
+    public function attachMetaAds(Request $request, MarketingCampaign $campaign)
     {
+        $data = $request->validate([
+            'adset_id' => ['nullable', 'integer'],
+        ]);
+
         try {
-            $result = $this->campaigns->attachAdsToMeta($campaign);
+            $ids = !empty($data['adset_id']) ? [(int) $data['adset_id']] : null;
+            $result = $this->campaigns->attachAdsToMeta($campaign, $ids);
 
             return response([
                 'status' => (bool) ($result['ok'] ?? false),

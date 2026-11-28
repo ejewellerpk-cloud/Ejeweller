@@ -418,10 +418,12 @@ class MarketingCampaignService
         if ($okRows === []) {
             $fallback = $this->computeProductAdEconomics($products[0], $campaignCap);
 
+            $minBudget = $this->metaMinDailyBudgetMajor();
+
             return array_merge($fallback, [
                 'ok' => false,
-                'daily_budget' => 100,
-                'daily_budget_minor' => 10000,
+                'daily_budget' => $minBudget,
+                'daily_budget_minor' => (int) round($minBudget * 100),
                 'budget_reason' => $fallback['message'] ?? 'Margin too low',
             ]);
         }
@@ -451,19 +453,22 @@ class MarketingCampaignService
         }
 
         $ageMin = 18;
-        $ageMax = 54;
+        $preferredAgeMax = 54;
         if (preg_match('/\b(kids|child|baby)\b/', $names)) {
             $ageMin = 18; // parents
-            $ageMax = 45;
+            $preferredAgeMax = 45;
         }
 
+        // Advantage+ audience: Meta rejects age_max < 65. Keep preferred age for UI only.
         $targeting = [
             'geo_locations' => ['countries' => ['PK']],
             'age_min' => $ageMin,
-            'age_max' => $ageMax,
+            'age_max' => 65,
+            'preferred_age_max' => $preferredAgeMax,
             'targeting_automation' => ['advantage_audience' => 1],
             'publisher_platforms' => ['facebook', 'instagram'],
-            'auto_note' => 'Auto from product category/name — edit before push if needed.',
+            'auto_note' => 'Advantage+ audience — Meta requires max age 65; preferred lean '
+                . $ageMin . '–' . $preferredAgeMax . ' is stored as a suggestion only.',
         ];
         if ($genders) {
             $targeting['genders'] = $genders;
@@ -485,10 +490,12 @@ class MarketingCampaignService
             $adset->name = $this->sanitizeMetaAdText((string) $data['name'], 100);
         }
         if (array_key_exists('targeting', $data) && is_array($data['targeting'])) {
-            $adset->targeting = array_merge($adset->targeting ?? [], $data['targeting']);
+            $adset->targeting = $this->normalizeTargetingForStorage(
+                array_merge($adset->targeting ?? [], $data['targeting'])
+            );
         }
         if (isset($data['daily_budget'])) {
-            $adset->daily_budget = max(100, (float) $data['daily_budget']);
+            $adset->daily_budget = max($this->metaMinDailyBudgetMajor(), (float) $data['daily_budget']);
         }
         if (isset($data['product_ids']) && is_array($data['product_ids'])) {
             $ids = array_values(array_unique(array_map('intval', $data['product_ids'])));
@@ -1207,7 +1214,7 @@ class MarketingCampaignService
      * Attach PAUSED ad set + product ads to an already-pushed Meta campaign.
      * Use after Page ID / products are set (first push only creates the campaign shell).
      */
-    public function attachAdsToMeta(MarketingCampaign $campaign): array
+    public function attachAdsToMeta(MarketingCampaign $campaign, ?array $adsetIds = null): array
     {
         if (!in_array($campaign->channel, ['meta', 'facebook', 'instagram'], true)) {
             return [
@@ -1296,13 +1303,19 @@ class MarketingCampaignService
             $campaign = $campaign->fresh(['products.videos', 'products.media']);
         }
 
-        $this->planAdsets($campaign, false);
-        $drafts = MarketingCampaignAdset::query()
+        if (!$adsetIds) {
+            $this->planAdsets($campaign, false);
+        }
+        $draftQuery = MarketingCampaignAdset::query()
             ->where('marketing_campaign_id', $campaign->id)
             ->whereNull('external_adset_id')
             ->with(['products' => fn ($q) => $q->with(['videos', 'media']), 'product'])
-            ->orderBy('sort_order')
-            ->get();
+            ->orderBy('sort_order');
+        if ($adsetIds) {
+            $ids = array_values(array_unique(array_map('intval', $adsetIds)));
+            $draftQuery->whereIn('id', $ids);
+        }
+        $drafts = $draftQuery->get();
 
         if ($drafts->isEmpty()) {
             return [
@@ -1768,8 +1781,15 @@ class MarketingCampaignService
                 continue;
             }
 
-            $budgetMinor = max(100, (int) round(((float) $draft->daily_budget ?: 100) * 100));
-            $targeting = $this->normalizeTargetingForMeta($draft->targeting ?: $this->autoTargetingForProducts($products->all()));
+            $minMajor = $this->metaMinDailyBudgetMajor();
+            $budgetMajor = max($minMajor, (float) ($draft->daily_budget ?: $minMajor));
+            if ((float) ($draft->daily_budget ?: 0) < $minMajor) {
+                $draft->update(['daily_budget' => $budgetMajor]);
+            }
+            $budgetMinor = (int) round($budgetMajor * 100);
+            $targeting = $this->normalizeTargetingForMeta(
+                $draft->targeting ?: $this->autoTargetingForProducts($products->all())
+            );
 
             $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
                 'access_token' => $token,
@@ -1934,21 +1954,56 @@ class MarketingCampaignService
         ];
     }
 
+    /** Meta PKR ad accounts reject daily budgets at/under ~250. */
+    private function metaMinDailyBudgetMajor(): float
+    {
+        return 250.0;
+    }
+
+    /**
+     * Keep planner JSON Meta-safe (Advantage+ age_max must be 65).
+     */
+    private function normalizeTargetingForStorage(array $targeting): array
+    {
+        $advantage = (int) data_get(
+            $targeting,
+            'targeting_automation.advantage_audience',
+            1
+        );
+        $ageMin = max(13, min(65, (int) ($targeting['age_min'] ?? 18)));
+        $preferred = (int) ($targeting['preferred_age_max'] ?? $targeting['age_max'] ?? 54);
+        $preferred = max($ageMin, min(65, $preferred));
+
+        $targeting['age_min'] = $ageMin;
+        $targeting['preferred_age_max'] = $preferred;
+        $targeting['targeting_automation'] = array_merge(
+            ['advantage_audience' => 1],
+            is_array($targeting['targeting_automation'] ?? null) ? $targeting['targeting_automation'] : []
+        );
+        if ($advantage || (int) data_get($targeting, 'targeting_automation.advantage_audience', 1) === 1) {
+            // Meta Advantage+ audience: hard max age control cannot be < 65.
+            $targeting['age_max'] = 65;
+        } else {
+            $targeting['age_max'] = $preferred;
+        }
+
+        return $targeting;
+    }
+
     private function normalizeTargetingForMeta(array $targeting): array
     {
+        $targeting = $this->normalizeTargetingForStorage($targeting);
         $out = [
             'geo_locations' => $targeting['geo_locations'] ?? ['countries' => ['PK']],
             'age_min' => (int) ($targeting['age_min'] ?? 18),
+            'age_max' => 65,
             'targeting_automation' => $targeting['targeting_automation'] ?? ['advantage_audience' => 1],
         ];
-        if (!empty($targeting['age_max'])) {
-            $out['age_max'] = (int) $targeting['age_max'];
-        }
         if (!empty($targeting['genders']) && is_array($targeting['genders'])) {
             $out['genders'] = array_values(array_map('intval', $targeting['genders']));
         }
         // Strip UI-only keys
-        unset($out['auto_note'], $out['publisher_platforms']);
+        unset($out['auto_note'], $out['publisher_platforms'], $out['preferred_age_max']);
 
         return $out;
     }
@@ -2004,11 +2059,13 @@ class MarketingCampaignService
         }
 
         // Daily budget ≈ up to ~3 conversions of risk, never above campaign cap or 2× margin.
-        $suggested = round(min(max($maxCpa * 2, 100), $margin * 2, $maxCpa * 3), 2);
+        // Meta PKR minimum is ~250/day — never suggest below that.
+        $minBudget = $this->metaMinDailyBudgetMajor();
+        $suggested = round(min(max($maxCpa * 2, $minBudget), $margin * 2, max($maxCpa * 3, $minBudget)), 2);
         if ($campaignDailyCap > 0) {
-            $suggested = min($suggested, $campaignDailyCap);
+            $suggested = min($suggested, max($campaignDailyCap, $minBudget));
         }
-        $suggested = max(100, $suggested);
+        $suggested = max($minBudget, $suggested);
 
         $reason = sprintf(
             'Price %s − discount %s%% = %s; cost %s%s + ship %s → margin %s. Max CPA %s%% = %s. Daily budget %s (PAUSED).',
@@ -2035,7 +2092,7 @@ class MarketingCampaignService
             'max_cpa' => $maxCpa,
             'margin_share_pct' => $sharePct,
             'daily_budget' => $suggested,
-            'daily_budget_minor' => max(100, (int) round($suggested * 100)),
+            'daily_budget_minor' => (int) round($suggested * 100),
             'budget_reason' => $reason,
             'cost_assumed' => $costAssumed,
         ];
