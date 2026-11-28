@@ -21,7 +21,7 @@
                             class="db-sidebar-nav-group-toggle"
                             @click="toggleGroup(menuKey(menu, menuIndex))"
                         >
-                            <i v-if="menu.icon" class="text-sm" :class="menu.icon"></i>
+                            <i v-if="menu.icon" class="text-sm" :class="[menu.icon, iconToneClass(menu.icon)]"></i>
                             <span class="db-sidebar-nav-group-label">{{ menuTitle(menu) }}</span>
                             <i class="fa-solid fa-chevron-right db-sidebar-nav-group-chevron"></i>
                         </button>
@@ -36,7 +36,7 @@
                                     class="db-sidebar-nav-menu"
                                     @click="onNavClick"
                                 >
-                                    <i class="text-sm" :class="menu.icon"></i>
+                                    <i class="text-sm" :class="[menu.icon, iconToneClass(menu.icon)]"></i>
                                     <span class="text-base flex-auto">{{ menuTitle(menu) }}</span>
                                 </router-link>
                             </li>
@@ -50,7 +50,7 @@
                                     class="db-sidebar-nav-menu"
                                     @click="onNavClick"
                                 >
-                                    <i class="text-sm" :class="child.icon"></i>
+                                    <i class="text-sm" :class="[child.icon, iconToneClass(child.icon)]"></i>
                                     <span class="text-base flex-auto">{{ menuTitle(child) }}</span>
                                 </router-link>
                             </li>
@@ -67,7 +67,7 @@
                             class="db-sidebar-nav-menu"
                             @click="onNavClick"
                         >
-                            <i class="text-sm" :class="menu.icon"></i>
+                            <i class="text-sm" :class="[menu.icon, iconToneClass(menu.icon)]"></i>
                             <span class="text-base flex-auto">{{ menuTitle(menu) }}</span>
                         </router-link>
                     </li>
@@ -185,6 +185,21 @@ export default {
             }
             return item.name || item.language || '';
         },
+        iconToneClass(icon) {
+            if (!icon || typeof icon !== 'string') {
+                return '';
+            }
+            if (icon.includes('fa-meta')) {
+                return 'db-sidebar-icon--meta';
+            }
+            return '';
+        },
     },
 };
 </script>
+
+<style scoped>
+.db-sidebar-icon--meta {
+    color: #0866ff;
+}
+</style>
