@@ -44,7 +44,8 @@ class MarketingCampaignResource extends JsonResource
                         'buying_price' => (float) ($p->buying_price ?? 0),
                         'cover' => $p->cover,
                         'thumb' => $p->thumb,
-                        'images' => array_slice($p->images ?? [], 0, 4),
+                        'images' => array_slice($p->images ?? [], 0, 8),
+                        'image_items' => array_slice($p->image_items ?? [], 0, 12),
                         'videos' => ($p->relationLoaded('videos') ? $p->videos : collect())->map(fn ($v) => [
                             'id' => $v->id,
                             'video_provider' => $v->video_provider,
@@ -90,6 +91,7 @@ class MarketingCampaignResource extends JsonResource
                             'sku' => $p->sku,
                             'thumb' => $p->thumb ?? $p->cover ?? null,
                             'selling_price' => (float) ($p->selling_price ?? 0),
+                            'image_items' => array_slice($p->image_items ?? [], 0, 12),
                         ])->values()->all(),
                         'last_error' => $a->last_error,
                         'last_synced_at' => optional($a->last_synced_at)->toDateTimeString(),

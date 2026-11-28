@@ -564,35 +564,74 @@
                                         :key="'pp-' + a.id + '-' + p.id"
                                         class="ch-plan-prod"
                                     >
-                                        <img v-if="p.thumb" :src="p.thumb" :alt="p.name" />
-                                        <div class="min-w-0">
-                                            <strong class="truncate">{{ p.name }}</strong>
-                                            <span>
-                                                List {{ formatMoney(p.selling_price) }}
-                                                <template v-if="a.effective_price">
-                                                    · offer {{ formatMoney(a.effective_price) }}
-                                                </template>
-                                            </span>
-                                        </div>
-                                        <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
-                                            <select
-                                                class="ch-plan-move"
-                                                :value="''"
-                                                @change="movePlannerProduct(a, p.id, $event)"
-                                            >
-                                                <option value="" disabled>Move to…</option>
-                                                <option
-                                                    v-for="other in movableAdsetOptions(a)"
-                                                    :key="'mv-' + other.id"
-                                                    :value="other.id"
+                                        <div class="ch-plan-prod__row">
+                                            <img v-if="p.thumb" :src="p.thumb" :alt="p.name" />
+                                            <div class="min-w-0">
+                                                <strong class="truncate">{{ p.name }}</strong>
+                                                <span>
+                                                    List {{ formatMoney(p.selling_price) }}
+                                                    <template v-if="a.effective_price">
+                                                        · offer {{ formatMoney(a.effective_price) }}
+                                                    </template>
+                                                    · {{ selectedCreativeCount(a, p.id) || 'auto' }} img for Meta
+                                                </span>
+                                            </div>
+                                            <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
+                                                <select
+                                                    class="ch-plan-move"
+                                                    :value="''"
+                                                    @change="movePlannerProduct(a, p.id, $event)"
                                                 >
-                                                    {{ other.name }}
-                                                </option>
-                                            </select>
-                                            <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="removePlannerProduct(a, p.id)">
-                                                Remove
-                                            </button>
+                                                    <option value="" disabled>Move to…</option>
+                                                    <option
+                                                        v-for="other in movableAdsetOptions(a)"
+                                                        :key="'mv-' + other.id"
+                                                        :value="other.id"
+                                                    >
+                                                        {{ other.name }}
+                                                    </option>
+                                                </select>
+                                                <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="removePlannerProduct(a, p.id)">
+                                                    Remove
+                                                </button>
+                                            </div>
                                         </div>
+
+                                        <div
+                                            v-if="productImageItems(p).length"
+                                            class="ch-plan-prod-images"
+                                        >
+                                            <p class="ch-plan-prod-images__label">
+                                                Ad images — tap to select 1 or more
+                                            </p>
+                                            <div class="ch-plan-prod-images__grid">
+                                                <button
+                                                    v-for="img in productImageItems(p)"
+                                                    :key="'cimg-' + a.id + '-' + p.id + '-' + img.id"
+                                                    type="button"
+                                                    class="ch-plan-img"
+                                                    :class="{
+                                                        'is-selected': isCreativeImageSelected(a, p.id, img.id),
+                                                        'is-locked': !!a.external_adset_id,
+                                                    }"
+                                                    :disabled="!!a.external_adset_id"
+                                                    :title="isCreativeImageSelected(a, p.id, img.id) ? 'Selected for Meta' : 'Select for Meta'"
+                                                    @click="toggleCreativeImage(a, p.id, img.id)"
+                                                >
+                                                    <img :src="img.url" :alt="p.name" />
+                                                    <span
+                                                        v-if="isCreativeImageSelected(a, p.id, img.id)"
+                                                        class="ch-plan-img__check"
+                                                        aria-hidden="true"
+                                                    >
+                                                        <i class="fa-solid fa-check"></i>
+                                                    </span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <p v-else class="ch-panel__hint" style="margin:0.35rem 0 0">
+                                            No gallery images on this product — cover will be used.
+                                        </p>
                                     </div>
                                     <div v-if="!a.external_adset_id" class="ch-plan-add">
                                         <select :value="''" @change="addPlannerProduct(a, $event)">
@@ -2347,17 +2386,106 @@ export default {
             };
             this.plannerEditId = a.id;
         },
+        productImageItems(p) {
+            if (Array.isArray(p?.image_items) && p.image_items.length) {
+                return p.image_items;
+            }
+            const fromCampaign = (this.plannerCampaign?.products || []).find((x) => x.id === p.id);
+            if (Array.isArray(fromCampaign?.image_items) && fromCampaign.image_items.length) {
+                return fromCampaign.image_items;
+            }
+            const urls = fromCampaign?.images || p?.images || [];
+            return (urls || []).map((url, i) => ({ id: `url-${p.id}-${i}`, url, _urlOnly: true }));
+        },
+        selectedCreativeIds(adset, productId) {
+            const map = adset?.targeting?.creative_media_ids || {};
+            const list = map[String(productId)] || map[productId] || [];
+            return Array.isArray(list) ? list.map(Number).filter(Boolean) : [];
+        },
+        selectedCreativeCount(adset, productId) {
+            return this.selectedCreativeIds(adset, productId).length;
+        },
+        isCreativeImageSelected(adset, productId, mediaId) {
+            if (typeof mediaId === 'string' && String(mediaId).startsWith('url-')) return false;
+            const selected = this.selectedCreativeIds(adset, productId);
+            if (!selected.length) {
+                // Default: first gallery image is implied when nothing saved yet
+                const items = this.productImageItems(
+                    (adset.products || []).find((p) => p.id === productId) || { id: productId }
+                );
+                return items[0] && Number(items[0].id) === Number(mediaId);
+            }
+            return selected.includes(Number(mediaId));
+        },
+        async toggleCreativeImage(adset, productId, mediaId) {
+            if (adset.external_adset_id) return;
+            if (typeof mediaId === 'string' && String(mediaId).startsWith('url-')) {
+                alertService.error('Re-save product media, then reopen planner to pick images.');
+                return;
+            }
+            const id = Number(mediaId);
+            if (!id) return;
+
+            const items = this.productImageItems(
+                (adset.products || []).find((p) => p.id === productId) || { id: productId }
+            );
+            let current = this.selectedCreativeIds(adset, productId);
+            if (!current.length) {
+                const firstId = Number(items[0]?.id) || 0;
+                current = firstId ? [firstId] : [];
+            }
+
+            let next = current.includes(id)
+                ? current.filter((x) => x !== id)
+                : [...current, id];
+
+            if (!next.length) {
+                alertService.error('Keep at least one image selected for Meta.');
+                return;
+            }
+
+            const targeting = {
+                ...(adset.targeting || {}),
+                creative_media_ids: {
+                    ...((adset.targeting && adset.targeting.creative_media_ids) || {}),
+                    [String(productId)]: next,
+                },
+            };
+
+            adset.targeting = { ...targeting };
+
+            try {
+                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${adset.id}`, {
+                    targeting,
+                });
+                const d = res.data?.data || {};
+                if (!d.ok) {
+                    alertService.error(d.message || 'Could not save image selection');
+                    await this.rebuildPlanner(false);
+                    return;
+                }
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+                await this.rebuildPlanner(false);
+            }
+        },
         async savePlannerEdit(a) {
             const preferredMax = Math.min(65, Math.max(this.plannerEditForm.age_min || 18, this.plannerEditForm.age_max || 65));
             const targeting = {
+                ...(a.targeting || {}),
                 geo_locations: { countries: [(this.plannerEditForm.country || 'PK').toUpperCase()] },
                 age_min: this.plannerEditForm.age_min || 18,
                 age_max: 65,
                 preferred_age_max: preferredMax,
                 targeting_automation: { advantage_audience: 1 },
+                creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
             };
             if (this.plannerEditForm.gender !== 'all') {
                 targeting.genders = [Number(this.plannerEditForm.gender)];
+            } else {
+                delete targeting.genders;
             }
             this.loading.isActive = true;
             try {
@@ -3091,15 +3219,20 @@ export default {
 }
 .ch-plan-prod {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: 0.55rem;
-    align-items: center;
-    padding: 0.45rem 0.55rem;
-    border-radius: 10px;
+    padding: 0.65rem 0.7rem;
+    border-radius: 12px;
     background: #f8fafc;
     border: 1px solid #e2e8f0;
 }
-.ch-plan-prod img {
+.ch-plan-prod__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    align-items: center;
+}
+.ch-plan-prod__row > img {
     width: 36px;
     height: 36px;
     object-fit: cover;
@@ -3109,7 +3242,7 @@ export default {
     display: block;
     font-size: 0.8rem;
 }
-.ch-plan-prod span {
+.ch-plan-prod__row span {
     font-size: 0.72rem;
     color: #64748b;
 }
@@ -3119,6 +3252,62 @@ export default {
     gap: 0.35rem;
     margin-left: auto;
     align-items: center;
+}
+.ch-plan-prod-images__label {
+    margin: 0;
+    font-size: 0.68rem;
+    font-weight: 750;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #64748b;
+}
+.ch-plan-prod-images__grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+.ch-plan-img {
+    position: relative;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border: 2px solid #e2e8f0;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #fff;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+.ch-plan-img img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+.ch-plan-img:hover:not(:disabled) {
+    border-color: #93c5fd;
+    transform: translateY(-1px);
+}
+.ch-plan-img.is-selected {
+    border-color: #0866ff;
+    box-shadow: 0 0 0 2px rgba(8, 102, 255, 0.18);
+}
+.ch-plan-img.is-locked {
+    cursor: default;
+    opacity: 0.85;
+}
+.ch-plan-img__check {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background: #0866ff;
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 0.58rem;
 }
 .ch-plan-move,
 .ch-plan-add select {

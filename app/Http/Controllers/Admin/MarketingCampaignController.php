@@ -126,9 +126,12 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             'targeting' => ['nullable', 'array'],
             'targeting.age_min' => ['nullable', 'integer', 'min:13', 'max:65'],
             'targeting.age_max' => ['nullable', 'integer', 'min:13', 'max:65'],
+            'targeting.preferred_age_max' => ['nullable', 'integer', 'min:13', 'max:65'],
             'targeting.genders' => ['nullable', 'array'],
             'targeting.geo_locations' => ['nullable', 'array'],
             'targeting.targeting_automation' => ['nullable', 'array'],
+            'targeting.creative_media_ids' => ['nullable', 'array'],
+            'targeting.auto_note' => ['nullable', 'string', 'max:500'],
         ]);
 
         try {

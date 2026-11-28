@@ -1842,72 +1842,83 @@ class MarketingCampaignService
                     $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
                 }
 
-                $imagePayload = $this->resolveMetaCreativeImage($token, $accountId, $product);
-                if (!($imagePayload['ok'] ?? false)) {
-                    $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
-                    continue;
-                }
-
+                $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
                 $title = $this->sanitizeMetaAdText((string) $product->name, 100);
                 $message = $this->sanitizeMetaAdText(
                     strip_tags((string) ($product->description ?: $product->name)),
                     200
                 ) ?: $title;
 
-                $creativeId = null;
-                $creativeErrors = [];
-                foreach ($this->metaCreativeLinkDataAttempts($pageId, $link, $captionUrl, $host, $title, $message, $imagePayload) as $storySpec) {
-                    $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
-                        'access_token' => $token,
-                        'name' => $this->sanitizeMetaAdText($draft->name . ' - ' . $product->name, 100),
-                        'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
-                    ]);
-                    if ($creativeRes->successful()) {
-                        $creativeId = (string) ($creativeRes->json('id') ?? '');
-                        if ($creativeId !== '') {
-                            break;
-                        }
-                        $creativeErrors[] = 'empty creative id';
+                foreach ($mediaIds as $mediaIndex => $mediaId) {
+                    $imagePayload = $this->resolveMetaCreativeImage(
+                        $token,
+                        $accountId,
+                        $product,
+                        $mediaId
+                    );
+                    if (!($imagePayload['ok'] ?? false)) {
+                        $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
                         continue;
                     }
-                    $creativeErrors[] = $this->formatMetaError($creativeRes);
-                    if ($this->isMetaBillingError($creativeRes)) {
-                        $billingBlocked = true;
-                        break;
+
+                    $creativeLabel = count($mediaIds) > 1
+                        ? ($product->name . ' · img ' . ($mediaIndex + 1))
+                        : $product->name;
+                    $creativeId = null;
+                    $creativeErrors = [];
+                    foreach ($this->metaCreativeLinkDataAttempts($pageId, $link, $captionUrl, $host, $title, $message, $imagePayload) as $storySpec) {
+                        $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
+                            'access_token' => $token,
+                            'name' => $this->sanitizeMetaAdText($draft->name . ' - ' . $creativeLabel, 100),
+                            'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
+                        ]);
+                        if ($creativeRes->successful()) {
+                            $creativeId = (string) ($creativeRes->json('id') ?? '');
+                            if ($creativeId !== '') {
+                                break;
+                            }
+                            $creativeErrors[] = 'empty creative id';
+                            continue;
+                        }
+                        $creativeErrors[] = $this->formatMetaError($creativeRes);
+                        if ($this->isMetaBillingError($creativeRes)) {
+                            $billingBlocked = true;
+                            break;
+                        }
                     }
-                }
 
-                if ($billingBlocked) {
-                    $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'billing required');
-                    break 2;
-                }
-                if (!$creativeId) {
-                    $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'creative failed');
-                    continue;
-                }
-
-                $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
-                    'access_token' => $token,
-                    'name' => $title,
-                    'adset_id' => $adSetId,
-                    'creative' => json_encode(['creative_id' => $creativeId]),
-                    'status' => 'PAUSED',
-                ]);
-
-                if (!$adRes->successful()) {
-                    $errors[] = $product->name . ': ad — ' . $this->formatMetaError($adRes);
-                    if ($this->isMetaBillingError($adRes)) {
-                        $billingBlocked = true;
-                        break 2;
+                    if ($billingBlocked) {
+                        $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'billing required');
+                        break 3;
                     }
-                    continue;
-                }
+                    if (!$creativeId) {
+                        $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'creative failed');
+                        continue;
+                    }
 
-                $adId = (string) ($adRes->json('id') ?? '');
-                $firstAdId = $firstAdId ?: $adId;
-                $firstCreativeId = $firstCreativeId ?: $creativeId;
-                $productAds++;
-                $adsCreated++;
+                    $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
+                        'access_token' => $token,
+                        'name' => $this->sanitizeMetaAdText($creativeLabel, 100),
+                        'adset_id' => $adSetId,
+                        'creative' => json_encode(['creative_id' => $creativeId]),
+                        'status' => 'PAUSED',
+                    ]);
+
+                    if (!$adRes->successful()) {
+                        $errors[] = $product->name . ': ad — ' . $this->formatMetaError($adRes);
+                        if ($this->isMetaBillingError($adRes)) {
+                            $billingBlocked = true;
+                            break 3;
+                        }
+                        continue;
+                    }
+
+                    $adId = (string) ($adRes->json('id') ?? '');
+                    $firstAdId = $firstAdId ?: $adId;
+                    $firstCreativeId = $firstCreativeId ?: $creativeId;
+                    $productAds++;
+                    $adsCreated++;
+                }
             }
 
             if ($productAds < 1) {
@@ -2247,13 +2258,40 @@ class MarketingCampaignService
     }
 
     /**
+     * Media IDs chosen in the planner for this product (empty → default first image).
+     *
+     * @return list<int|null>
+     */
+    private function selectedCreativeMediaIdsForProduct(MarketingCampaignAdset $draft, $product): array
+    {
+        $map = data_get($draft->targeting, 'creative_media_ids', []);
+        if (!is_array($map)) {
+            return [null];
+        }
+        $raw = $map[(string) $product->id] ?? $map[$product->id] ?? null;
+        if (!is_array($raw) || $raw === []) {
+            return [null];
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $raw))));
+
+        return $ids !== [] ? $ids : [null];
+    }
+
+    /**
      * Upload product image to Meta as JPEG (image_hash). Meta rejects many .webp picture URLs.
      *
      * @return array{ok:bool,image_hash?:string,picture?:string,message?:string}
      */
-    private function resolveMetaCreativeImage(string $token, string $accountId, $product): array
+    private function resolveMetaCreativeImage(string $token, string $accountId, $product, ?int $mediaId = null): array
     {
-        $media = method_exists($product, 'getMedia') ? $product->getMedia('product')->first() : null;
+        $collection = method_exists($product, 'getMedia') ? $product->getMedia('product') : collect();
+        $media = null;
+        if ($mediaId) {
+            $media = $collection->firstWhere('id', $mediaId);
+        }
+        if (!$media) {
+            $media = $collection->first();
+        }
         $uploadErrors = [];
 
         // Prefer original, then one conversion — avoid 3–4 sequential Meta uploads per product.
