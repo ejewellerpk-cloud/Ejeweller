@@ -469,34 +469,48 @@
                                 v-for="a in c.adsets"
                                 :key="'ma-' + a.id"
                                 class="ch-adset"
-                                :class="a.status === 'ACTIVE' ? 'is-on' : 'is-off'"
+                                :class="adsetCardClass(a)"
                             >
                                 <div class="ch-adset__main">
-                                    <p class="ch-adset__name">{{ a.product_name || a.name }}</p>
+                                    <p class="ch-adset__name">{{ adsetTitle(a) }}</p>
                                     <p class="ch-adset__meta">
-                                        Budget {{ formatMoney(a.daily_budget) }}/day
-                                        · Margin {{ formatMoney(a.margin) }}
+                                        {{ formatMoney(a.effective_price) }} offer
+                                        · −{{ formatPct(a.discount_percent) }}%
+                                        · cost {{ formatMoney(a.buying_price) }}
+                                        · margin {{ formatMoney(a.margin) }}
+                                    </p>
+                                    <p class="ch-adset__meta">
+                                        Daily {{ formatMoney(a.daily_budget) }}
                                         · Max CPA {{ formatMoney(a.max_cpa) }}
                                     </p>
-                                    <p v-if="a.budget_reason" class="ch-adset__reason">{{ a.budget_reason }}</p>
                                 </div>
                                 <div class="ch-adset__side">
-                                    <span class="ch-adset__status">{{ a.meta_effective_status || a.status }}</span>
-                                    <button
-                                        v-if="a.status !== 'ACTIVE'"
-                                        type="button"
-                                        class="ch-btn ch-btn--primary ch-btn--sm"
-                                        @click="setAdsetStatus(c, a, 'ACTIVE')"
-                                    >
-                                        Enable
-                                    </button>
+                                    <span class="ch-adset__status">{{ adsetStatusLabel(a) }}</span>
+                                    <template v-if="a.external_adset_id">
+                                        <button
+                                            v-if="a.status !== 'ACTIVE'"
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
+                                            @click="setAdsetStatus(c, a, 'ACTIVE')"
+                                        >
+                                            Enable
+                                        </button>
+                                        <button
+                                            v-else
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
+                                            @click="setAdsetStatus(c, a, 'PAUSED')"
+                                        >
+                                            Pause
+                                        </button>
+                                    </template>
                                     <button
                                         v-else
                                         type="button"
-                                        class="ch-btn ch-btn--soft ch-btn--sm"
-                                        @click="setAdsetStatus(c, a, 'PAUSED')"
+                                        class="ch-btn ch-btn--primary ch-btn--sm"
+                                        @click="attachMetaAds(c)"
                                     >
-                                        Pause
+                                        Review & push
                                     </button>
                                     <button
                                         type="button"
@@ -620,13 +634,13 @@
                                                     v-for="a in c.adsets"
                                                     :key="'ta-' + a.id"
                                                     class="ch-adset"
-                                                    :class="a.status === 'ACTIVE' ? 'is-on' : 'is-off'"
+                                                    :class="adsetCardClass(a)"
                                                 >
                                                     <div class="ch-adset__main">
-                                                        <p class="ch-adset__name">{{ a.product_name || a.name }}</p>
+                                                        <p class="ch-adset__name">{{ adsetTitle(a) }}</p>
                                                         <p class="ch-adset__meta">
-                                                            {{ formatMoney(a.effective_price) }} price
-                                                            · −{{ a.discount_percent }}%
+                                                            {{ formatMoney(a.effective_price) }} offer
+                                                            · −{{ formatPct(a.discount_percent) }}%
                                                             · cost {{ formatMoney(a.buying_price) }}
                                                             · margin {{ formatMoney(a.margin) }}
                                                         </p>
@@ -637,22 +651,32 @@
                                                         </p>
                                                     </div>
                                                     <div class="ch-adset__side">
-                                                        <span class="ch-adset__status">{{ a.meta_effective_status || a.status }}</span>
-                                                        <button
-                                                            v-if="a.status !== 'ACTIVE'"
-                                                            type="button"
-                                                            class="ch-btn ch-btn--primary ch-btn--sm"
-                                                            @click="setAdsetStatus(c, a, 'ACTIVE')"
-                                                        >
-                                                            Enable
-                                                        </button>
+                                                        <span class="ch-adset__status">{{ adsetStatusLabel(a) }}</span>
+                                                        <template v-if="a.external_adset_id">
+                                                            <button
+                                                                v-if="a.status !== 'ACTIVE'"
+                                                                type="button"
+                                                                class="ch-btn ch-btn--primary ch-btn--sm"
+                                                                @click="setAdsetStatus(c, a, 'ACTIVE')"
+                                                            >
+                                                                Enable
+                                                            </button>
+                                                            <button
+                                                                v-else
+                                                                type="button"
+                                                                class="ch-btn ch-btn--soft ch-btn--sm"
+                                                                @click="setAdsetStatus(c, a, 'PAUSED')"
+                                                            >
+                                                                Pause
+                                                            </button>
+                                                        </template>
                                                         <button
                                                             v-else
                                                             type="button"
-                                                            class="ch-btn ch-btn--soft ch-btn--sm"
-                                                            @click="setAdsetStatus(c, a, 'PAUSED')"
+                                                            class="ch-btn ch-btn--primary ch-btn--sm"
+                                                            @click="attachMetaAds(c)"
                                                         >
-                                                            Pause
+                                                            Review & push
                                                         </button>
                                                         <button
                                                             type="button"
@@ -1046,7 +1070,12 @@
                             <img v-if="p.thumb" :src="p.thumb" :alt="p.name" />
                             <div class="min-w-0">
                                 <strong class="truncate">{{ p.name }}</strong>
-                                <span>{{ formatMoney(p.selling_price) }}</span>
+                                <span>
+                                    List {{ formatMoney(p.selling_price) }}
+                                    <template v-if="a.effective_price">
+                                        · offer {{ formatMoney(a.effective_price) }}
+                                    </template>
+                                </span>
                             </div>
                             <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
                                 <select
@@ -1417,6 +1446,23 @@ export default {
         formatMoney(v) {
             const n = Number(v || 0);
             return n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+        },
+        formatPct(v) {
+            const n = Number(v || 0);
+            return n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+        },
+        adsetTitle(a) {
+            if ((a.products || []).length === 1) return a.products[0].name || a.product_name || a.name;
+            if ((a.products || []).length > 1) return `${a.products.length} products · ${a.name || 'Ad set'}`;
+            return a.product_name || a.name || 'Ad set';
+        },
+        adsetStatusLabel(a) {
+            if (!a.external_adset_id) return 'Draft';
+            return a.meta_effective_status || a.status || 'PAUSED';
+        },
+        adsetCardClass(a) {
+            if (!a.external_adset_id) return 'is-draft';
+            return a.status === 'ACTIVE' ? 'is-on' : 'is-off';
         },
         isMetaChannel(channel) {
             return ['meta', 'facebook', 'instagram'].includes(channel);
@@ -2160,7 +2206,9 @@ export default {
             }
         },
         activeAdsetCount(c) {
-            return (c.adsets || []).filter((a) => String(a.status || '').toUpperCase() === 'ACTIVE').length;
+            return (c.adsets || []).filter(
+                (a) => a.external_adset_id && String(a.status || '').toUpperCase() === 'ACTIVE'
+            ).length;
         },
         async setAdsetStatus(c, adset, status) {
             const next = String(status).toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
@@ -2732,6 +2780,11 @@ export default {
 .ch-adset.is-off {
     border-color: #e2e8f0;
 }
+.ch-adset.is-draft {
+    border-color: #fdba74;
+    background: linear-gradient(180deg, #fff7ed 0%, #fff 75%);
+}
+.ch-adset.is-draft .ch-adset__status { color: #c2410c; }
 .ch-adset__main { flex: 1 1 220px; min-width: 0; }
 .ch-adset__name {
     margin: 0;
@@ -2774,12 +2827,21 @@ export default {
     display: flex;
     flex-direction: column;
 }
+.ch-planner .ch-modal__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
 .ch-planner__toolbar {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
     align-items: center;
     margin: 0.75rem 0;
+}
+.ch-plan-card__actions {
+    flex-shrink: 0;
 }
 .ch-planner__count {
     margin-left: auto;
