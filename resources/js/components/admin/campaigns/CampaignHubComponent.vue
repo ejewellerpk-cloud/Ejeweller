@@ -529,7 +529,7 @@
                                     <div class="ch-form-grid ch-form-grid--3">
                                         <div class="ch-field">
                                             <label>Daily budget</label>
-                                            <input v-model.number="plannerEditForm.daily_budget" type="number" min="250" step="50" />
+                                            <input v-model.number="plannerEditForm.daily_budget" type="number" min="300" step="50" />
                                         </div>
                                         <div class="ch-field">
                                             <label>Age min</label>
@@ -1119,7 +1119,7 @@
                 <div class="min-w-0">
                     <p class="ch-dialog__eyebrow">Meta · Push Ads</p>
                     <h3 id="ch-push-progress-title" class="ch-dialog__title">
-                        <template v-if="pushProgress.phase !== 'done'">Pushing ad sets…</template>
+                        <template v-if="pushProgress.phase !== 'done'">{{ pushProgress.title || 'Pushing to Meta…' }}</template>
                         <template v-else-if="pushProgress.failed && pushProgress.ok">Partially pushed</template>
                         <template v-else-if="pushProgress.failed">Push incomplete</template>
                         <template v-else>Push complete</template>
@@ -1309,7 +1309,7 @@ export default {
             plannerEditId: null,
             plannerEditForm: {
                 name: '',
-                daily_budget: 250,
+                daily_budget: 300,
                 age_min: 18,
                 age_max: 65,
                 gender: 'all',
@@ -1318,6 +1318,7 @@ export default {
             pushProgress: {
                 open: false,
                 phase: 'idle',
+                title: 'Pushing to Meta…',
                 total: 0,
                 done: 0,
                 ok: 0,
@@ -1325,6 +1326,7 @@ export default {
                 current: '',
                 errors: [],
                 adsManagerUrl: '',
+                closePlannerOnDone: false,
             },
             metaStatus: {
                 checked: false,
@@ -2187,41 +2189,65 @@ export default {
             if (!(await this.ensureMetaBillingReady())) return;
             const productCount = (c.products || []).length;
             const msg = productCount
-                ? `Create a PAUSED Meta campaign for “${c.name}”.\n${productCount} product image ad(s) will be prepared from your store.\nCampaign stays Off until you activate it in Ads Manager.`
-                : `Create a PAUSED Meta campaign for “${c.name}”.\nNo products linked yet — creatives will be empty until products are attached.`;
+                ? `Create a PAUSED Meta campaign for “${c.name}”.\nThen push ${productCount} product ad set(s) with a live progress bar.\nCampaign stays Off until you activate it in Ads Manager.`
+                : `Create a PAUSED Meta campaign for “${c.name}”.\nNo products linked yet — you can Plan / Push Ads after linking products.`;
             if (!(await this.showConfirm(msg, 'Push to Meta', { variant: 'meta', confirmLabel: 'Push campaign' }))) return;
-            this.loading.isActive = true;
+
+            this.pushProgress = {
+                open: true,
+                phase: 'pushing',
+                title: 'Creating Meta campaign…',
+                total: Math.max(1, productCount + 1),
+                done: 0,
+                ok: 0,
+                failed: 0,
+                current: 'Creating campaign shell on Meta…',
+                errors: [],
+                adsManagerUrl: '',
+                closePlannerOnDone: false,
+            };
+
             try {
-                const res = await axios.post(`admin/campaigns/${c.id}/push-meta`, null, { timeout: 120000 });
+                const res = await axios.post(
+                    `admin/campaigns/${c.id}/push-meta`,
+                    { shell_only: 1 },
+                    { timeout: 120000 }
+                );
                 const d = res.data?.data || {};
-                if (d.ok) {
-                    await this.loadCampaigns();
-                    await this.showNotice({
-                        type: 'success',
-                        variant: 'meta',
-                        title: 'Campaign pushed',
-                        message: d.message || 'Pushed to Meta successfully.',
-                        detail: d.external_campaign_id ? `Meta ID: ${d.external_campaign_id}` : '',
-                        primaryUrl: d.ads_manager_url || '',
-                        confirmLabel: 'Done',
-                    });
-                } else {
-                    await this.showNotice({
-                        type: 'error',
-                        variant: 'meta',
-                        title: 'Push failed',
-                        message: d.message || res.data?.message || 'Push failed',
-                    });
+                if (!d.ok) {
+                    this.pushProgress.failed = 1;
+                    this.pushProgress.done = this.pushProgress.total;
+                    this.pushProgress.errors.push(d.message || res.data?.message || 'Campaign create failed');
+                    this.pushProgress.phase = 'done';
+                    this.pushProgress.current = '';
+                    return;
                 }
+                if (d.ads_manager_url) this.pushProgress.adsManagerUrl = d.ads_manager_url;
+                this.pushProgress.ok += 1;
+                this.pushProgress.done = 1;
+                this.pushProgress.title = 'Pushing ad sets…';
+                this.pushProgress.current = 'Preparing draft ad sets…';
+
+                await this.loadCampaigns();
+                const fresh = (this.campaigns || []).find((x) => x.id === c.id) || c;
+                const drafts = (fresh.adsets || []).filter((a) => a.is_draft || !a.external_adset_id);
+
+                if (!drafts.length) {
+                    this.pushProgress.phase = 'done';
+                    this.pushProgress.current = '';
+                    this.pushProgress.title = 'Campaign created';
+                    return;
+                }
+
+                this.pushProgress.total = 1 + drafts.length;
+                await this.pushDraftsWithProgress(fresh, drafts, { closePlannerOnDone: false, resetProgress: false });
             } catch (e) {
-                await this.showNotice({
-                    type: 'error',
-                    variant: 'meta',
-                    title: 'Push failed',
-                    message: e.response?.data?.data?.message || e.response?.data?.message || e.message,
-                });
-            } finally {
-                this.loading.isActive = false;
+                const d = e.response?.data?.data || {};
+                this.pushProgress.failed += 1;
+                this.pushProgress.done = this.pushProgress.total;
+                this.pushProgress.errors.push(d.message || e.response?.data?.message || e.message || 'Push failed');
+                this.pushProgress.phase = 'done';
+                this.pushProgress.current = '';
             }
         },
         activeAdsetCount(c) {
@@ -2378,7 +2404,7 @@ export default {
             const genders = t.genders || [];
             this.plannerEditForm = {
                 name: a.name || '',
-                daily_budget: Math.max(250, Number(a.daily_budget) || 250),
+                daily_budget: Math.max(300, Number(a.daily_budget) || 300),
                 age_min: Number(t.age_min) || 18,
                 age_max: Number(t.preferred_age_max || t.age_max) || 65,
                 gender: genders[0] ? String(genders[0]) : 'all',
@@ -2491,7 +2517,7 @@ export default {
             try {
                 const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}`, {
                     name: this.plannerEditForm.name,
-                    daily_budget: Math.max(250, Number(this.plannerEditForm.daily_budget) || 250),
+                    daily_budget: Math.max(300, Number(this.plannerEditForm.daily_budget) || 300),
                     targeting,
                 });
                 const d = res.data?.data || {};
@@ -2601,10 +2627,11 @@ export default {
             }
         },
         closePushProgress() {
-            const hadOk = this.pushProgress.ok > 0;
+            const closePlanner = this.pushProgress.closePlannerOnDone && this.pushProgress.ok > 0;
             this.pushProgress = {
                 open: false,
                 phase: 'idle',
+                title: 'Pushing to Meta…',
                 total: 0,
                 done: 0,
                 ok: 0,
@@ -2612,81 +2639,105 @@ export default {
                 current: '',
                 errors: [],
                 adsManagerUrl: '',
+                closePlannerOnDone: false,
             };
-            if (hadOk) this.closePlanner();
+            if (closePlanner) this.closePlanner();
         },
         openPushAdsManager() {
             if (this.pushProgress.adsManagerUrl) {
                 window.open(this.pushProgress.adsManagerUrl, '_blank', 'noopener');
             }
         },
-        async confirmPushFromPlanner() {
-            if (!this.plannerCampaign || !this.plannerDrafts.length) return;
-            if (!(await this.ensureMetaBillingReady())) return;
-            const drafts = [...this.plannerDrafts];
-            const ok = await this.showConfirm(
-                `Push ${drafts.length} draft ad set(s) to Meta as PAUSED?\nEach ad set keeps its products and targeting from this planner.\nMinimum daily budget PKR 250 (Meta PK).`,
-                'Push planned ad sets',
-                { variant: 'meta', confirmLabel: 'Push to Meta' }
-            );
-            if (!ok) return;
+        async pushDraftsWithProgress(campaign, drafts, opts = {}) {
+            const reset = opts.resetProgress !== false;
+            const baseDone = reset ? 0 : (this.pushProgress.done || 0);
+            const baseOk = reset ? 0 : (this.pushProgress.ok || 0);
+            const baseFailed = reset ? 0 : (this.pushProgress.failed || 0);
 
-            this.pushProgress = {
-                open: true,
-                phase: 'pushing',
-                total: drafts.length,
-                done: 0,
-                ok: 0,
-                failed: 0,
-                current: 'Starting…',
-                errors: [],
-                adsManagerUrl: '',
-            };
+            if (reset) {
+                this.pushProgress = {
+                    open: true,
+                    phase: 'pushing',
+                    title: 'Pushing ad sets…',
+                    total: drafts.length,
+                    done: 0,
+                    ok: 0,
+                    failed: 0,
+                    current: 'Starting…',
+                    errors: [],
+                    adsManagerUrl: this.pushProgress.adsManagerUrl || '',
+                    closePlannerOnDone: !!opts.closePlannerOnDone,
+                };
+            } else {
+                this.pushProgress.open = true;
+                this.pushProgress.phase = 'pushing';
+                this.pushProgress.title = 'Pushing ad sets…';
+                this.pushProgress.closePlannerOnDone = !!opts.closePlannerOnDone;
+            }
 
+            let ok = baseOk;
+            let failed = baseFailed;
             for (const draft of drafts) {
                 this.pushProgress.current = draft.name || `Ad set #${draft.id}`;
                 try {
                     const res = await axios.post(
-                        `admin/campaigns/${this.plannerCampaign.id}/attach-meta-ads`,
+                        `admin/campaigns/${campaign.id}/attach-meta-ads`,
                         { adset_id: draft.id },
                         { timeout: 120000 }
                     );
                     const d = res.data?.data || {};
                     if (d.ads_manager_url) this.pushProgress.adsManagerUrl = d.ads_manager_url;
                     if (d.ok) {
-                        this.pushProgress.ok += 1;
+                        ok += 1;
                     } else {
-                        this.pushProgress.failed += 1;
-                        const msg = d.message || res.data?.message || 'Push failed';
-                        this.pushProgress.errors.push(`${draft.name}: ${msg}`);
+                        failed += 1;
+                        this.pushProgress.errors.push(`${draft.name}: ${d.message || res.data?.message || 'Push failed'}`);
                         if (d.billing_required) {
-                            this.pushProgress.done = drafts.length;
+                            this.pushProgress.ok = ok;
+                            this.pushProgress.failed = failed;
+                            this.pushProgress.done = baseDone + drafts.length;
                             break;
                         }
                     }
                 } catch (e) {
-                    this.pushProgress.failed += 1;
+                    failed += 1;
                     const d = e.response?.data?.data || {};
-                    const msg = d.message || e.response?.data?.message || e.message || 'Push failed';
-                    this.pushProgress.errors.push(`${draft.name}: ${msg}`);
+                    this.pushProgress.errors.push(
+                        `${draft.name}: ${d.message || e.response?.data?.message || e.message || 'Push failed'}`
+                    );
                     if (d.billing_required) {
                         if (d.billing_url) this.pushProgress.adsManagerUrl = d.billing_url;
-                        this.pushProgress.done = drafts.length;
+                        this.pushProgress.ok = ok;
+                        this.pushProgress.failed = failed;
+                        this.pushProgress.done = baseDone + drafts.length;
                         break;
                     }
                 } finally {
-                    this.pushProgress.done = Math.min(
-                        drafts.length,
-                        this.pushProgress.ok + this.pushProgress.failed
-                    );
+                    this.pushProgress.ok = ok;
+                    this.pushProgress.failed = failed;
+                    this.pushProgress.done = baseDone + Math.min(drafts.length, (ok - baseOk) + (failed - baseFailed));
                 }
             }
 
             await this.loadCampaigns();
             await this.checkMetaStatus(true);
-            this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id) || this.plannerCampaign;
+            if (this.plannerOpen && this.plannerCampaign?.id === campaign.id) {
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === campaign.id) || this.plannerCampaign;
+            }
             this.pushProgress.phase = 'done';
             this.pushProgress.current = '';
+        },
+        async confirmPushFromPlanner() {
+            if (!this.plannerCampaign || !this.plannerDrafts.length) return;
+            if (!(await this.ensureMetaBillingReady())) return;
+            const drafts = [...this.plannerDrafts];
+            const ok = await this.showConfirm(
+                `Push ${drafts.length} draft ad set(s) to Meta as PAUSED?\nEach ad set keeps its products, images, and targeting.\nMinimum daily budget PKR 300 (Meta may require more — we auto-raise).`,
+                'Push planned ad sets',
+                { variant: 'meta', confirmLabel: 'Push to Meta' }
+            );
+            if (!ok) return;
+            await this.pushDraftsWithProgress(this.plannerCampaign, drafts, { closePlannerOnDone: true });
         },
         async copyUrl(url) {
             try {

@@ -1093,7 +1093,7 @@ class MarketingCampaignService
         };
     }
 
-    public function pushCampaignToMeta(MarketingCampaign $campaign): array
+    public function pushCampaignToMeta(MarketingCampaign $campaign, bool $shellOnly = false): array
     {
         if (!in_array($campaign->channel, ['meta', 'facebook', 'instagram'], true)) {
             return [
@@ -1165,6 +1165,37 @@ class MarketingCampaignService
             ];
         }
 
+        $campaign->update([
+            'external_campaign_id' => $metaId,
+            'status' => $campaign->status === 'draft' ? 'paused' : $campaign->status,
+        ]);
+
+        $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, $metaId);
+
+        // Shell-only: create campaign, plan drafts — client pushes ad sets with a progress bar.
+        if ($shellOnly) {
+            $this->planAdsets($campaign->fresh(['products']), false);
+            $draftCount = MarketingCampaignAdset::query()
+                ->where('marketing_campaign_id', $campaign->id)
+                ->whereNull('external_adset_id')
+                ->count();
+            $campaign->update([
+                'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '')
+                    . 'Meta campaign created (PAUSED). Ready to push draft ad sets.'),
+            ]);
+
+            return [
+                'ok' => true,
+                'shell_only' => true,
+                'external_campaign_id' => $metaId,
+                'ads_created' => 0,
+                'draft_adsets' => $draftCount,
+                'message' => 'Meta campaign created as PAUSED. Pushing ad sets next…',
+                'ads_manager_url' => $adsManagerUrl,
+                'hint' => 'Ads Manager → Filters → Delivery: include Off/Paused.',
+            ];
+        }
+
         $campaign->load(['products' => fn ($q) => $q->with(['videos', 'media'])]);
         $products = $campaign->products;
         $mediaSummary = $this->attachMetaCreativesFromProducts(
@@ -1185,14 +1216,11 @@ class MarketingCampaignService
         }
 
         $campaign->update([
-            'external_campaign_id' => $metaId,
-            'status' => $campaign->status === 'draft' ? 'paused' : $campaign->status,
             'notes' => trim(($campaign->notes ? $campaign->notes . "\n" : '') . implode(' ', $noteParts)),
         ]);
 
         $adsCreated = (int) ($mediaSummary['ads_created'] ?? 0);
         $verified = $this->fetchMetaCampaignById($token, $metaId);
-        $adsManagerUrl = $this->adsManagerCampaignUrl($accountId, $metaId);
 
         $message = $adsCreated > 0
             ? "Meta campaign created as PAUSED (Off) with {$adsCreated} product ad(s). Open Ads Manager and clear Delivery filters — Off campaigns are hidden when filter is Active only."
@@ -1650,6 +1678,36 @@ class MarketingCampaignService
             || str_contains($blob, 'no payment method');
     }
 
+    private function isMetaBudgetTooLowError($response): bool
+    {
+        $sub = (string) ($response->json('error.error_subcode') ?? '');
+        $blob = strtolower(implode(' ', array_filter([
+            (string) ($response->json('error.error_user_msg') ?? ''),
+            (string) ($response->json('error.error_user_title') ?? ''),
+            (string) ($response->json('error.message') ?? ''),
+        ])));
+
+        return $sub === '1885272'
+            || str_contains($blob, 'budget is too low')
+            || str_contains($blob, 'budget must be more');
+    }
+
+    /** Parse Meta's "must be more than PKR277.81" style floor from an error response. */
+    private function parseMetaMinBudgetMajor($response): ?float
+    {
+        $blob = implode(' ', array_filter([
+            (string) ($response->json('error.error_user_msg') ?? ''),
+            (string) ($response->json('error.error_user_title') ?? ''),
+            (string) ($response->json('error.message') ?? ''),
+            (string) ($response->json('error.error_data.blame_field_specs') ?? ''),
+        ]));
+        if (preg_match('/more than\s*(?:PKR|Rs\.?|USD|\$)?\s*([0-9]+(?:\.[0-9]+)?)/i', $blob, $m)) {
+            return (float) $m[1];
+        }
+
+        return null;
+    }
+
     private function fetchMetaCampaignById(string $token, string $metaId): array
     {
         $response = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$metaId}", [
@@ -1786,34 +1844,57 @@ class MarketingCampaignService
             if ((float) ($draft->daily_budget ?: 0) < $minMajor) {
                 $draft->update(['daily_budget' => $budgetMajor]);
             }
-            $budgetMinor = (int) round($budgetMajor * 100);
             $targeting = $this->normalizeTargetingForMeta(
                 $draft->targeting ?: $this->autoTargetingForProducts($products->all())
             );
 
-            $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
-                'access_token' => $token,
-                'name' => $this->sanitizeMetaAdText((string) $draft->name, 100),
-                'campaign_id' => $metaCampaignId,
-                'daily_budget' => $budgetMinor,
-                'billing_event' => 'IMPRESSIONS',
-                'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
-                'status' => 'PAUSED',
-                'targeting' => json_encode($targeting),
-            ], $pixelId);
-
             $adSetRes = null;
             $attemptErrors = [];
-            foreach ($attempts as $attempt) {
-                $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $attempt);
-                if ($adSetRes->successful()) {
+            $budgetRetries = 0;
+            while ($budgetRetries < 3) {
+                $budgetMinor = (int) round($budgetMajor * 100);
+                $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
+                    'access_token' => $token,
+                    'name' => $this->sanitizeMetaAdText((string) $draft->name, 100),
+                    'campaign_id' => $metaCampaignId,
+                    'daily_budget' => $budgetMinor,
+                    'billing_event' => 'IMPRESSIONS',
+                    'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
+                    'status' => 'PAUSED',
+                    'targeting' => json_encode($targeting),
+                ], $pixelId);
+
+                $adSetRes = null;
+                $attemptErrors = [];
+                foreach ($attempts as $attempt) {
+                    $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $attempt);
+                    if ($adSetRes->successful()) {
+                        break;
+                    }
+                    $attemptErrors[] = $this->formatMetaError($adSetRes);
+                    if ($this->isMetaBillingError($adSetRes)) {
+                        $billingBlocked = true;
+                        break;
+                    }
+                }
+
+                if ($billingBlocked || ($adSetRes && $adSetRes->successful())) {
                     break;
                 }
-                $attemptErrors[] = $this->formatMetaError($adSetRes);
-                if ($this->isMetaBillingError($adSetRes)) {
-                    $billingBlocked = true;
-                    break;
+
+                if ($adSetRes && $this->isMetaBudgetTooLowError($adSetRes)) {
+                    $required = $this->parseMetaMinBudgetMajor($adSetRes);
+                    $next = $required
+                        ? (float) (ceil($required / 10) * 10 + 10) // e.g. 277.81 → 290
+                        : ($budgetMajor + 50);
+                    $next = max($next, $budgetMajor + 10, $this->metaMinDailyBudgetMajor());
+                    $budgetMajor = $next;
+                    $draft->update(['daily_budget' => $budgetMajor]);
+                    $budgetRetries++;
+                    continue;
                 }
+
+                break;
             }
 
             if ($billingBlocked) {
@@ -1965,10 +2046,13 @@ class MarketingCampaignService
         ];
     }
 
-    /** Meta PKR ad accounts reject daily budgets at/under ~250. */
+    /**
+     * Meta PKR floor varies by account (often >250; recently ~278).
+     * Keep a safe default; push path also retries higher when Meta returns 1885272.
+     */
     private function metaMinDailyBudgetMajor(): float
     {
-        return 250.0;
+        return 300.0;
     }
 
     /**

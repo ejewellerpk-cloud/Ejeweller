@@ -454,10 +454,11 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
-    public function pushToMeta(MarketingCampaign $campaign)
+    public function pushToMeta(Request $request, MarketingCampaign $campaign)
     {
         try {
-            $result = $this->campaigns->pushCampaignToMeta($campaign);
+            $shellOnly = $request->boolean('shell_only');
+            $result = $this->campaigns->pushCampaignToMeta($campaign, $shellOnly);
 
             return response([
                 'status' => (bool) ($result['ok'] ?? false),
