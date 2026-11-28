@@ -1677,6 +1677,8 @@ export default {
             window.open(this.adsManagerUrlFor(c), '_blank', 'noopener');
         },
         showNotice(opts = {}) {
+            // Full-screen loader sits above dialogs — always clear before opening a notice.
+            this.loading.isActive = false;
             if (this.notice._resolver) {
                 this.notice._resolver(false);
                 this.notice._resolver = null;
