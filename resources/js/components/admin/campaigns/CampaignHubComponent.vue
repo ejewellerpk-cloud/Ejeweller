@@ -6,13 +6,21 @@
             <!-- Hero header -->
             <header class="ch-hero">
                 <div class="ch-hero__copy min-w-0">
-                    <p class="ch-kicker">{{ editorOpen ? 'Campaign workspace' : 'Growth workspace' }}</p>
+                    <p class="ch-kicker">
+                        <template v-if="plannerOpen">Meta · Ad set planner</template>
+                        <template v-else-if="editorOpen">Campaign workspace</template>
+                        <template v-else>Growth workspace</template>
+                    </p>
                     <h1 class="ch-title">
-                        <template v-if="editorOpen">{{ form.id ? 'Edit campaign' : 'New campaign' }}</template>
+                        <template v-if="plannerOpen">{{ plannerCampaign?.name || 'Plan ad sets' }}</template>
+                        <template v-else-if="editorOpen">{{ form.id ? 'Edit campaign' : 'New campaign' }}</template>
                         <template v-else>{{ $t('menu.campaigns') || 'Campaigns' }}</template>
                     </h1>
                     <p class="ch-sub">
-                        <template v-if="editorOpen">
+                        <template v-if="plannerOpen">
+                            Review each ad set, merge products, edit audience & budget — then push drafts to Meta as PAUSED.
+                        </template>
+                        <template v-else-if="editorOpen">
                             Configure basics, tracking, budget, and link products from your catalog — laptop-optimized workspace.
                         </template>
                         <template v-else>
@@ -22,7 +30,26 @@
                 </div>
 
                 <div class="ch-hero__actions">
-                    <template v-if="editorOpen">
+                    <template v-if="plannerOpen">
+                        <button type="button" class="ch-btn ch-btn--soft" @click="closePlanner">
+                            <i class="fa-solid fa-arrow-left"></i>
+                            <span>Back to list</span>
+                        </button>
+                        <button type="button" class="ch-btn ch-btn--soft" @click="rebuildPlanner(true)">
+                            <i class="fa-solid fa-rotate"></i>
+                            <span>Reset 1:1</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="ch-btn ch-btn--meta"
+                            :disabled="!plannerDrafts.length"
+                            @click="confirmPushFromPlanner"
+                        >
+                            <i class="fa-solid fa-paper-plane"></i>
+                            <span>Push {{ plannerDrafts.length }} draft{{ plannerDrafts.length === 1 ? '' : 's' }}</span>
+                        </button>
+                    </template>
+                    <template v-else-if="editorOpen">
                         <button type="button" class="ch-btn ch-btn--soft" @click="closeDrawer">
                             <i class="fa-solid fa-arrow-left"></i>
                             <span>Back to list</span>
@@ -79,8 +106,8 @@
                 </div>
             </header>
 
-            <!-- Tabs (hidden while editing) -->
-            <nav v-show="!editorOpen" class="ch-tabs" aria-label="Campaign sections">
+            <!-- Tabs (hidden while editing / planning) -->
+            <nav v-show="!workspaceOpen" class="ch-tabs" aria-label="Campaign sections">
                 <button
                     v-for="tab in tabs"
                     :key="tab.id"
@@ -96,7 +123,7 @@
 
             <!-- Meta billing readiness -->
             <aside
-                v-show="!editorOpen && metaStatus.checked"
+                v-show="!workspaceOpen && metaStatus.checked"
                 class="ch-billing"
                 :class="'is-' + (metaStatus.billingState || 'idle')"
             >
@@ -364,8 +391,224 @@
                 </form>
             </section>
 
+            <!-- AD SET PLANNER (full section, not modal) -->
+            <section
+                v-if="plannerOpen"
+                class="ch-panel ch-planner"
+                aria-labelledby="planner-workspace-title"
+            >
+                <div class="ch-planner__layout">
+                    <aside class="ch-planner__rail" aria-label="Planner summary">
+                        <p class="ch-planner__rail-kicker">Before Meta push</p>
+                        <h2 id="planner-workspace-title" class="ch-planner__rail-title">Ad set plan</h2>
+                        <p class="ch-planner__rail-copy">
+                            Default is 1 product = 1 ad set. Merge products, tweak audience &amp; budget, then push drafts as PAUSED.
+                        </p>
+                        <div class="ch-planner__stats">
+                            <div class="ch-planner__stat">
+                                <span>Drafts</span>
+                                <strong>{{ plannerDrafts.length }}</strong>
+                            </div>
+                            <div class="ch-planner__stat">
+                                <span>On Meta</span>
+                                <strong>{{ plannerPushed.length }}</strong>
+                            </div>
+                            <div class="ch-planner__stat">
+                                <span>Total sets</span>
+                                <strong>{{ plannerAdsets.length }}</strong>
+                            </div>
+                        </div>
+                        <div class="ch-planner__rail-actions">
+                            <button type="button" class="ch-btn ch-btn--soft" @click="rebuildPlanner(true)">
+                                <i class="fa-solid fa-diagram-project"></i>
+                                <span>Reset 1:1 plan</span>
+                            </button>
+                            <button type="button" class="ch-btn ch-btn--soft" @click="rebuildPlanner(false)">
+                                <i class="fa-solid fa-rotate"></i>
+                                <span>Refresh</span>
+                            </button>
+                        </div>
+                        <p class="ch-planner__rail-note">
+                            Pushed sets stay editable here for products/status; new drafts need Push again.
+                        </p>
+                    </aside>
+
+                    <div class="ch-planner__main">
+                        <div class="ch-planner__toolbar">
+                            <div class="ch-planner__toolbar-copy">
+                                <h3 class="ch-planner__section-title">Ad sets</h3>
+                                <p class="ch-panel__hint" style="margin:0">
+                                    {{ plannerDrafts.length }} ready to push · {{ plannerPushed.length }} already on Meta
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                class="ch-btn ch-btn--meta"
+                                :disabled="!plannerDrafts.length"
+                                @click="confirmPushFromPlanner"
+                            >
+                                <i class="fa-solid fa-paper-plane"></i>
+                                <span>Push {{ plannerDrafts.length }} draft{{ plannerDrafts.length === 1 ? '' : 's' }}</span>
+                            </button>
+                        </div>
+
+                        <div class="ch-planner__list">
+                            <article
+                                v-for="a in plannerAdsets"
+                                :key="'plan-' + a.id"
+                                class="ch-plan-card"
+                                :class="{ 'is-pushed': !a.is_draft && a.external_adset_id, 'is-editing': plannerEditId === a.id }"
+                            >
+                                <div class="ch-plan-card__top">
+                                    <div class="min-w-0">
+                                        <input
+                                            v-if="plannerEditId === a.id"
+                                            v-model="plannerEditForm.name"
+                                            class="ch-plan-card__name-input"
+                                        />
+                                        <h4 v-else class="ch-plan-card__title">{{ a.name }}</h4>
+                                        <p class="ch-plan-card__meta">
+                                            <span :class="a.external_adset_id ? 'is-on' : 'is-draft'">
+                                                {{ a.external_adset_id ? 'On Meta' : 'Draft' }}
+                                            </span>
+                                            · Budget {{ formatMoney(a.daily_budget) }}/day
+                                            · Margin {{ formatMoney(a.margin) }}
+                                            · Max CPA {{ formatMoney(a.max_cpa) }}
+                                        </p>
+                                    </div>
+                                    <div class="ch-plan-card__actions">
+                                        <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="togglePlannerEdit(a)">
+                                            {{ plannerEditId === a.id ? 'Close edit' : 'Edit' }}
+                                        </button>
+                                        <button
+                                            v-if="!a.external_adset_id"
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
+                                            @click="copyPlannerAdset(a)"
+                                        >
+                                            Copy
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="ch-btn ch-btn--danger ch-btn--sm"
+                                            @click="destroyAdset(plannerCampaign, a)"
+                                        >
+                                            Delete
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div v-if="plannerEditId === a.id" class="ch-plan-edit">
+                                    <div class="ch-form-grid ch-form-grid--3">
+                                        <div class="ch-field">
+                                            <label>Daily budget</label>
+                                            <input v-model.number="plannerEditForm.daily_budget" type="number" min="100" step="50" />
+                                        </div>
+                                        <div class="ch-field">
+                                            <label>Age min</label>
+                                            <input v-model.number="plannerEditForm.age_min" type="number" min="13" max="65" />
+                                        </div>
+                                        <div class="ch-field">
+                                            <label>Age max</label>
+                                            <input v-model.number="plannerEditForm.age_max" type="number" min="13" max="65" />
+                                        </div>
+                                        <div class="ch-field">
+                                            <label>Gender</label>
+                                            <select v-model="plannerEditForm.gender">
+                                                <option value="all">All (Advantage)</option>
+                                                <option value="1">Male lean</option>
+                                                <option value="2">Female lean</option>
+                                            </select>
+                                        </div>
+                                        <div class="ch-field">
+                                            <label>Country</label>
+                                            <input v-model="plannerEditForm.country" maxlength="2" />
+                                        </div>
+                                    </div>
+                                    <p class="ch-panel__hint">{{ a.budget_reason || a.targeting?.auto_note || '' }}</p>
+                                    <button type="button" class="ch-btn ch-btn--primary ch-btn--sm" @click="savePlannerEdit(a)">
+                                        Save targeting &amp; budget
+                                    </button>
+                                </div>
+
+                                <div class="ch-plan-products">
+                                    <div
+                                        v-for="p in (a.products || [])"
+                                        :key="'pp-' + a.id + '-' + p.id"
+                                        class="ch-plan-prod"
+                                    >
+                                        <img v-if="p.thumb" :src="p.thumb" :alt="p.name" />
+                                        <div class="min-w-0">
+                                            <strong class="truncate">{{ p.name }}</strong>
+                                            <span>
+                                                List {{ formatMoney(p.selling_price) }}
+                                                <template v-if="a.effective_price">
+                                                    · offer {{ formatMoney(a.effective_price) }}
+                                                </template>
+                                            </span>
+                                        </div>
+                                        <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
+                                            <select
+                                                class="ch-plan-move"
+                                                :value="''"
+                                                @change="movePlannerProduct(a, p.id, $event)"
+                                            >
+                                                <option value="" disabled>Move to…</option>
+                                                <option
+                                                    v-for="other in movableAdsetOptions(a)"
+                                                    :key="'mv-' + other.id"
+                                                    :value="other.id"
+                                                >
+                                                    {{ other.name }}
+                                                </option>
+                                            </select>
+                                            <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="removePlannerProduct(a, p.id)">
+                                                Remove
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div v-if="!a.external_adset_id" class="ch-plan-add">
+                                        <select :value="''" @change="addPlannerProduct(a, $event)">
+                                            <option value="" disabled>+ Add product…</option>
+                                            <option
+                                                v-for="p in availableProductsForAdset(a)"
+                                                :key="'add-' + a.id + '-' + p.id"
+                                                :value="p.id"
+                                            >
+                                                {{ p.name }}
+                                            </option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </article>
+
+                            <div v-if="!plannerAdsets.length" class="ch-planner__empty">
+                                <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
+                                <p>No ad sets yet</p>
+                                <button type="button" class="ch-btn ch-btn--primary" @click="rebuildPlanner(true)">
+                                    Build 1:1 plan
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="ch-planner__foot">
+                            <button type="button" class="ch-btn ch-btn--soft" @click="closePlanner">Back to campaigns</button>
+                            <button
+                                type="button"
+                                class="ch-btn ch-btn--meta"
+                                :disabled="!plannerDrafts.length"
+                                @click="confirmPushFromPlanner"
+                            >
+                                <i class="fa-solid fa-paper-plane"></i>
+                                <span>Push {{ plannerDrafts.length }} draft set(s) to Meta</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- CAMPAIGNS -->
-            <section v-show="!editorOpen && activeTab === 'campaigns'" class="ch-panel">
+            <section v-show="!workspaceOpen && activeTab === 'campaigns'" class="ch-panel">
                 <div class="ch-panel__head">
                     <div>
                         <h2 class="ch-panel__title">Active & draft campaigns</h2>
@@ -708,7 +951,7 @@
             </section>
 
             <!-- PERFORMANCE -->
-            <section v-show="!editorOpen && activeTab === 'performance'" class="ch-panel">
+            <section v-show="!workspaceOpen && activeTab === 'performance'" class="ch-panel">
                 <div class="ch-kpi-grid">
                     <div v-for="kpi in performanceKpis" :key="kpi.label" class="ch-kpi">
                         <span class="ch-kpi__label">{{ kpi.label }}</span>
@@ -790,7 +1033,7 @@
             </section>
 
             <!-- RECOVERY -->
-            <section v-show="!editorOpen && activeTab === 'recovery'" class="ch-panel">
+            <section v-show="!workspaceOpen && activeTab === 'recovery'" class="ch-panel">
                 <div class="ch-kpi-grid">
                     <div class="ch-kpi">
                         <span class="ch-kpi__label">Cart abandon rate</span>
@@ -841,7 +1084,7 @@
             </section>
 
             <!-- AUDIENCES -->
-            <section v-show="!editorOpen && activeTab === 'audiences'" class="ch-panel">
+            <section v-show="!workspaceOpen && activeTab === 'audiences'" class="ch-panel">
                 <div class="ch-feature">
                     <div class="ch-feature__copy">
                         <h2 class="ch-panel__title">Customer audiences</h2>
@@ -876,7 +1119,7 @@
             </section>
 
             <!-- CATALOG -->
-            <section v-show="!editorOpen && activeTab === 'catalog'" class="ch-panel">
+            <section v-show="!workspaceOpen && activeTab === 'catalog'" class="ch-panel">
                 <div class="ch-panel__head">
                     <div>
                         <h2 class="ch-panel__title">Meta catalog sync</h2>
@@ -955,178 +1198,6 @@
                     </table>
                 </div>
             </section>
-        </div>
-    </div>
-
-    <!-- Ad set planner (preview before Meta push) -->
-    <div v-if="plannerOpen" class="ch-overlay ch-overlay--center" @click.self="closePlanner">
-        <div class="ch-modal ch-planner">
-            <div class="ch-modal__head">
-                <div>
-                    <p class="ch-kicker" style="margin:0">Meta · Ad set planner</p>
-                    <h3>{{ plannerCampaign?.name || 'Plan ad sets' }}</h3>
-                    <p class="ch-panel__hint" style="margin:0.25rem 0 0">
-                        Default: 1 product = 1 ad set. Merge, move, copy, or edit targeting — then Push to Meta.
-                    </p>
-                </div>
-                <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="closePlanner">Close</button>
-            </div>
-
-            <div class="ch-planner__toolbar">
-                <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="rebuildPlanner(true)">
-                    Reset 1:1 plan
-                </button>
-                <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="rebuildPlanner(false)">
-                    Refresh
-                </button>
-                <span class="ch-planner__count">{{ plannerDrafts.length }} draft · {{ plannerPushed.length }} on Meta</span>
-            </div>
-
-            <div class="ch-planner__list">
-                <article
-                    v-for="a in plannerAdsets"
-                    :key="'plan-' + a.id"
-                    class="ch-plan-card"
-                    :class="{ 'is-pushed': !a.is_draft && a.external_adset_id, 'is-editing': plannerEditId === a.id }"
-                >
-                    <div class="ch-plan-card__top">
-                        <div class="min-w-0">
-                            <input
-                                v-if="plannerEditId === a.id"
-                                v-model="plannerEditForm.name"
-                                class="ch-plan-card__name-input"
-                            />
-                            <h4 v-else class="ch-plan-card__title">{{ a.name }}</h4>
-                            <p class="ch-plan-card__meta">
-                                <span :class="a.external_adset_id ? 'is-on' : 'is-draft'">
-                                    {{ a.external_adset_id ? 'On Meta' : 'Draft' }}
-                                </span>
-                                · Budget {{ formatMoney(a.daily_budget) }}/day
-                                · Margin {{ formatMoney(a.margin) }}
-                                · Max CPA {{ formatMoney(a.max_cpa) }}
-                            </p>
-                        </div>
-                        <div class="ch-plan-card__actions">
-                            <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="togglePlannerEdit(a)">
-                                {{ plannerEditId === a.id ? 'Close edit' : 'Edit' }}
-                            </button>
-                            <button
-                                v-if="!a.external_adset_id"
-                                type="button"
-                                class="ch-btn ch-btn--soft ch-btn--sm"
-                                @click="copyPlannerAdset(a)"
-                            >
-                                Copy
-                            </button>
-                            <button
-                                type="button"
-                                class="ch-btn ch-btn--danger ch-btn--sm"
-                                @click="destroyAdset(plannerCampaign, a)"
-                            >
-                                Delete
-                            </button>
-                        </div>
-                    </div>
-
-                    <div v-if="plannerEditId === a.id" class="ch-plan-edit">
-                        <div class="ch-form-grid ch-form-grid--3">
-                            <div class="ch-field">
-                                <label>Daily budget</label>
-                                <input v-model.number="plannerEditForm.daily_budget" type="number" min="100" step="50" />
-                            </div>
-                            <div class="ch-field">
-                                <label>Age min</label>
-                                <input v-model.number="plannerEditForm.age_min" type="number" min="13" max="65" />
-                            </div>
-                            <div class="ch-field">
-                                <label>Age max</label>
-                                <input v-model.number="plannerEditForm.age_max" type="number" min="13" max="65" />
-                            </div>
-                            <div class="ch-field">
-                                <label>Gender</label>
-                                <select v-model="plannerEditForm.gender">
-                                    <option value="all">All (Advantage)</option>
-                                    <option value="1">Male lean</option>
-                                    <option value="2">Female lean</option>
-                                </select>
-                            </div>
-                            <div class="ch-field">
-                                <label>Country</label>
-                                <input v-model="plannerEditForm.country" maxlength="2" />
-                            </div>
-                        </div>
-                        <p class="ch-panel__hint">{{ a.budget_reason || a.targeting?.auto_note || '' }}</p>
-                        <button type="button" class="ch-btn ch-btn--primary ch-btn--sm" @click="savePlannerEdit(a)">
-                            Save targeting & budget
-                        </button>
-                    </div>
-
-                    <div class="ch-plan-products">
-                        <div
-                            v-for="p in (a.products || [])"
-                            :key="'pp-' + a.id + '-' + p.id"
-                            class="ch-plan-prod"
-                        >
-                            <img v-if="p.thumb" :src="p.thumb" :alt="p.name" />
-                            <div class="min-w-0">
-                                <strong class="truncate">{{ p.name }}</strong>
-                                <span>
-                                    List {{ formatMoney(p.selling_price) }}
-                                    <template v-if="a.effective_price">
-                                        · offer {{ formatMoney(a.effective_price) }}
-                                    </template>
-                                </span>
-                            </div>
-                            <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
-                                <select
-                                    class="ch-plan-move"
-                                    :value="''"
-                                    @change="movePlannerProduct(a, p.id, $event)"
-                                >
-                                    <option value="" disabled>Move to…</option>
-                                    <option
-                                        v-for="other in movableAdsetOptions(a)"
-                                        :key="'mv-' + other.id"
-                                        :value="other.id"
-                                    >
-                                        {{ other.name }}
-                                    </option>
-                                </select>
-                                <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="removePlannerProduct(a, p.id)">
-                                    Remove
-                                </button>
-                            </div>
-                        </div>
-                        <div v-if="!a.external_adset_id" class="ch-plan-add">
-                            <select :value="''" @change="addPlannerProduct(a, $event)">
-                                <option value="" disabled>+ Add product…</option>
-                                <option
-                                    v-for="p in availableProductsForAdset(a)"
-                                    :key="'add-' + a.id + '-' + p.id"
-                                    :value="p.id"
-                                >
-                                    {{ p.name }}
-                                </option>
-                            </select>
-                        </div>
-                    </div>
-                </article>
-
-                <p v-if="!plannerAdsets.length" class="ch-panel__hint">No ad sets yet — click Reset 1:1 plan.</p>
-            </div>
-
-            <div class="ch-modal__actions">
-                <button type="button" class="ch-btn ch-btn--soft" @click="closePlanner">Cancel</button>
-                <button
-                    type="button"
-                    class="ch-btn ch-btn--meta"
-                    :disabled="!plannerDrafts.length"
-                    @click="confirmPushFromPlanner"
-                >
-                    <i class="fa-solid fa-paper-plane"></i>
-                    <span>Push {{ plannerDrafts.length }} draft set(s) to Meta</span>
-                </button>
-            </div>
         </div>
     </div>
 
@@ -1383,6 +1454,9 @@ export default {
             if (this.notice.type === 'error') return 'ch-btn--danger';
             if (this.notice.variant === 'meta') return 'ch-btn--meta';
             return 'ch-btn--primary';
+        },
+        workspaceOpen() {
+            return this.editorOpen || this.plannerOpen;
         },
         billingTitle() {
             const state = this.metaStatus.billingState;
@@ -1748,6 +1822,7 @@ export default {
             }
         },
         openCreate() {
+            this.closePlanner();
             this.form = emptyForm();
             this.selectedProducts = [];
             this.productPreview = null;
@@ -1840,6 +1915,7 @@ export default {
             this.productPreview = null;
             this.productSearch = '';
             this.activeTab = 'campaigns';
+            this.closePlanner();
             this.editorOpen = true;
             this.loadProductPicker();
             if (products[0]) this.prepareProductById(products[0].id);
@@ -2292,6 +2368,7 @@ export default {
             this.plannerEditId = null;
         },
         async openPlanner(c) {
+            this.editorOpen = false;
             this.loading.isActive = true;
             try {
                 const res = await axios.post(`admin/campaigns/${c.id}/plan-adsets`, { reset: false });
@@ -2304,6 +2381,9 @@ export default {
                 const fresh = (this.campaigns || []).find((x) => x.id === c.id) || c;
                 this.plannerCampaign = fresh;
                 this.plannerOpen = true;
+                this.$nextTick(() => {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                });
                 if (d.message) alertService.success(d.message);
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
@@ -2822,45 +2902,161 @@ export default {
 .ch-adset.is-on .ch-adset__status { color: #15803d; }
 
 .ch-planner {
-    width: min(920px, 96vw);
-    max-height: min(90vh, 900px);
+    padding: 0 !important;
+    overflow: hidden;
+}
+.ch-planner__layout {
+    display: grid;
+    grid-template-columns: 1fr;
+    min-height: min(72vh, 820px);
+}
+@media (min-width: 1024px) {
+    .ch-planner__layout {
+        grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+    }
+}
+.ch-planner__rail {
+    padding: 1.25rem 1.2rem 1.4rem;
+    background:
+        linear-gradient(165deg, rgba(24, 119, 242, 0.08) 0%, transparent 42%),
+        linear-gradient(180deg, #f8fafc 0%, #fff 100%);
+    border-bottom: 1px solid var(--ch-line);
+}
+@media (min-width: 1024px) {
+    .ch-planner__rail {
+        border-bottom: 0;
+        border-right: 1px solid var(--ch-line);
+    }
+}
+.ch-planner__rail-kicker {
+    margin: 0;
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #1877f2;
+}
+.ch-planner__rail-title {
+    margin: 0.35rem 0 0;
+    font-size: 1.2rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--ch-ink, #0f172a);
+}
+.ch-planner__rail-copy {
+    margin: 0.55rem 0 0;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: #64748b;
+}
+.ch-planner__stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-top: 1.1rem;
+}
+.ch-planner__stat {
+    padding: 0.65rem 0.5rem;
+    border-radius: 12px;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    text-align: center;
+}
+.ch-planner__stat span {
+    display: block;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #94a3b8;
+}
+.ch-planner__stat strong {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #0f172a;
+}
+.ch-planner__rail-actions {
+    display: grid;
+    gap: 0.45rem;
+    margin-top: 1rem;
+}
+.ch-planner__rail-actions .ch-btn {
+    width: 100%;
+    justify-content: center;
+}
+.ch-planner__rail-note {
+    margin: 1rem 0 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: #94a3b8;
+}
+.ch-planner__main {
     display: flex;
     flex-direction: column;
-}
-.ch-planner .ch-modal__head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.75rem;
+    min-width: 0;
+    background: #fff;
 }
 .ch-planner__toolbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
+    gap: 0.75rem;
     align-items: center;
-    margin: 0.75rem 0;
+    justify-content: space-between;
+    padding: 1rem 1.15rem;
+    border-bottom: 1px solid var(--ch-line);
+    background: linear-gradient(180deg, #fcfdff 0%, #fff 100%);
 }
-.ch-plan-card__actions {
-    flex-shrink: 0;
-}
-.ch-planner__count {
-    margin-left: auto;
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: #64748b;
+.ch-planner__section-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 750;
 }
 .ch-planner__list {
-    overflow: auto;
     display: grid;
-    gap: 0.75rem;
-    padding-right: 0.15rem;
+    gap: 0.85rem;
+    padding: 1rem 1.15rem;
     flex: 1;
+}
+.ch-planner__empty {
+    display: grid;
+    place-items: center;
+    gap: 0.55rem;
+    padding: 3rem 1rem;
+    text-align: center;
+    color: #64748b;
+    border: 1px dashed #cbd5e1;
+    border-radius: 14px;
+    background: #f8fafc;
+}
+.ch-planner__empty i {
+    font-size: 1.5rem;
+    color: #94a3b8;
+}
+.ch-planner__empty p {
+    margin: 0;
+    font-weight: 700;
+}
+.ch-planner__foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    justify-content: flex-end;
+    padding: 0.95rem 1.15rem 1.15rem;
+    border-top: 1px solid var(--ch-line);
+    background: #fafbfc;
 }
 .ch-plan-card {
     border: 1px solid var(--ch-line);
     border-radius: 14px;
-    padding: 0.85rem 0.95rem;
+    padding: 0.95rem 1rem;
     background: #fff;
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.03);
+}
+.ch-plan-card.is-editing {
+    border-color: #93c5fd;
+    box-shadow: 0 0 0 3px rgba(24, 119, 242, 0.08);
 }
 .ch-plan-card.is-pushed {
     border-color: #bbf7d0;
