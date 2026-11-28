@@ -930,41 +930,60 @@ class MarketingCampaignService
         // Meta expects budget in the account's smallest currency unit (e.g. cents).
         $budgetMinor = max(100, (int) round($dailyBudget * 100));
 
-        $optimizationGoal = match ($campaign->objective) {
-            'traffic' => 'LINK_CLICKS',
-            'awareness' => 'REACH',
-            default => 'LINK_CLICKS',
-        };
+        // Use Meta's real campaign objective (immutable). Mismatched optimization_goal → subcode 2490408.
+        $remoteCampaign = $this->fetchMetaCampaignById($token, $metaCampaignId);
+        $metaObjective = (string) ($remoteCampaign['objective'] ?? '');
+        if ($metaObjective === '') {
+            $metaObjective = match ($campaign->objective) {
+                'awareness' => 'OUTCOME_AWARENESS',
+                'catalog', 'conversions' => 'OUTCOME_SALES',
+                default => 'OUTCOME_TRAFFIC',
+            };
+        }
 
+        // Website product-link ads: do NOT put page_id in promoted_object.
+        // page_id there implies Page-visit / engagement goals (PROFILE_VISIT) and triggers 2490408 with LINK_CLICKS.
+        // Page identity belongs only on the creative object_story_spec.
         $adSetPayload = [
             'access_token' => $token,
             'name' => $campaign->name . ' — Ad set',
             'campaign_id' => $metaCampaignId,
             'daily_budget' => $budgetMinor,
             'billing_event' => 'IMPRESSIONS',
-            'optimization_goal' => $optimizationGoal,
             'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
             'status' => 'PAUSED',
             'targeting' => json_encode([
                 'geo_locations' => ['countries' => ['PK']],
             ]),
-            'promoted_object' => json_encode(['page_id' => $pageId]),
         ];
 
-        // OUTCOME_SALES ad sets often need a pixel; fall back to traffic-style goals when pushing link ads.
-        if (in_array($campaign->objective, ['conversions', 'catalog'], true)) {
-            // Keep LINK_CLICKS + page_id for storefront product links without requiring pixel setup.
+        if ($metaObjective === 'OUTCOME_AWARENESS') {
+            $adSetPayload['optimization_goal'] = 'REACH';
+        } else {
+            // OUTCOME_TRAFFIC, OUTCOME_SALES (link clicks), and other website-friendly objectives
             $adSetPayload['optimization_goal'] = 'LINK_CLICKS';
             $adSetPayload['destination_type'] = 'WEBSITE';
         }
 
         $adSetRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $adSetPayload);
         if (!$adSetRes->successful()) {
-            return [
-                'ads_created' => 0,
-                'message' => 'Campaign created but ad set failed: ' . $this->formatMetaError($adSetRes),
-                'meta_error' => $adSetRes->json('error'),
-            ];
+            // One retry: some accounts reject LINK_CLICKS on SALES without pixel — try LANDING_PAGE_VIEWS.
+            $firstError = $this->formatMetaError($adSetRes);
+            $subcode = (int) ($adSetRes->json('error.error_subcode') ?? 0);
+            if ($subcode === 2490408 && ($adSetPayload['optimization_goal'] ?? '') === 'LINK_CLICKS') {
+                $adSetPayload['optimization_goal'] = 'LANDING_PAGE_VIEWS';
+                $adSetRes = Http::asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $adSetPayload);
+            }
+
+            if (!$adSetRes->successful()) {
+                return [
+                    'ads_created' => 0,
+                    'message' => 'Campaign created but ad set failed: ' . $this->formatMetaError($adSetRes),
+                    'meta_error' => $adSetRes->json('error'),
+                    'first_error' => $firstError,
+                    'meta_objective' => $metaObjective,
+                ];
+            }
         }
 
         $adSetId = (string) ($adSetRes->json('id') ?? '');
