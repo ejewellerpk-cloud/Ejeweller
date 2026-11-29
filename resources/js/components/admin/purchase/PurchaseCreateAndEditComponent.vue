@@ -191,11 +191,22 @@
                                                 </div>
                                             </div>
                                         </td>
-                                        <td class="db-table-body-td">{{ floatFormat(item.price) }}</td>
+                                        <td class="db-table-body-td">
+                                            <input
+                                                v-on:keypress="floatNumber($event)"
+                                                @input="updateLineItem(index)"
+                                                v-model="item.price"
+                                                @click="$event.target.select()"
+                                                type="number"
+                                                min="0"
+                                                step="any"
+                                                class="db-field-control po-unit-cost"
+                                            />
+                                        </td>
                                         <td class="db-table-body-td">
                                             <input
                                                 v-on:keypress="onlyNumber($event)"
-                                                @keyup="updateQuantity(index)"
+                                                @keyup="updateLineItem(index)"
                                                 v-model="item.quantity"
                                                 @click="$event.target.select()"
                                                 type="number"
@@ -414,6 +425,9 @@ export default {
         onlyNumber: function (e) {
             return appService.onlyNumber(e);
         },
+        floatNumber: function (e) {
+            return appService.floatNumber(e);
+        },
         taxRateById(id) {
             return this.$refs.productModal.taxRateById(id);
         },
@@ -592,12 +606,29 @@ export default {
         removeProduct: function (productIndex) {
             this.datatable.splice(productIndex, 1);
         },
+        updateLineItem: function (i) {
+            const row = this.datatable[i];
+            const qty = Number(row.quantity) || 0;
+            const price = Number(row.price) || 0;
+            let tax = 0;
+            let total_tax_rate = 0;
+            const taxIds = Array.isArray(row.tax_id) ? row.tax_id : [];
+            if (taxIds.length > 0) {
+                for (let t = 0; t < taxIds.length; t++) {
+                    const tax_rate = Number(this.taxRateById(taxIds[t])) || 0;
+                    tax += (price * tax_rate) / 100;
+                    total_tax_rate += tax_rate;
+                }
+            }
+            row.tax = tax;
+            row.total_tax_rate = total_tax_rate;
+            row.total_tax = tax * qty;
+            row.total_discount = (Number(row.discount) || 0) * qty;
+            row.subtotal = (qty * price).toFixed(2);
+            row.total = ((qty * price) + (+row.total_tax) - (+row.total_discount)).toFixed(2);
+        },
         updateQuantity: function (i) {
-            const tax = this.datatable[i].tax > 0 ? this.datatable[i].tax : 0;
-            this.datatable[i].total_tax = tax * this.datatable[i].quantity;
-            this.datatable[i].total_discount = this.datatable[i].discount * this.datatable[i].quantity;
-            this.datatable[i].subtotal = (Number(this.datatable[i].quantity) * Number(this.datatable[i].price)).toFixed(2);
-            this.datatable[i].total = (+(this.datatable[i].quantity * this.datatable[i].price) + (+this.datatable[i].total_tax) - (+this.datatable[i].total_discount)).toFixed(2);
+            this.updateLineItem(i);
         },
         productList: function () {
             this.loading.isActive = true;
@@ -928,6 +959,10 @@ export default {
 
 .po-qty {
     max-width: 5.5rem;
+}
+
+.po-unit-cost {
+    max-width: 7.5rem;
 }
 
 .po-totals th {
