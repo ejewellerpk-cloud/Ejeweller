@@ -211,99 +211,19 @@
                                         <i class="fa-regular fa-eye"></i>
                                         {{ $t('button.view') || 'View' }}
                                     </router-link>
-                                    <div class="relative" v-if="permissionChecker('online-orders')">
+                                    <div v-if="permissionChecker('online-orders')">
                                         <button
                                             type="button"
                                             class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-heading shadow-sm"
+                                            :class="{ 'ring-2 ring-primary/20 border-primary/40': openActionMenuId === order.id }"
                                             :disabled="bulkBusy"
-                                            @click.stop="toggleActionMenu(order.id)"
+                                            :aria-expanded="openActionMenuId === order.id"
+                                            aria-haspopup="menu"
+                                            @click.stop="toggleActionMenu(order.id, $event)"
                                         >
                                             <i class="fa-solid fa-ellipsis-vertical"></i>
                                             {{ $t('label.action') }}
                                         </button>
-                                        <div
-                                            v-if="openActionMenuId === order.id"
-                                            class="order-action-menu absolute right-0 top-full mt-1 z-30 w-52 rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
-                                            @click.stop
-                                        >
-                                            <button
-                                                v-if="canConfirm(order)"
-                                                type="button"
-                                                class="order-menu-item text-emerald-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowSetStatus(order, enums.orderStatusEnum.CONFIRMED))"
-                                            >
-                                                <i class="fa-solid fa-check w-4"></i> {{ $t('label.confirmed') }}
-                                            </button>
-                                            <button
-                                                v-if="canShip(order)"
-                                                type="button"
-                                                class="order-menu-item text-sky-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowSetStatus(order, enums.orderStatusEnum.ON_THE_WAY))"
-                                            >
-                                                <i class="fa-solid fa-truck-fast w-4"></i> {{ $t('label.on_the_way') }}
-                                            </button>
-                                            <button
-                                                v-if="canDeliver(order)"
-                                                type="button"
-                                                class="order-menu-item text-violet-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowSetStatus(order, enums.orderStatusEnum.DELIVERED))"
-                                            >
-                                                <i class="fa-solid fa-box-open w-4"></i> {{ $t('label.delivered') }}
-                                            </button>
-                                            <button
-                                                v-if="canCancel(order)"
-                                                type="button"
-                                                class="order-menu-item text-amber-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => openCancelModal(order))"
-                                            >
-                                                <i class="fa-solid fa-ban w-4"></i> {{ $t('label.canceled') }}
-                                            </button>
-                                            <button
-                                                v-if="canBookPostEx(order)"
-                                                type="button"
-                                                class="order-menu-item text-indigo-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowBookPostEx(order))"
-                                            >
-                                                <i class="fa-solid fa-truck w-4"></i> {{ $t('button.bulk_book_postex') }}
-                                            </button>
-                                            <button
-                                                v-if="canMarkPaid(order)"
-                                                type="button"
-                                                class="order-menu-item text-teal-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowSetPayment(order, enums.paymentStatusEnum.PAID))"
-                                            >
-                                                <i class="fa-solid fa-money-bill w-4"></i> {{ $t('label.paid') }}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                class="order-menu-item text-primary"
-                                                :disabled="slipPrintLoading || bulkBusy"
-                                                @click="runRowAction(() => printSingleSlip(order.id))"
-                                            >
-                                                <i class="lab lab-line-printer w-4"></i> {{ $t('button.print_shipping_slip') }}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                class="order-menu-item text-indigo-700"
-                                                @click="runRowAction(() => openTrackOrder(order))"
-                                            >
-                                                <i class="fa-solid fa-location-dot w-4"></i> {{ $t('label.track_order') || 'Track Order' }}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                class="order-menu-item text-red-600"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => destroy(order.id))"
-                                            >
-                                                <i class="fa-regular fa-trash-can w-4"></i> {{ $t('button.delete') || 'Delete' }}
-                                            </button>
-                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -461,99 +381,19 @@
                                         <i class="fa-regular fa-eye"></i>
                                         {{ $t('button.view') || 'View' }}
                                     </router-link>
-                                    <div class="relative inline-block" v-if="permissionChecker('online-orders')">
+                                    <div v-if="permissionChecker('online-orders')" class="inline-block">
                                         <button
                                             type="button"
                                             class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-heading shadow-sm hover:bg-slate-50"
+                                            :class="{ 'ring-2 ring-primary/20 border-primary/40': openActionMenuId === order.id }"
                                             :disabled="bulkBusy"
-                                            @click.stop="toggleActionMenu(order.id)"
+                                            :aria-expanded="openActionMenuId === order.id"
+                                            aria-haspopup="menu"
+                                            @click.stop="toggleActionMenu(order.id, $event)"
                                         >
                                             <i class="fa-solid fa-ellipsis"></i>
                                             {{ $t('label.action') }}
                                         </button>
-                                        <div
-                                            v-if="openActionMenuId === order.id"
-                                            class="order-action-menu absolute right-0 top-full mt-1 z-30 w-52 rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
-                                            @click.stop
-                                        >
-                                            <button
-                                                v-if="canConfirm(order)"
-                                                type="button"
-                                                class="order-menu-item text-emerald-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowSetStatus(order, enums.orderStatusEnum.CONFIRMED))"
-                                            >
-                                                <i class="fa-solid fa-check w-4"></i> {{ $t('label.confirmed') }}
-                                            </button>
-                                            <button
-                                                v-if="canShip(order)"
-                                                type="button"
-                                                class="order-menu-item text-sky-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowSetStatus(order, enums.orderStatusEnum.ON_THE_WAY))"
-                                            >
-                                                <i class="fa-solid fa-truck-fast w-4"></i> {{ $t('label.on_the_way') }}
-                                            </button>
-                                            <button
-                                                v-if="canDeliver(order)"
-                                                type="button"
-                                                class="order-menu-item text-violet-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowSetStatus(order, enums.orderStatusEnum.DELIVERED))"
-                                            >
-                                                <i class="fa-solid fa-box-open w-4"></i> {{ $t('label.delivered') }}
-                                            </button>
-                                            <button
-                                                v-if="canCancel(order)"
-                                                type="button"
-                                                class="order-menu-item text-amber-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => openCancelModal(order))"
-                                            >
-                                                <i class="fa-solid fa-ban w-4"></i> {{ $t('label.canceled') }}
-                                            </button>
-                                            <button
-                                                v-if="canBookPostEx(order)"
-                                                type="button"
-                                                class="order-menu-item text-indigo-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowBookPostEx(order))"
-                                            >
-                                                <i class="fa-solid fa-truck w-4"></i> {{ $t('button.bulk_book_postex') }}
-                                            </button>
-                                            <button
-                                                v-if="canMarkPaid(order)"
-                                                type="button"
-                                                class="order-menu-item text-teal-700"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => rowSetPayment(order, enums.paymentStatusEnum.PAID))"
-                                            >
-                                                <i class="fa-solid fa-money-bill w-4"></i> {{ $t('label.paid') }}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                class="order-menu-item text-primary"
-                                                :disabled="slipPrintLoading || bulkBusy"
-                                                @click="runRowAction(() => printSingleSlip(order.id))"
-                                            >
-                                                <i class="lab lab-line-printer w-4"></i> {{ $t('button.print_shipping_slip') }}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                class="order-menu-item text-indigo-700"
-                                                @click="runRowAction(() => openTrackOrder(order))"
-                                            >
-                                                <i class="fa-solid fa-location-dot w-4"></i> {{ $t('label.track_order') || 'Track Order' }}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                class="order-menu-item text-red-600"
-                                                :disabled="bulkBusy"
-                                                @click="runRowAction(() => destroy(order.id))"
-                                            >
-                                                <i class="fa-regular fa-trash-can w-4"></i> {{ $t('button.delete') || 'Delete' }}
-                                    </button>
-                                        </div>
                                     </div>
                                 </div>
                             </td>
@@ -586,6 +426,95 @@
 
     <OnlineOrderShippingSlipPrintComponent ref="shippingSlipPrint" />
     <OnlineOrderCancelModal ref="cancelModal" @done="onCancelModalDone" />
+
+    <Teleport to="body">
+        <div
+            v-if="actionMenuOrder"
+            ref="actionMenuPanel"
+            class="order-action-menu"
+            :style="actionMenuStyle"
+            role="menu"
+            @click.stop
+        >
+            <button
+                v-if="canConfirm(actionMenuOrder)"
+                type="button"
+                class="order-menu-item text-emerald-700"
+                :disabled="bulkBusy"
+                @click="runRowAction(() => rowSetStatus(actionMenuOrder, enums.orderStatusEnum.CONFIRMED))"
+            >
+                <i class="fa-solid fa-check w-4"></i> {{ $t('label.confirmed') }}
+            </button>
+            <button
+                v-if="canShip(actionMenuOrder)"
+                type="button"
+                class="order-menu-item text-sky-700"
+                :disabled="bulkBusy"
+                @click="runRowAction(() => rowSetStatus(actionMenuOrder, enums.orderStatusEnum.ON_THE_WAY))"
+            >
+                <i class="fa-solid fa-truck-fast w-4"></i> {{ $t('label.on_the_way') }}
+            </button>
+            <button
+                v-if="canDeliver(actionMenuOrder)"
+                type="button"
+                class="order-menu-item text-violet-700"
+                :disabled="bulkBusy"
+                @click="runRowAction(() => rowSetStatus(actionMenuOrder, enums.orderStatusEnum.DELIVERED))"
+            >
+                <i class="fa-solid fa-box-open w-4"></i> {{ $t('label.delivered') }}
+            </button>
+            <button
+                v-if="canCancel(actionMenuOrder)"
+                type="button"
+                class="order-menu-item text-amber-700"
+                :disabled="bulkBusy"
+                @click="runRowAction(() => openCancelModal(actionMenuOrder))"
+            >
+                <i class="fa-solid fa-ban w-4"></i> {{ $t('label.canceled') }}
+            </button>
+            <button
+                v-if="canBookPostEx(actionMenuOrder)"
+                type="button"
+                class="order-menu-item text-indigo-700"
+                :disabled="bulkBusy"
+                @click="runRowAction(() => rowBookPostEx(actionMenuOrder))"
+            >
+                <i class="fa-solid fa-truck w-4"></i> {{ $t('button.bulk_book_postex') }}
+            </button>
+            <button
+                v-if="canMarkPaid(actionMenuOrder)"
+                type="button"
+                class="order-menu-item text-teal-700"
+                :disabled="bulkBusy"
+                @click="runRowAction(() => rowSetPayment(actionMenuOrder, enums.paymentStatusEnum.PAID))"
+            >
+                <i class="fa-solid fa-money-bill w-4"></i> {{ $t('label.paid') }}
+            </button>
+            <button
+                type="button"
+                class="order-menu-item text-primary"
+                :disabled="slipPrintLoading || bulkBusy"
+                @click="runRowAction(() => printSingleSlip(actionMenuOrder.id))"
+            >
+                <i class="lab lab-line-printer w-4"></i> {{ $t('button.print_shipping_slip') }}
+            </button>
+            <button
+                type="button"
+                class="order-menu-item text-indigo-700"
+                @click="runRowAction(() => openTrackOrder(actionMenuOrder))"
+            >
+                <i class="fa-solid fa-location-dot w-4"></i> {{ $t('label.track_order') || 'Track Order' }}
+            </button>
+            <button
+                type="button"
+                class="order-menu-item text-red-600"
+                :disabled="bulkBusy"
+                @click="runRowAction(() => destroy(actionMenuOrder.id))"
+            >
+                <i class="fa-regular fa-trash-can w-4"></i> {{ $t('button.delete') || 'Delete' }}
+            </button>
+        </div>
+    </Teleport>
 </template>
 <script>
 import LoadingComponent from "../components/LoadingComponent";
@@ -680,6 +609,8 @@ export default {
             slipPrintLoading: false,
             bulkBusy: false,
             openActionMenuId: null,
+            actionMenuStyle: {},
+            actionMenuAnchorEl: null,
         }
     },
     mounted() {
@@ -690,11 +621,19 @@ export default {
             status: statusEnum.ACTIVE
         });
         document.addEventListener('click', this.closeActionMenu);
+        window.addEventListener('resize', this.repositionActionMenu, { passive: true });
+        window.addEventListener('scroll', this.repositionActionMenu, true);
     },
     beforeUnmount() {
         document.removeEventListener('click', this.closeActionMenu);
+        window.removeEventListener('resize', this.repositionActionMenu);
+        window.removeEventListener('scroll', this.repositionActionMenu, true);
     },
     computed: {
+        actionMenuOrder() {
+            if (!this.openActionMenuId) return null;
+            return (this.orders || []).find((o) => o.id === this.openActionMenuId) || null;
+        },
         orders: function () {
             return this.$store.getters['onlineOrder/lists'];
         },
@@ -766,11 +705,75 @@ export default {
         hasCustomerNote(order) {
             return String(order?.note || '').trim() !== '';
         },
-        toggleActionMenu(orderId) {
-            this.openActionMenuId = this.openActionMenuId === orderId ? null : orderId;
+        toggleActionMenu(orderId, event) {
+            if (this.openActionMenuId === orderId) {
+                this.closeActionMenu();
+                return;
+            }
+            this.openActionMenuId = orderId;
+            this.actionMenuAnchorEl = event?.currentTarget || null;
+            this.$nextTick(() => this.positionActionMenu());
         },
         closeActionMenu() {
             this.openActionMenuId = null;
+            this.actionMenuAnchorEl = null;
+            this.actionMenuStyle = {};
+        },
+        repositionActionMenu() {
+            if (!this.openActionMenuId || !this.actionMenuAnchorEl) return;
+            this.positionActionMenu();
+        },
+        positionActionMenu() {
+            const anchor = this.actionMenuAnchorEl;
+            if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return;
+
+            const rect = anchor.getBoundingClientRect();
+            const menuWidth = 208; // w-52
+            const gap = 6;
+            const viewportPad = 8;
+            const vw = window.innerWidth || document.documentElement.clientWidth;
+            const vh = window.innerHeight || document.documentElement.clientHeight;
+            const panel = this.$refs.actionMenuPanel;
+            const measuredHeight = panel?.offsetHeight || 0;
+
+            let left = rect.right - menuWidth;
+            left = Math.max(viewportPad, Math.min(left, vw - menuWidth - viewportPad));
+
+            const spaceBelow = vh - rect.bottom - gap - viewportPad;
+            const spaceAbove = rect.top - gap - viewportPad;
+            const needed = measuredHeight || 220;
+            const preferBelow = spaceBelow >= needed || spaceBelow >= spaceAbove;
+
+            let top;
+            let maxHeight;
+            if (preferBelow) {
+                top = rect.bottom + gap;
+                maxHeight = Math.max(120, Math.min(360, spaceBelow));
+            } else {
+                maxHeight = Math.max(120, Math.min(360, spaceAbove));
+                const height = measuredHeight
+                    ? Math.min(measuredHeight, maxHeight)
+                    : maxHeight;
+                top = Math.max(viewportPad, rect.top - gap - height);
+            }
+
+            this.actionMenuStyle = {
+                position: 'fixed',
+                top: `${Math.round(top)}px`,
+                left: `${Math.round(left)}px`,
+                width: `${menuWidth}px`,
+                maxHeight: `${Math.round(maxHeight)}px`,
+                zIndex: 90,
+            };
+
+            // Second pass once the teleported panel has real height.
+            if (!measuredHeight) {
+                this.$nextTick(() => {
+                    if (this.openActionMenuId && this.actionMenuAnchorEl) {
+                        this.positionActionMenu();
+                    }
+                });
+            }
         },
         runRowAction(fn) {
             this.closeActionMenu();
@@ -1143,8 +1146,17 @@ export default {
 }
 
 .order-action-menu {
+    position: fixed;
+    z-index: 90;
+    width: 13rem;
     max-height: min(70vh, 360px);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 0.75rem;
+    border: 1px solid #e2e8f0;
+    background: #fff;
+    padding: 0.25rem 0;
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
 }
 
 .order-has-note {
