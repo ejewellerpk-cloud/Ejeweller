@@ -2,9 +2,9 @@
     <LoadingComponent :props="loading" />
 
     <div class="col-12">
-        <div class="ch-hub">
+        <div ref="campaignHubRoot" class="ch-hub">
             <!-- Hero header -->
-            <header class="ch-hero">
+            <header ref="campaignHubHero" class="ch-hero">
                 <div class="ch-hero__copy min-w-0">
                     <p class="ch-kicker">
                         <template v-if="plannerOpen">Meta · Ad set planner</template>
@@ -362,6 +362,7 @@
             <!-- AD SET PLANNER (full section, not modal) -->
             <section
                 v-if="plannerOpen"
+                ref="plannerSection"
                 class="ch-panel ch-planner"
                 aria-labelledby="planner-workspace-title"
             >
@@ -2681,9 +2682,7 @@ export default {
             this.activeTab = 'campaigns';
             this.editorOpen = true;
             this.loadProductPicker();
-            this.$nextTick(() => {
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-            });
+            this.scheduleScrollWorkspaceToTop();
         },
         dummyCampaignPayload(products = []) {
             const stamp = Date.now().toString().slice(-6);
@@ -2770,13 +2769,12 @@ export default {
             this.editorOpen = true;
             this.loadProductPicker();
             if (products[0]) this.prepareProductById(products[0].id);
-            this.$nextTick(() => {
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-            });
+            this.scheduleScrollWorkspaceToTop();
         },
         closeDrawer() {
             this.editorOpen = false;
             this.productPreview = null;
+            this.scheduleScrollWorkspaceToTop();
         },
         isProductSelected(id) {
             return this.form.product_ids.includes(id);
@@ -3515,9 +3513,67 @@ export default {
             this.plannerOpen = false;
             this.plannerCampaign = null;
             this.plannerEditId = null;
+            this.$nextTick(() => this.scrollWorkspaceToTop());
+        },
+        /** Jump viewport to hub/planner top (window + common admin scroll parents). */
+        scrollWorkspaceToTop() {
+            const jump = (el) => {
+                if (!el) return;
+                try {
+                    if (typeof el.scrollTo === 'function') {
+                        el.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+                    } else {
+                        el.scrollTop = 0;
+                    }
+                } catch (_) { /* ignore */ }
+            };
+            jump(window);
+            jump(document.documentElement);
+            jump(document.body);
+            // Admin layouts often scroll an inner main pane, not the window.
+            const selectors = [
+                '.db-main',
+                '.db-content',
+                '.main-content',
+                '#main-content',
+                '.content-wrapper',
+                '.app-content',
+                'main',
+                '[data-scroll-container]',
+            ];
+            for (const sel of selectors) {
+                document.querySelectorAll(sel).forEach((node) => {
+                    const style = window.getComputedStyle(node);
+                    const oy = style.overflowY;
+                    if (oy === 'auto' || oy === 'scroll' || node.scrollTop > 0) {
+                        jump(node);
+                    }
+                });
+            }
+            const anchor = this.$refs.plannerSection
+                || this.$refs.campaignHubHero
+                || this.$refs.campaignHubRoot;
+            if (anchor && typeof anchor.scrollIntoView === 'function') {
+                try {
+                    anchor.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'auto' });
+                } catch (_) { /* ignore */ }
+            }
+        },
+        scheduleScrollWorkspaceToTop() {
+            this.scrollWorkspaceToTop();
+            this.$nextTick(() => {
+                this.scrollWorkspaceToTop();
+                requestAnimationFrame(() => {
+                    this.scrollWorkspaceToTop();
+                    setTimeout(() => this.scrollWorkspaceToTop(), 50);
+                    setTimeout(() => this.scrollWorkspaceToTop(), 200);
+                });
+            });
         },
         async openPlanner(c) {
             this.editorOpen = false;
+            // Leave list scroll behind immediately so planner never opens mid-page.
+            this.scrollWorkspaceToTop();
             this.loading.isActive = true;
             try {
                 const res = await axios.post(`admin/campaigns/${c.id}/plan-adsets`, { reset: false });
@@ -3526,18 +3582,20 @@ export default {
                     alertService.error(d.message || res.data?.message || 'Could not plan ad sets');
                     return;
                 }
-                await this.loadCampaigns();
+                await this.loadCampaigns(true);
                 const fresh = (this.campaigns || []).find((x) => x.id === c.id) || c;
                 this.plannerCampaign = fresh;
                 this.plannerOpen = true;
-                this.$nextTick(() => {
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                });
+                this.loading.isActive = false;
+                this.scheduleScrollWorkspaceToTop();
                 if (d.message) alertService.success(d.message);
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
             } finally {
                 this.loading.isActive = false;
+                if (this.plannerOpen) {
+                    this.scheduleScrollWorkspaceToTop();
+                }
             }
         },
         async rebuildPlanner(reset) {
