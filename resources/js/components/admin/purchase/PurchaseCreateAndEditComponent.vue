@@ -16,12 +16,12 @@
             </div>
 
             <div class="po-grid">
-                <section class="po-card po-card--details">
+                <section class="po-card po-card--details" :class="{ 'is-open': openSelect === 'status' || openSelect === 'supplier' }">
                     <div class="po-card__head">
                         <h2 class="po-card__title">{{ $t('label.purchase_details') }}</h2>
                     </div>
                     <div class="po-card__body">
-                        <div class="row">
+                        <div class="row po-details-row">
                             <div class="form-col-12 sm:form-col-6 lg:form-col-3 po-field-overflow">
                                 <label class="db-field-title required">{{ $t('label.date') }}</label>
                                 <Datepicker
@@ -46,7 +46,10 @@
                                 <input name="reference_no" v-model="props.form.reference_no" type="text" class="db-field-control" />
                                 <small class="db-field-alert" v-if="errors.reference_no">{{ errors.reference_no[0] }}</small>
                             </div>
-                            <div class="form-col-12 sm:form-col-6 lg:form-col-3 po-field-overflow">
+                            <div
+                                class="form-col-12 sm:form-col-6 lg:form-col-3 po-field-overflow"
+                                :class="{ 'is-select-open': openSelect === 'status' }"
+                            >
                                 <label class="db-field-title required">{{ $t('label.status') }}</label>
                                 <vue-select
                                     v-model="props.form.status"
@@ -57,8 +60,11 @@
                                     :closeOnSelect="true"
                                     :searchable="true"
                                     :clearOnClose="true"
+                                    :max-height="240"
                                     placeholder="--"
                                     search-placeholder="--"
+                                    @opened="openSelect = 'status'"
+                                    @closed="closeSelect('status')"
                                 />
                                 <small class="db-field-alert" v-if="errors.status">{{ errors.status[0] }}</small>
                             </div>
@@ -75,7 +81,10 @@
                                 />
                                 <small class="db-field-alert" v-if="errors.file">{{ errors.file[0] }}</small>
                             </div>
-                            <div class="form-col-12 lg:form-col-8 po-field-overflow">
+                            <div
+                                class="form-col-12 lg:form-col-8 po-field-overflow"
+                                :class="{ 'is-select-open': openSelect === 'supplier' }"
+                            >
                                 <label class="db-field-title required">{{ $t('label.supplier') }}</label>
                                 <div class="po-supplier">
                                     <vue-select
@@ -87,8 +96,11 @@
                                         :closeOnSelect="true"
                                         :searchable="true"
                                         :clearOnClose="true"
+                                        :max-height="280"
                                         placeholder="--"
                                         search-placeholder="--"
+                                        @opened="openSelect = 'supplier'"
+                                        @closed="closeSelect('supplier')"
                                     />
                                     <button
                                         type="button"
@@ -105,13 +117,13 @@
                     </div>
                 </section>
 
-                <section class="po-card po-card--picker" :class="{ 'is-open': productSelectOpen }">
+                <section class="po-card po-card--picker" :class="{ 'is-open': openSelect === 'product' }">
                     <div class="po-card__head">
                         <h2 class="po-card__title">{{ $t('label.add_products') }}</h2>
                         <p class="po-card__hint">{{ $t('message.selection_message') }}</p>
                     </div>
                     <div class="po-card__body">
-                        <div class="po-product-pick">
+                        <div class="po-product-pick" :class="{ 'is-select-open': openSelect === 'product' }">
                             <i class="lab lab-line-qrcode po-product-pick__icon" aria-hidden="true"></i>
                             <vue-select
                                 class="db-field-control f-b-custom-select po-product-pick__select"
@@ -122,12 +134,12 @@
                                 :closeOnSelect="true"
                                 :searchable="true"
                                 :clearOnClose="true"
-                                :max-height="360"
+                                :max-height="320"
                                 open-direction="bottom"
                                 :placeholder="products.length ? $t('label.select_one') : $t('message.purchase_no_catalog_products')"
                                 search-placeholder="--"
-                                @opened="productSelectOpen = true"
-                                @closed="productSelectOpen = false"
+                                @opened="openSelect = 'product'"
+                                @closed="closeSelect('product')"
                                 @update:modelValue="selectProduct($event)"
                             >
                                 <template #dropdown-item="{ option }">
@@ -159,7 +171,7 @@
                         <span class="po-chip" v-if="datatable.length">{{ datatable.length }} {{ $t('label.items') }}</span>
                     </div>
                     <div class="po-card__body !pt-0 !px-0">
-                        <div class="db-table-responsive">
+                        <div class="db-table-responsive po-table-scroll">
                             <table class="db-table po-table">
                                 <thead class="db-table-head border-t-0">
                                     <tr class="db-table-head-tr">
@@ -359,7 +371,7 @@ export default {
                 mode: 'add'
             },
             dataTableIndex: null,
-            productSelectOpen: false,
+            openSelect: null,
             defaultProductImage: (ENV.API_URL || '') + '/images/default/product/thumb.png',
         }
     },
@@ -407,6 +419,11 @@ export default {
     methods: {
         permissionChecker(e) {
             return appService.permissionChecker(e);
+        },
+        closeSelect(name) {
+            if (this.openSelect === name) {
+                this.openSelect = null;
+            }
         },
         openSupplierModal() {
             this.$refs.supplierModal?.open?.();
@@ -769,15 +786,19 @@ export default {
 }
 
 .po-card--details {
-    z-index: 2;
+    z-index: 5;
+}
+
+.po-card--details.is-open {
+    z-index: 90;
 }
 
 .po-card--picker {
-    z-index: 40;
+    z-index: 4;
 }
 
 .po-card--picker.is-open {
-    z-index: 80;
+    z-index: 90;
 }
 
 .po-card--table,
@@ -785,10 +806,39 @@ export default {
     z-index: 1;
 }
 
+.po-details-row {
+    position: relative;
+    overflow: visible;
+    z-index: 1;
+}
+
 .po-field-overflow {
     position: relative;
     z-index: 2;
     overflow: visible;
+}
+
+.po-field-overflow.is-select-open {
+    z-index: 100;
+}
+
+.po-card :deep(.vue-select) {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    overflow: visible;
+}
+
+.po-card :deep(.vue-dropdown),
+.po-card :deep([role="listbox"]) {
+    z-index: 200 !important;
+    position: absolute !important;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.75rem;
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
 }
 
 .po-card__head {
@@ -839,8 +889,13 @@ export default {
 
 .po-product-pick {
     position: relative;
-    z-index: 50;
+    z-index: 5;
     max-width: 42rem;
+    width: 100%;
+}
+
+.po-product-pick.is-select-open {
+    z-index: 100;
 }
 
 .po-product-pick__icon {
@@ -865,14 +920,31 @@ export default {
     font-weight: 600;
 }
 
+.po-product-pick :deep(.vue-dropdown),
 .po-product-pick :deep([role="listbox"]) {
-    z-index: 100 !important;
+    z-index: 220 !important;
     min-width: 100%;
     max-width: min(42rem, 92vw);
+    width: 100%;
+}
+
+.po-table-scroll {
+    max-height: min(28rem, 58vh);
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.po-table-scroll .po-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     background: #fff;
-    border: 1px solid #e5e7eb;
-    border-radius: 0.75rem;
-    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
+}
+
+.po-table-scroll .po-totals th {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
 }
 
 .po-option {
@@ -975,8 +1047,13 @@ export default {
         max-width: 100%;
     }
 
+    .po-product-pick :deep(.vue-dropdown),
     .po-product-pick :deep([role="listbox"]) {
         max-width: 100%;
+    }
+
+    .po-table-scroll {
+        max-height: min(22rem, 52vh);
     }
 }
 </style>

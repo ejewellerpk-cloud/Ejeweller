@@ -310,32 +310,30 @@
                                     />
                                 </div>
 
-                                <div class="ch-product-grid ch-product-grid--editor" v-if="productResults.length">
+                                <div class="ch-product-list ch-product-list--editor" v-if="productResults.length">
                                     <button
                                         v-for="p in productResults"
                                         :key="'pick-' + p.id"
                                         type="button"
-                                        class="ch-product-tile"
+                                        class="ch-product-row"
                                         :class="{ 'is-selected': isProductSelected(p.id) }"
                                         @click="toggleProduct(p)"
                                     >
-                                        <div class="ch-product-tile__media">
+                                        <div class="ch-product-row__media">
                                             <img :src="p.thumb || p.cover" :alt="p.name" />
-                                            <span v-if="(p.videos || []).length" class="ch-product-tile__badge">Video</span>
-                                            <span v-if="p.meta_sync?.sync_status" class="ch-product-tile__sync" :class="'is-' + p.meta_sync.sync_status">
-                                                {{ p.meta_sync.sync_status }}
-                                            </span>
-                                            <span v-if="isProductSelected(p.id)" class="ch-product-tile__check">
-                                                <i class="fa-solid fa-check"></i>
-                                            </span>
                                         </div>
-                                        <div class="ch-product-tile__body">
-                                            <strong class="truncate">{{ p.name }}</strong>
-                                            <span>
+                                        <div class="ch-product-row__body min-w-0">
+                                            <strong class="truncate block">{{ p.name }}</strong>
+                                            <span class="ch-product-row__meta">
                                                 <template v-if="p.sale_price">{{ formatMoney(p.sale_price) }} · </template>
                                                 {{ formatMoney(p.selling_price) }}
+                                                <template v-if="(p.videos || []).length"> · Video</template>
+                                                <template v-if="p.meta_sync?.sync_status"> · {{ p.meta_sync.sync_status }}</template>
                                             </span>
                                         </div>
+                                        <span v-if="isProductSelected(p.id)" class="ch-product-row__check" aria-hidden="true">
+                                            <i class="fa-solid fa-check"></i>
+                                        </span>
                                     </button>
                                 </div>
                                 <p v-else-if="productSearchLoading" class="ch-panel__hint">Loading products…</p>
@@ -5959,22 +5957,82 @@ export default {
 
 .ch-form-section--products {
     min-height: 100%;
+    width: 100%;
+    max-width: min(28rem, 100%);
 }
 
-.ch-product-grid--editor {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+.ch-product-list--editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    width: 100%;
+    max-width: 28rem;
+    max-height: min(24rem, 42vh);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 0.15rem;
 }
 
-@media (min-width: 640px) {
-    .ch-product-grid--editor { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ch-product-row {
+    display: grid;
+    grid-template-columns: 3rem minmax(0, 1fr) auto;
+    gap: 0.7rem;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+    border: 1px solid var(--ch-line);
+    border-radius: 12px;
+    background: #fff;
+    padding: 0.5rem 0.65rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-@media (min-width: 1100px) {
-    .ch-product-grid--editor { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ch-product-row.is-selected {
+    border-color: var(--ch-accent);
+    box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.18);
 }
 
-@media (min-width: 1400px) {
-    .ch-product-grid--editor { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ch-product-row__media {
+    width: 3rem;
+    height: 3rem;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--ch-soft);
+    flex-shrink: 0;
+}
+
+.ch-product-row__media img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.ch-product-row__body {
+    display: grid;
+    gap: 0.12rem;
+}
+
+.ch-product-row__body strong {
+    font-size: 0.84rem;
+    color: var(--ch-ink, #1c1917);
+}
+
+.ch-product-row__meta {
+    font-size: 0.74rem;
+    color: var(--ch-muted);
+}
+
+.ch-product-row__check {
+    width: 1.4rem;
+    height: 1.4rem;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    background: var(--ch-accent);
+    color: #fff;
+    font-size: 0.7rem;
+    flex-shrink: 0;
 }
 
 .ch-editor__foot {
@@ -6095,6 +6153,7 @@ export default {
     display: grid;
     gap: 0.55rem;
     margin-bottom: 0.85rem;
+    max-width: 28rem;
 }
 
 .ch-selected-product {
@@ -6120,6 +6179,10 @@ export default {
     margin-top: 0.15rem;
     font-size: 0.75rem;
     color: var(--ch-muted);
+}
+
+.ch-product-search {
+    max-width: 28rem;
 }
 
 .ch-product-search input {
