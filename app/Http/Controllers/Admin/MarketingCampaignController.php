@@ -754,8 +754,10 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
                             'abandon_rate' => 0,
                         ],
                         'steps' => [],
+                        'campaigns' => [],
                         'ads' => [],
                         'journeys' => [],
+                        'hub_campaigns' => [],
                         'message' => 'No active analytics site configured.',
                     ],
                 ]);

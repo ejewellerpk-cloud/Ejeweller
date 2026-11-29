@@ -1185,34 +1185,34 @@
                 </div>
             </section>
 
-            <!-- FUNNEL: Ad → Landing → Cart → Abandon → Order -->
+            <!-- FUNNEL: Ad → Landing → Cart → Abandon → Order (Hub ads only) -->
             <section v-show="!workspaceOpen && activeTab === 'funnel'" class="ch-panel">
                 <div class="ch-panel__head">
                     <div>
                         <h2 class="ch-panel__title">Ad journey funnel</h2>
                         <p class="ch-panel__hint">
-                            Track each tagged ad from landing → cart → abandon → order.
-                            Uses first-party analytics (UTM campaign / content). Visitor IDs are masked.
+                            Hub Meta ads only — campaign UTM + ad/content (product creative).
+                            Organic site / Facebook referrer traffic is excluded.
                         </p>
                     </div>
                 </div>
 
                 <div class="ch-funnel-filters">
                     <label class="ch-funnel-filters__field">
-                        <span>Campaign (utm)</span>
-                        <select v-model="funnelCampaignFilter" @change="loadFunnel">
-                            <option value="">All campaigns</option>
+                        <span>Campaign</span>
+                        <select v-model="funnelCampaignFilter" @change="onFunnelCampaignChange">
+                            <option value="">All Hub campaigns</option>
                             <option
                                 v-for="opt in funnelCampaignOptions"
-                                :key="'fc-' + opt"
-                                :value="opt"
+                                :key="'fc-' + opt.value"
+                                :value="opt.value"
                             >
-                                {{ opt }}
+                                {{ opt.label }}
                             </option>
                         </select>
                     </label>
                     <label class="ch-funnel-filters__field">
-                        <span>Ad / content</span>
+                        <span>Ad / creative</span>
                         <select v-model="funnelContentFilter" @change="loadFunnel">
                             <option value="">All ads</option>
                             <option
@@ -1239,6 +1239,10 @@
                     <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="loadFunnel">
                         <i class="fa-solid fa-rotate"></i>
                         <span>Refresh</span>
+                    </button>
+                    <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="resetFunnelAll">
+                        <i class="fa-solid fa-rotate-left"></i>
+                        <span>All Reset</span>
                     </button>
                 </div>
 
@@ -1287,10 +1291,59 @@
 
                 <p v-if="funnel.message" class="ch-panel__hint" style="margin-top:0.75rem">{{ funnel.message }}</p>
 
-                <div class="ch-split" style="margin-top:1rem">
+                <div class="ch-funnel-report" style="margin-top:1rem">
                     <div class="ch-block">
+                        <h2 class="ch-panel__title">By campaign</h2>
+                        <p class="ch-panel__hint">Hub campaigns only · click a row to drill into its ads.</p>
+                        <div class="ch-table-wrap">
+                            <table class="ch-table">
+                                <thead>
+                                    <tr>
+                                        <th>Campaign</th>
+                                        <th class="text-right">Ads</th>
+                                        <th class="text-right">Land</th>
+                                        <th class="text-right hidden sm:table-cell">Cart</th>
+                                        <th class="text-right">Abandon</th>
+                                        <th class="text-right">Order</th>
+                                        <th class="text-right hidden md:table-cell">Conv</th>
+                                        <th class="text-right hidden lg:table-cell">Revenue</th>
+                                    </tr>
+                                </thead>
+                                <tbody v-if="(funnel.campaigns || []).length">
+                                    <tr
+                                        v-for="(row, i) in funnel.campaigns"
+                                        :key="'fcamp-' + i"
+                                        class="ch-funnel-ad-row"
+                                        @click="filterFunnelToCampaign(row)"
+                                        :title="'Filter to ' + (row.label || row.campaign)"
+                                    >
+                                        <td>
+                                            <div class="ch-funnel-ad-name">{{ row.label || row.campaign }}</div>
+                                            <div class="ch-funnel-ad-meta">{{ row.campaign }}</div>
+                                        </td>
+                                        <td class="text-right tabular-nums">{{ row.ad_count ?? (row.ads || []).length }}</td>
+                                        <td class="text-right tabular-nums">{{ row.landed }}</td>
+                                        <td class="text-right tabular-nums hidden sm:table-cell">{{ row.carted }}</td>
+                                        <td class="text-right tabular-nums">{{ row.abandoned }}</td>
+                                        <td class="text-right tabular-nums font-semibold">{{ row.ordered }}</td>
+                                        <td class="text-right tabular-nums hidden md:table-cell">{{ row.conv_land_to_order }}%</td>
+                                        <td class="text-right tabular-nums hidden lg:table-cell">{{ formatMoney(row.revenue) }}</td>
+                                    </tr>
+                                </tbody>
+                                <tbody v-else>
+                                    <tr>
+                                        <td colspan="8" class="ch-empty-cell">
+                                            No Hub campaign sessions in this range.
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="ch-block" style="margin-top:1rem">
                         <h2 class="ch-panel__title">By ad / creative</h2>
-                        <p class="ch-panel__hint">Grouped by UTM campaign + content (ad tag).</p>
+                        <p class="ch-panel__hint">utm_campaign + utm_content (product creative on the ad).</p>
                         <div class="ch-table-wrap">
                             <table class="ch-table">
                                 <thead>
@@ -1315,7 +1368,7 @@
                                         <td>
                                             <div class="ch-funnel-ad-name">{{ row.ad_label }}</div>
                                             <div class="ch-funnel-ad-meta">
-                                                {{ row.source }} · {{ row.campaign }}
+                                                {{ row.campaign_name || row.campaign }} · {{ row.content }}
                                             </div>
                                         </td>
                                         <td class="text-right tabular-nums">{{ row.landed }}</td>
@@ -1329,7 +1382,7 @@
                                 <tbody v-else>
                                     <tr>
                                         <td colspan="7" class="ch-empty-cell">
-                                            No ad-tagged sessions yet. Ensure ads use campaign UTM links.
+                                            No Hub ad creatives in this range. Push ads with UTM links, then refresh.
                                         </td>
                                     </tr>
                                 </tbody>
@@ -1337,10 +1390,10 @@
                         </div>
                     </div>
 
-                    <div class="ch-block">
+                    <div class="ch-block" style="margin-top:1rem">
                         <h2 class="ch-panel__title">Recent visitor journeys</h2>
                         <p class="ch-panel__hint">
-                            Path per session · IDs masked for privacy
+                            Hub ad sessions only · IDs masked
                             <template v-if="funnelStageFilter !== 'all'"> · stage: {{ funnelStageFilter }}</template>
                         </p>
                         <div class="ch-table-wrap">
@@ -1384,7 +1437,7 @@
                                 </tbody>
                                 <tbody v-else>
                                     <tr>
-                                        <td colspan="5" class="ch-empty-cell">No journeys match this filter.</td>
+                                        <td colspan="5" class="ch-empty-cell">No Hub ad journeys match this filter.</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -1894,8 +1947,10 @@ export default {
             funnel: {
                 kpis: {},
                 steps: [],
+                campaigns: [],
                 ads: [],
                 journeys: [],
+                hub_campaigns: [],
                 message: null,
                 filters: { campaign: null, content: null },
             },
@@ -2073,14 +2128,23 @@ export default {
             return this.plannerAdsets.filter((a) => !!a.external_adset_id);
         },
         funnelCampaignOptions() {
-            const set = new Set();
-            (this.funnel.ads || []).forEach((r) => {
-                if (r.campaign && r.campaign !== '(none)') set.add(r.campaign);
+            const map = new Map();
+            (this.funnel.hub_campaigns || []).forEach((c) => {
+                if (c.utm_campaign) map.set(c.utm_campaign, c.name || c.utm_campaign);
+            });
+            (this.funnel.campaigns || []).forEach((r) => {
+                if (r.campaign && r.campaign !== '(none)' && !map.has(r.campaign)) {
+                    map.set(r.campaign, r.campaign_name || r.label || r.campaign);
+                }
             });
             (this.campaigns || []).forEach((c) => {
-                if (c.utm_campaign) set.add(c.utm_campaign);
+                if (c.utm_campaign && !map.has(c.utm_campaign)) {
+                    map.set(c.utm_campaign, c.name || c.utm_campaign);
+                }
             });
-            return [...set].sort();
+            return [...map.entries()]
+                .map(([value, label]) => ({ value, label: label === value ? value : `${label} (${value})` }))
+                .sort((a, b) => a.label.localeCompare(b.label));
         },
         funnelContentOptions() {
             const set = new Set();
@@ -2618,8 +2682,10 @@ export default {
                 this.funnel = res.data?.data || {
                     kpis: {},
                     steps: [],
+                    campaigns: [],
                     ads: [],
                     journeys: [],
+                    hub_campaigns: [],
                     message: null,
                 };
             } catch (e) {
@@ -2627,6 +2693,28 @@ export default {
             } finally {
                 this.loading.isActive = false;
             }
+        },
+        onFunnelCampaignChange() {
+            this.funnelContentFilter = '';
+            this.loadFunnel();
+        },
+        resetFunnelAll() {
+            const to = new Date();
+            const from = new Date();
+            from.setDate(from.getDate() - 29);
+            this.from = from.toISOString().slice(0, 10);
+            this.to = to.toISOString().slice(0, 10);
+            this.funnelCampaignFilter = '';
+            this.funnelContentFilter = '';
+            this.funnelStageFilter = 'all';
+            this.loadFunnel();
+        },
+        filterFunnelToCampaign(row) {
+            if (!row) return;
+            this.funnelCampaignFilter = row.campaign && row.campaign !== '(none)' ? row.campaign : '';
+            this.funnelContentFilter = '';
+            this.funnelStageFilter = 'all';
+            this.loadFunnel();
         },
         filterFunnelToAd(row) {
             if (!row) return;
