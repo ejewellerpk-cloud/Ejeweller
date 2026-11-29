@@ -8,6 +8,7 @@ use App\Analytics\Models\AnalyticsSession;
 use App\Analytics\Models\AnalyticsVisitor;
 use App\Analytics\Repositories\EloquentAnalyticsEventRepository;
 use App\Models\Product;
+use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -160,5 +161,76 @@ class AnalyticsDashboardService
         }
 
         return $counts;
+    }
+
+    /**
+     * Recent add_to_cart events with product + customer identity when available.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function recentAddToCarts(int $siteId, int $limit = 25): array
+    {
+        $events = AnalyticsEvent::query()
+            ->where('site_id', $siteId)
+            ->where('event_name', 'add_to_cart')
+            ->orderByDesc('occurred_at')
+            ->limit(max(1, min(100, $limit)))
+            ->get([
+                'id', 'occurred_at', 'product_id', 'product_sku', 'visitor_id',
+                'session_id', 'properties', 'page_url',
+            ]);
+
+        if ($events->isEmpty()) {
+            return [];
+        }
+
+        $productIds = $events->pluck('product_id')->filter()->unique()->values()->all();
+        $visitorIds = $events->pluck('visitor_id')->filter()->unique()->values()->all();
+
+        $productNames = $productIds !== []
+            ? Product::query()->whereIn('id', $productIds)->pluck('name', 'id')
+            : collect();
+
+        $visitors = $visitorIds !== []
+            ? AnalyticsVisitor::query()->whereIn('id', $visitorIds)->get(['id', 'visitor_uuid', 'user_id'])->keyBy('id')
+            : collect();
+
+        $userIds = $visitors->pluck('user_id')->filter()->unique()->values()->all();
+        $users = $userIds !== []
+            ? User::query()->whereIn('id', $userIds)->get(['id', 'name', 'email', 'phone'])->keyBy('id')
+            : collect();
+
+        return $events->map(function (AnalyticsEvent $event) use ($productNames, $visitors, $users) {
+            $props = is_array($event->properties)
+                ? $event->properties
+                : (json_decode((string) ($event->properties ?? '{}'), true) ?: []);
+
+            $productId = (int) ($event->product_id ?: ($props['product_id'] ?? 0));
+            $visitor = $event->visitor_id ? $visitors->get($event->visitor_id) : null;
+            $userId = $visitor?->user_id ? (int) $visitor->user_id : null;
+            $user = $userId ? $users->get($userId) : null;
+
+            $visitorUuid = (string) ($visitor?->visitor_uuid ?? '');
+            $guestLabel = $visitorUuid !== ''
+                ? ('Guest '.substr($visitorUuid, 0, 8))
+                : 'Guest';
+
+            return [
+                'id' => $event->id,
+                'occurred_at' => $event->occurred_at?->toIso8601String(),
+                'product_id' => $productId ?: null,
+                'product_name' => $productId ? ($productNames[$productId] ?? null) : null,
+                'product_sku' => $event->product_sku ?: ($props['product_sku'] ?? null),
+                'quantity' => (int) ($props['quantity'] ?? 1),
+                'user_id' => $userId,
+                'customer_name' => $user?->name,
+                'customer_email' => $user?->email,
+                'customer_phone' => $user?->phone,
+                'customer_label' => $user?->name ?: $guestLabel,
+                'is_guest' => !$user,
+                'visitor_id' => $event->visitor_id,
+                'page_url' => $event->page_url,
+            ];
+        })->values()->all();
     }
 }

@@ -144,6 +144,17 @@ class IntelligenceDashboardController extends AdminController
         ]);
     }
 
+    public function cartAdds(Request $request): JsonResponse
+    {
+        $site = $this->resolveSite($request);
+        $limit = (int) $request->input('limit', 25);
+
+        return response()->json([
+            'success' => true,
+            'data' => $this->dashboard->recentAddToCarts($site->id, $limit),
+        ]);
+    }
+
     public function dailySeries(Request $request): JsonResponse
     {
         $site = $this->resolveSite($request);

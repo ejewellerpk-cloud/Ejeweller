@@ -255,6 +255,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::get('/funnel', [IntelligenceDashboardController::class, 'funnel']);
         Route::get('/sources', [IntelligenceDashboardController::class, 'sources']);
         Route::get('/products', [IntelligenceDashboardController::class, 'products']);
+        Route::get('/cart-adds', [IntelligenceDashboardController::class, 'cartAdds']);
         Route::get('/products/catalog', [IntelligenceProductController::class, 'catalog']);
         Route::get('/products/{productId}/insights', [IntelligenceProductController::class, 'show'])->where('productId', '[0-9]+');
         Route::get('/export', [IntelligenceCommerceController::class, 'exportReport']);
