@@ -219,22 +219,62 @@ class IntelligenceCommerceController extends AdminController
             $limit = min(50, max(5, (int) $request->input('limit', 20)));
 
             $orders = Order::query()
+                ->with([
+                    'user:id,name,email,phone',
+                    'shippingAddress',
+                    'orderProducts.product:id,name,sku',
+                ])
                 ->where('active', Ask::YES)
                 ->orderByDesc('order_datetime')
                 ->limit($limit)
-                ->get(['id', 'order_serial_no', 'total', 'order_datetime', 'status', 'payment_status']);
+                ->get();
 
             return response()->json([
                 'success' => true,
-                'data' => $orders->map(fn (Order $o) => [
-                    'id' => $o->id,
-                    'serial' => $o->order_serial_no,
-                    'total' => (float) $o->total,
-                    'status' => $o->status,
-                    'payment_status' => $o->payment_status,
-                    'placed_at' => $o->order_datetime?->toIso8601String(),
-                    'label' => '#' . $o->order_serial_no . ' — ' . number_format((float) $o->total, 2),
-                ])->values(),
+                'data' => $orders->map(function (Order $o) {
+                    $time = \App\Analytics\Support\AnalyticsTime::payload($o->order_datetime);
+                    $shipping = $o->shippingAddress;
+                    $products = ($o->orderProducts ?? collect())->map(function ($line) {
+                        return [
+                            'product_id' => $line->product_id,
+                            'name' => $line->product?->name ?: ('Product #'.($line->product_id ?? '')),
+                            'sku' => $line->product?->sku,
+                            'quantity' => (int) ($line->quantity ?? 1),
+                        ];
+                    })->values()->all();
+
+                    $productLabel = collect($products)
+                        ->map(fn ($p) => ($p['name'] ?? 'Product').((($p['quantity'] ?? 1) > 1) ? ' ×'.$p['quantity'] : ''))
+                        ->take(3)
+                        ->implode(', ');
+                    if (count($products) > 3) {
+                        $productLabel .= ' +'.(count($products) - 3).' more';
+                    }
+
+                    $customerName = $o->user?->name ?: ($shipping?->full_name ?: 'Guest');
+                    $customerEmail = $o->user?->email ?: ($shipping?->email ?: null);
+
+                    return [
+                        'id' => $o->id,
+                        'serial' => $o->order_serial_no,
+                        'total' => (float) $o->total,
+                        'status' => $o->status,
+                        'payment_status' => $o->payment_status,
+                        'placed_at' => $time['at'],
+                        'time_local' => $time['local'],
+                        'timezone' => $time['timezone'],
+                        'label' => '#'.$o->order_serial_no.' — '.number_format((float) $o->total, 2),
+                        'customer_name' => $customerName,
+                        'customer_email' => $customerEmail,
+                        'customer_phone' => $o->user?->phone ?: ($shipping?->phone ?: null),
+                        'customer_label' => $customerName,
+                        'products' => $products,
+                        'products_label' => $productLabel !== '' ? $productLabel : '—',
+                        'country' => $shipping?->country ?: $shipping?->country_code,
+                        'city' => $shipping?->city,
+                        'user_id' => $o->user_id,
+                    ];
+                })->values(),
             ]);
         } catch (\Throwable $e) {
             return $this->fail($e);

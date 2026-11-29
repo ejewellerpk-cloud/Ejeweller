@@ -169,21 +169,24 @@ class AnalyticsEventProcessingService
     private function syncDevice(int $sessionId, array $context): void
     {
         $ua = (string) ($context['user_agent'] ?? '');
+        $existing = AnalyticsDevice::query()->where('session_id', $sessionId)->first();
         AnalyticsDevice::query()->updateOrCreate(
             ['session_id' => $sessionId],
             [
-                'ip_hash' => isset($context['ip']) ? hash('sha256', (string) $context['ip']) : null,
-                'country' => $context['country'] ?? null,
-                'city' => $context['city'] ?? null,
-                'timezone' => $context['timezone'] ?? null,
-                'browser' => $context['browser'] ?? null,
-                'browser_version' => $context['browser_version'] ?? null,
-                'os' => $context['os'] ?? null,
-                'device_type' => $context['device_type'] ?? 'desktop',
-                'screen' => $context['screen'] ?? null,
-                'language' => $context['language'] ?? null,
-                'network_type' => $context['network_type'] ?? null,
-                'user_agent' => Str::limit($ua, 512, ''),
+                'ip_hash' => isset($context['ip'])
+                    ? hash('sha256', (string) $context['ip'])
+                    : $existing?->ip_hash,
+                'country' => $context['country'] ?? $existing?->country,
+                'city' => $context['city'] ?? $existing?->city,
+                'timezone' => $context['timezone'] ?? $existing?->timezone,
+                'browser' => $context['browser'] ?? $existing?->browser,
+                'browser_version' => $context['browser_version'] ?? $existing?->browser_version,
+                'os' => $context['os'] ?? $existing?->os,
+                'device_type' => $context['device_type'] ?? $existing?->device_type ?? 'desktop',
+                'screen' => $context['screen'] ?? $existing?->screen,
+                'language' => $context['language'] ?? $existing?->language,
+                'network_type' => $context['network_type'] ?? $existing?->network_type,
+                'user_agent' => Str::limit($ua !== '' ? $ua : (string) ($existing?->user_agent ?? ''), 512, ''),
             ]
         );
     }

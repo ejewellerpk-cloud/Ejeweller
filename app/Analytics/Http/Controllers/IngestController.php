@@ -4,6 +4,7 @@ namespace App\Analytics\Http\Controllers;
 
 use App\Analytics\Http\Requests\AnalyticsIngestRequest;
 use App\Analytics\Services\AnalyticsIngestionService;
+use App\Analytics\Support\AnalyticsGeoResolver;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Log;
@@ -24,17 +25,7 @@ class IngestController extends Controller
             $site = $request->attributes->get('analytics_site');
             $body = $request->validated();
             $context = is_array($body['context'] ?? null) ? $body['context'] : [];
-            $body['context'] = array_merge($context, [
-                'ip' => $request->ip(),
-                'country' => $context['country']
-                    ?? $request->header('CF-IPCountry')
-                    ?? $request->header('X-AppEngine-Country')
-                    ?? $request->header('X-Country-Code'),
-                'city' => $context['city']
-                    ?? $request->header('CF-IPCity')
-                    ?? $request->header('X-AppEngine-City')
-                    ?? $request->header('X-City'),
-            ]);
+            $body['context'] = array_merge($context, AnalyticsGeoResolver::enrich($context, $request));
 
             $result = $this->ingestion->accept(
                 $site,

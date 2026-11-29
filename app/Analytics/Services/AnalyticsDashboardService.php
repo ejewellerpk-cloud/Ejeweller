@@ -3,10 +3,12 @@
 namespace App\Analytics\Services;
 
 use App\Analytics\Models\AnalyticsDailyMetric;
+use App\Analytics\Models\AnalyticsDevice;
 use App\Analytics\Models\AnalyticsEvent;
 use App\Analytics\Models\AnalyticsSession;
 use App\Analytics\Models\AnalyticsVisitor;
 use App\Analytics\Repositories\EloquentAnalyticsEventRepository;
+use App\Analytics\Support\AnalyticsTime;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -195,12 +197,17 @@ class AnalyticsDashboardService
             ? AnalyticsVisitor::query()->whereIn('id', $visitorIds)->get(['id', 'visitor_uuid', 'user_id'])->keyBy('id')
             : collect();
 
+        $sessionIds = $events->pluck('session_id')->filter()->unique()->values()->all();
+        $devices = $sessionIds !== []
+            ? AnalyticsDevice::query()->whereIn('session_id', $sessionIds)->get(['session_id', 'country', 'city'])->keyBy('session_id')
+            : collect();
+
         $userIds = $visitors->pluck('user_id')->filter()->unique()->values()->all();
         $users = $userIds !== []
             ? User::query()->whereIn('id', $userIds)->get(['id', 'name', 'email', 'phone'])->keyBy('id')
             : collect();
 
-        return $events->map(function (AnalyticsEvent $event) use ($productNames, $visitors, $users) {
+        return $events->map(function (AnalyticsEvent $event) use ($productNames, $visitors, $users, $devices) {
             $props = is_array($event->properties)
                 ? $event->properties
                 : (json_decode((string) ($event->properties ?? '{}'), true) ?: []);
@@ -209,6 +216,8 @@ class AnalyticsDashboardService
             $visitor = $event->visitor_id ? $visitors->get($event->visitor_id) : null;
             $userId = $visitor?->user_id ? (int) $visitor->user_id : null;
             $user = $userId ? $users->get($userId) : null;
+            $device = $event->session_id ? $devices->get($event->session_id) : null;
+            $time = AnalyticsTime::payload($event->occurred_at);
 
             $visitorUuid = (string) ($visitor?->visitor_uuid ?? '');
             $guestLabel = $visitorUuid !== ''
@@ -217,7 +226,9 @@ class AnalyticsDashboardService
 
             return [
                 'id' => $event->id,
-                'occurred_at' => $event->occurred_at?->toIso8601String(),
+                'occurred_at' => $time['at'],
+                'time_local' => $time['local'],
+                'timezone' => $time['timezone'],
                 'product_id' => $productId ?: null,
                 'product_name' => $productId ? ($productNames[$productId] ?? null) : null,
                 'product_sku' => $event->product_sku ?: ($props['product_sku'] ?? null),
@@ -229,6 +240,8 @@ class AnalyticsDashboardService
                 'customer_label' => $user?->name ?: $guestLabel,
                 'is_guest' => !$user,
                 'visitor_id' => $event->visitor_id,
+                'country' => $device?->country,
+                'city' => $device?->city,
                 'page_url' => $event->page_url,
             ];
         })->values()->all();

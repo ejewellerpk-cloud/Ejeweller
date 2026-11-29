@@ -4,6 +4,7 @@ namespace App\Analytics\Services;
 
 use App\Analytics\Support\AnalyticsPathFilter;
 use App\Analytics\Support\AnalyticsRedis;
+use App\Analytics\Support\AnalyticsTime;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Redis;
@@ -35,18 +36,20 @@ class AnalyticsRealtimeService
             return;
         }
 
-        $payload = [
-            'session_uuid' => $sessionUuid,
-            'country' => $this->cleanGeo($meta['country'] ?? null, 8),
-            'city' => $this->cleanGeo($meta['city'] ?? null, 128),
-            'path' => $path !== '' ? $path : '/',
-            'ts' => now()->timestamp,
-        ];
+        $country = $this->cleanGeo($meta['country'] ?? null, 8);
+        $city = $this->cleanGeo($meta['city'] ?? null, 128);
 
         if (!AnalyticsRedis::available()) {
             $key = $this->cacheKey($siteId, 'active');
             $active = Cache::get($key, []);
-            $active[$sessionUuid] = $payload;
+            $prev = is_array($active[$sessionUuid] ?? null) ? $active[$sessionUuid] : [];
+            $active[$sessionUuid] = [
+                'session_uuid' => $sessionUuid,
+                'country' => $country ?: ($prev['country'] ?? null),
+                'city' => $city ?: ($prev['city'] ?? null),
+                'path' => $path !== '' ? $path : '/',
+                'ts' => now()->timestamp,
+            ];
             Cache::put($key, $active, now()->addMinutes(10));
 
             return;
@@ -55,6 +58,15 @@ class AnalyticsRealtimeService
         $key = $this->prefix($siteId) . ':active';
         $metaKey = $this->prefix($siteId) . ':active_meta';
         $window = config('analytics.realtime.active_window_seconds', 300);
+        $prevRaw = Redis::hget($metaKey, $sessionUuid);
+        $prev = is_string($prevRaw) ? (json_decode($prevRaw, true) ?: []) : [];
+        $payload = [
+            'session_uuid' => $sessionUuid,
+            'country' => $country ?: ($prev['country'] ?? null),
+            'city' => $city ?: ($prev['city'] ?? null),
+            'path' => $path !== '' ? $path : '/',
+            'ts' => now()->timestamp,
+        ];
         Redis::zadd($key, now()->timestamp, $sessionUuid);
         Redis::hset($metaKey, $sessionUuid, json_encode($payload));
         Redis::expire($key, $window + 60);
@@ -249,14 +261,19 @@ class AnalyticsRealtimeService
 
     private function normalizeLiveRow(array $meta, string $sessionUuid): array
     {
+        $seen = isset($meta['ts'])
+            ? Carbon::createFromTimestamp((int) $meta['ts'], 'UTC')
+            : now();
+        $time = AnalyticsTime::payload($seen);
+
         return [
             'session_uuid' => (string) ($meta['session_uuid'] ?? $sessionUuid),
             'country' => $this->cleanGeo($meta['country'] ?? null, 8),
             'city' => $this->cleanGeo($meta['city'] ?? null, 128),
             'path' => AnalyticsPathFilter::normalizePath($meta['path'] ?? '/') ?: '/',
-            'seen_at' => isset($meta['ts'])
-                ? Carbon::createFromTimestamp((int) $meta['ts'])->toIso8601String()
-                : now()->toIso8601String(),
+            'seen_at' => $time['at'],
+            'time_local' => $time['local'],
+            'timezone' => $time['timezone'],
         ];
     }
 
