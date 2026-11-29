@@ -632,19 +632,40 @@
                                                     — change images, then Update creatives on Meta
                                                 </template>
                                             </p>
+                                            <p
+                                                v-if="effectiveCreativeCount(a, p.id) > 1"
+                                                class="ch-plan-prod-images__hint"
+                                            >
+                                                Drag selected pics to set Meta order (1 = first ad / first carousel card)
+                                            </p>
                                             <div class="ch-plan-prod-images__grid">
                                                 <button
-                                                    v-for="img in productImageItems(p)"
+                                                    v-for="img in orderedProductImageItems(a, p)"
                                                     :key="'cimg-' + a.id + '-' + p.id + '-' + img.id"
                                                     type="button"
                                                     class="ch-plan-img"
                                                     :class="{
                                                         'is-selected': isCreativeImageSelected(a, p.id, img.id),
+                                                        'is-dragging': isCreativeDragSource(a.id, p.id, img.id),
+                                                        'is-drop-target': isCreativeDropTarget(a.id, p.id, img.id),
                                                     }"
-                                                    :title="isCreativeImageSelected(a, p.id, img.id) ? 'Selected for Meta' : 'Select for Meta'"
-                                                    @click="toggleCreativeImage(a, p.id, img.id)"
+                                                    :draggable="isCreativeImageSelected(a, p.id, img.id) && !(typeof img.id === 'string' && String(img.id).startsWith('url-'))"
+                                                    :title="creativeImageDragTitle(a, p.id, img.id)"
+                                                    @click="onCreativeImageClick(a, p.id, img.id)"
+                                                    @dragstart="onCreativeDragStart($event, a, p.id, img.id)"
+                                                    @dragover.prevent="onCreativeDragOver($event, a, p.id, img.id)"
+                                                    @dragenter.prevent="onCreativeDragEnter($event, a, p.id, img.id)"
+                                                    @drop.prevent="onCreativeDrop($event, a, p.id, img.id)"
+                                                    @dragend="onCreativeDragEnd"
                                                 >
-                                                    <img :src="img.url" :alt="p.name" />
+                                                    <img :src="img.url" :alt="p.name" draggable="false" />
+                                                    <span
+                                                        v-if="creativeImageOrder(a, p.id, img.id)"
+                                                        class="ch-plan-img__order"
+                                                        aria-hidden="true"
+                                                    >
+                                                        {{ creativeImageOrder(a, p.id, img.id) }}
+                                                    </span>
                                                     <span
                                                         v-if="isCreativeImageSelected(a, p.id, img.id)"
                                                         class="ch-plan-img__check"
@@ -1568,6 +1589,8 @@ export default {
             plannerOpen: false,
             plannerCampaign: null,
             plannerEditId: null,
+            creativeDrag: null,
+            creativeDragMoved: false,
             plannerEditForm: {
                 name: '',
                 daily_budget: 300,
@@ -3026,12 +3049,137 @@ export default {
         creativeImagesLabel(a) {
             const f = this.normalizeFormat(a?.targeting?.creative_format);
             if (f === 'carousel') {
-                return 'Ad images — select 2+ across products (carousel cards in 1 ad)';
+                return 'Ad images — select 2+ (drag to order carousel cards)';
             }
             if (f === 'one') {
                 return 'Ad images — select 1 (one picture → one ad per product)';
             }
-            return 'Ad images — select 1+ (each image → separate Meta ad)';
+            return 'Ad images — select 1+ (drag selected to set ad order)';
+        },
+        /** Gallery items with selected creatives first, in saved Meta order. */
+        orderedProductImageItems(adset, product) {
+            const items = this.productImageItems(product);
+            const order = this.effectiveImageIds(adset, product.id);
+            if (!order.length) return items;
+            const byId = new Map(
+                items
+                    .filter((img) => Number(img.id) > 0)
+                    .map((img) => [Number(img.id), img])
+            );
+            const selected = [];
+            const used = new Set();
+            for (const id of order) {
+                const img = byId.get(Number(id));
+                if (img && !used.has(Number(id))) {
+                    selected.push(img);
+                    used.add(Number(id));
+                }
+            }
+            const rest = items.filter((img) => !used.has(Number(img.id)));
+            return [...selected, ...rest];
+        },
+        creativeImageOrder(adset, productId, mediaId) {
+            if (typeof mediaId === 'string' && String(mediaId).startsWith('url-')) return 0;
+            const idx = this.effectiveImageIds(adset, productId).indexOf(Number(mediaId));
+            return idx >= 0 ? idx + 1 : 0;
+        },
+        creativeImageDragTitle(adset, productId, mediaId) {
+            const ord = this.creativeImageOrder(adset, productId, mediaId);
+            if (ord) {
+                return `Selected #${ord} — drag to change Meta order`;
+            }
+            return 'Select for Meta';
+        },
+        isCreativeDragSource(adsetId, productId, mediaId) {
+            const d = this.creativeDrag;
+            return !!(
+                d
+                && Number(d.adsetId) === Number(adsetId)
+                && Number(d.productId) === Number(productId)
+                && Number(d.mediaId) === Number(mediaId)
+            );
+        },
+        isCreativeDropTarget(adsetId, productId, mediaId) {
+            const d = this.creativeDrag;
+            return !!(
+                d
+                && d.overMediaId != null
+                && Number(d.adsetId) === Number(adsetId)
+                && Number(d.productId) === Number(productId)
+                && Number(d.overMediaId) === Number(mediaId)
+                && Number(d.mediaId) !== Number(mediaId)
+            );
+        },
+        onCreativeImageClick(adset, productId, mediaId) {
+            if (this.creativeDragMoved) {
+                this.creativeDragMoved = false;
+                return;
+            }
+            this.toggleCreativeImage(adset, productId, mediaId);
+        },
+        onCreativeDragStart(event, adset, productId, mediaId) {
+            if (!this.isCreativeImageSelected(adset, productId, mediaId)) {
+                event.preventDefault();
+                return;
+            }
+            this.creativeDragMoved = false;
+            this.creativeDrag = {
+                adsetId: adset.id,
+                productId,
+                mediaId: Number(mediaId),
+                overMediaId: null,
+            };
+            try {
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', String(mediaId));
+            } catch (_) { /* IE / restricted */ }
+        },
+        onCreativeDragEnter(event, adset, productId, mediaId) {
+            if (!this.creativeDrag) return;
+            if (Number(this.creativeDrag.adsetId) !== Number(adset.id)) return;
+            if (Number(this.creativeDrag.productId) !== Number(productId)) return;
+            if (!this.isCreativeImageSelected(adset, productId, mediaId)) return;
+            this.creativeDrag = {
+                ...this.creativeDrag,
+                overMediaId: Number(mediaId),
+            };
+        },
+        onCreativeDragOver(event, adset, productId, mediaId) {
+            if (!this.creativeDrag) return;
+            if (!this.isCreativeImageSelected(adset, productId, mediaId)) return;
+            event.dataTransfer.dropEffect = 'move';
+        },
+        async onCreativeDrop(event, adset, productId, mediaId) {
+            const drag = this.creativeDrag;
+            this.onCreativeDragEnd();
+            if (!drag) return;
+            if (Number(drag.adsetId) !== Number(adset.id)) return;
+            if (Number(drag.productId) !== Number(productId)) return;
+            const fromId = Number(drag.mediaId);
+            const toId = Number(mediaId);
+            if (!fromId || !toId || fromId === toId) return;
+            if (!this.isCreativeImageSelected(adset, productId, toId)) return;
+
+            const current = [...this.effectiveImageIds(adset, productId)];
+            const fromIdx = current.indexOf(fromId);
+            const toIdx = current.indexOf(toId);
+            if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+
+            current.splice(fromIdx, 1);
+            current.splice(toIdx, 0, fromId);
+            this.creativeDragMoved = true;
+
+            const creativeMap = {
+                ...this.creativeIdMap(adset.targeting && adset.targeting.creative_media_ids),
+                [String(productId)]: current,
+            };
+            await this.persistAdsetCreatives(adset, {
+                ...(adset.targeting || {}),
+                creative_media_ids: creativeMap,
+            });
+        },
+        onCreativeDragEnd() {
+            this.creativeDrag = null;
         },
         creativeCountHint(a, productId) {
             const n = this.selectedCreativeCount(a, productId) || 1;
@@ -4313,6 +4461,12 @@ export default {
     text-transform: uppercase;
     color: #64748b;
 }
+.ch-plan-prod-images__hint {
+    margin: 0.15rem 0 0;
+    font-size: 0.72rem;
+    color: #64748b;
+    line-height: 1.35;
+}
 .ch-plan-prod-images__grid {
     display: flex;
     flex-wrap: wrap;
@@ -4335,6 +4489,8 @@ export default {
     height: 100%;
     object-fit: cover;
     display: block;
+    pointer-events: none;
+    -webkit-user-drag: none;
 }
 .ch-plan-img:hover:not(:disabled) {
     border-color: #93c5fd;
@@ -4343,10 +4499,40 @@ export default {
 .ch-plan-img.is-selected {
     border-color: #0866ff;
     box-shadow: 0 0 0 2px rgba(8, 102, 255, 0.18);
+    cursor: grab;
+}
+.ch-plan-img.is-selected:active {
+    cursor: grabbing;
+}
+.ch-plan-img.is-dragging {
+    opacity: 0.45;
+    border-style: dashed;
+}
+.ch-plan-img.is-drop-target {
+    border-color: #16a34a;
+    box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.25);
+    transform: scale(1.06);
 }
 .ch-plan-img.is-locked {
     cursor: default;
     opacity: 0.85;
+}
+.ch-plan-img__order {
+    position: absolute;
+    left: 4px;
+    top: 4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.82);
+    color: #fff;
+    font-size: 0.58rem;
+    font-weight: 800;
+    display: grid;
+    place-items: center;
+    line-height: 1;
+    z-index: 1;
 }
 .ch-plan-img__check {
     position: absolute;
