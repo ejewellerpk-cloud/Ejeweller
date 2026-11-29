@@ -3004,6 +3004,27 @@ export default {
         selectedCreativeCount(adset, productId) {
             return this.selectedCreativeIds(adset, productId).length;
         },
+        /** Effective selected image count for a product (default first image if none saved). */
+        effectiveCreativeCount(adset, productId) {
+            const saved = this.selectedCreativeCount(adset, productId);
+            if (saved > 0) return saved;
+            const items = this.productImageItems(
+                (adset.products || []).find((p) => p.id === productId) || { id: productId }
+            );
+            return items.length ? 1 : 0;
+        },
+        totalSelectedCreativeCount(adset, overrideProductId = null, overrideIds = null) {
+            const products = adset?.products || [];
+            let total = 0;
+            for (const p of products) {
+                if (overrideProductId != null && Number(p.id) === Number(overrideProductId)) {
+                    total += Array.isArray(overrideIds) ? overrideIds.length : 0;
+                } else {
+                    total += this.effectiveCreativeCount(adset, p.id);
+                }
+            }
+            return total;
+        },
         isCreativeImageSelected(adset, productId, mediaId) {
             if (typeof mediaId === 'string' && String(mediaId).startsWith('url-')) return false;
             const selected = this.selectedCreativeIds(adset, productId);
@@ -3034,9 +3055,10 @@ export default {
                 current = firstId ? [firstId] : [];
             }
 
-            let next = current.includes(id)
-                ? current.filter((x) => x !== id)
-                : [...current, id];
+            const isAdding = !current.includes(id);
+            let next = isAdding
+                ? [...current, id]
+                : current.filter((x) => x !== id);
 
             if (!next.length) {
                 alertService.error('Keep at least one image selected for Meta.');
@@ -3051,6 +3073,31 @@ export default {
                 ...(adset.targeting || {}),
                 creative_media_ids: creativeMap,
             };
+
+            // First time we go to 2+ images: ask Separate ads vs Carousel.
+            const totalBefore = this.totalSelectedCreativeCount(adset);
+            const totalAfter = this.totalSelectedCreativeCount(adset, productId, next);
+            if (
+                isAdding
+                && totalBefore < 2
+                && totalAfter >= 2
+                && !this.isCarouselFormat(adset)
+            ) {
+                const useCarousel = await this.showNotice({
+                    type: 'confirm',
+                    title: 'Multiple images selected',
+                    message:
+                        'Aap ne 2+ images select ki hain.\n\n'
+                        + '• Separate ads — har image alag Meta ad\n'
+                        + '• Carousel — sab images 1 hi ad mein swipeable cards',
+                    confirmLabel: 'Carousel — 1 ad',
+                    cancelLabel: 'Separate ads',
+                });
+                targeting.creative_format = useCarousel ? 'carousel' : 'single';
+                if (this.plannerEditId === adset.id) {
+                    this.plannerEditForm.creative_format = targeting.creative_format;
+                }
+            }
 
             // Optimistic UI
             adset.targeting = { ...targeting };
