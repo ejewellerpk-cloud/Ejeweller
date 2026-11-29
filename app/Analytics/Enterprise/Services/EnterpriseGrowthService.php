@@ -317,28 +317,70 @@ class EnterpriseGrowthService
             return [];
         }
 
-        return DB::table('analytics_visitors as v')
+        $limit = max(5, min(100, $limit));
+
+        $rows = DB::table('analytics_visitors as v')
             ->leftJoin('analytics_events as e', function ($join) use ($siteId) {
                 $join->on('e.visitor_id', '=', 'v.id')->where('e.site_id', '=', $siteId);
             })
+            ->leftJoin('users as u', 'u.id', '=', 'v.user_id')
             ->where('v.site_id', $siteId)
             ->select(
+                'v.id',
                 'v.visitor_uuid',
                 'v.user_id',
+                'v.session_count',
+                'u.name as user_name',
+                'u.email as user_email',
                 DB::raw('COUNT(e.id) as events'),
-                DB::raw('MAX(e.occurred_at) as last_seen')
+                DB::raw('MAX(e.occurred_at) as last_seen'),
+                DB::raw('MIN(e.occurred_at) as first_event'),
+                DB::raw("MAX(CASE WHEN e.event_name IN ('order_placed','order_confirmed') THEN 1 ELSE 0 END) as has_order"),
+                DB::raw("MAX(CASE WHEN e.event_name = 'checkout_started' THEN 1 ELSE 0 END) as has_checkout"),
+                DB::raw("MAX(CASE WHEN e.event_name = 'add_to_cart' THEN 1 ELSE 0 END) as has_cart"),
+                DB::raw("MAX(CASE WHEN e.event_name = 'product_viewed' THEN 1 ELSE 0 END) as has_product")
             )
-            ->groupBy('v.id', 'v.visitor_uuid', 'v.user_id')
+            ->groupBy('v.id', 'v.visitor_uuid', 'v.user_id', 'v.session_count', 'u.name', 'u.email')
             ->orderByDesc(DB::raw('MAX(e.occurred_at)'))
             ->limit($limit)
-            ->get()
-            ->map(fn ($r) => [
-                'visitor_uuid' => $r->visitor_uuid,
-                'user_id' => $r->user_id,
+            ->get();
+
+        return $rows->map(function ($r) {
+            $uuid = (string) $r->visitor_uuid;
+            $guest = 'Guest '.substr($uuid, 0, 8);
+            $furthest = 'Browsing';
+            if ((int) $r->has_order === 1) {
+                $furthest = 'Ordered';
+            } elseif ((int) $r->has_checkout === 1) {
+                $furthest = 'Checkout';
+            } elseif ((int) $r->has_cart === 1) {
+                $furthest = 'Cart';
+            } elseif ((int) $r->has_product === 1) {
+                $furthest = 'Product';
+            }
+
+            $last = $r->last_seen ? \Carbon\Carbon::parse($r->last_seen) : null;
+            $first = $r->first_event ? \Carbon\Carbon::parse($r->first_event) : null;
+            $duration = ($first && $last) ? max(0, $first->diffInSeconds($last)) : 0;
+            $idle = $last ? max(0, $last->diffInSeconds(now())) : null;
+            $ghosted = (int) $r->has_order !== 1 && $idle !== null && $idle >= 15 * 60;
+
+            return [
+                'visitor_uuid' => $uuid,
+                'user_id' => $r->user_id ? (int) $r->user_id : null,
+                'customer_name' => $r->user_name,
+                'customer_email' => $r->user_email,
+                'customer_label' => $r->user_name ?: $guest,
+                'is_guest' => !$r->user_id,
                 'events' => (int) $r->events,
+                'session_count' => (int) ($r->session_count ?? 0),
                 'last_seen' => $r->last_seen,
-            ])
-            ->all();
+                'furthest' => $furthest,
+                'duration_seconds' => $duration,
+                'ghosted' => $ghosted,
+                'converted' => (int) $r->has_order === 1,
+            ];
+        })->all();
     }
 
     public function alertRules(int $siteId): array
