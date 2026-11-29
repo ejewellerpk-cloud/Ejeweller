@@ -537,8 +537,9 @@
                                         <div class="ch-field">
                                             <label>Ad format</label>
                                             <select v-model="plannerEditForm.creative_format">
-                                                <option value="single">Single images (1 pic = 1 ad)</option>
-                                                <option value="carousel">Carousel (many pics in 1 ad)</option>
+                                                <option value="multi">Many pictures — many ads</option>
+                                                <option value="carousel">Carousel — many pics in 1 ad</option>
+                                                <option value="one">One picture — one ad</option>
                                             </select>
                                         </div>
                                         <div class="ch-field ch-field--full">
@@ -565,12 +566,13 @@
                                                         :value="opt.key"
                                                         v-model="plannerEditForm.placements"
                                                         :disabled="plannerEditForm.placement_automatic"
+                                                        @change="plannerEditForm.placements_manual = true"
                                                     />
                                                     <span>{{ opt.label }}</span>
                                                 </label>
                                             </div>
                                             <p class="ch-panel__hint">
-                                                Manual picks are sent to Meta on push. Automatic leaves placement to Advantage+.
+                                                Images → FB/IG Feed. Reels/video on product → Feed + Reels. You can override anytime.
                                             </p>
                                         </div>
                                     </div>
@@ -624,9 +626,10 @@
                                             class="ch-plan-prod-images"
                                         >
                                             <p class="ch-plan-prod-images__label">
-                                                {{ isCarouselFormat(a)
-                                                    ? 'Ad images — select 2+ across products (become carousel cards in 1 ad)'
-                                                    : 'Ad images — select 1+ (each becomes a separate ad in this ad set)' }}
+                                                {{ creativeImagesLabel(a) }}
+                                                <template v-if="a.external_adset_id">
+                                                    — change images, then Update creatives on Meta
+                                                </template>
                                             </p>
                                             <div class="ch-plan-prod-images__grid">
                                                 <button
@@ -636,9 +639,7 @@
                                                     class="ch-plan-img"
                                                     :class="{
                                                         'is-selected': isCreativeImageSelected(a, p.id, img.id),
-                                                        'is-locked': !!a.external_adset_id,
                                                     }"
-                                                    :disabled="!!a.external_adset_id"
                                                     :title="isCreativeImageSelected(a, p.id, img.id) ? 'Selected for Meta' : 'Select for Meta'"
                                                     @click="toggleCreativeImage(a, p.id, img.id)"
                                                 >
@@ -668,6 +669,18 @@
                                                 {{ p.name }}
                                             </option>
                                         </select>
+                                    </div>
+                                    <div v-if="a.external_adset_id" class="ch-plan-refresh">
+                                        <button
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
+                                            @click="refreshCreativesOnMeta(a)"
+                                        >
+                                            Update creatives on Meta
+                                        </button>
+                                        <p class="ch-panel__hint">
+                                            Saves new images/format as new PAUSED ads and pauses old ones in this ad set.
+                                        </p>
                                     </div>
                                 </div>
                             </article>
@@ -1377,14 +1390,19 @@ const emptyForm = () => ({
     product_ids: [],
 });
 
-const DEFAULT_PLACEMENTS = [
+const IMAGE_PLACEMENTS = [
     'facebook_feed',
-    'facebook_story',
+    'instagram_feed',
+];
+
+const VIDEO_PLACEMENTS = [
+    'facebook_feed',
     'facebook_reels',
     'instagram_feed',
-    'instagram_story',
     'instagram_reels',
 ];
+
+const DEFAULT_PLACEMENTS = [...IMAGE_PLACEMENTS];
 
 const PLACEMENT_OPTIONS = [
     { key: 'facebook_feed', label: 'Facebook Feed' },
@@ -1512,8 +1530,9 @@ export default {
                 country: 'PK',
                 placement_automatic: false,
                 placements: [...DEFAULT_PLACEMENTS],
+                placements_manual: false,
                 call_to_action: 'BUY_NOW',
-                creative_format: 'single',
+                creative_format: 'multi',
             },
             placementOptions: PLACEMENT_OPTIONS,
             ctaOptions: CTA_OPTIONS,
@@ -2920,10 +2939,23 @@ export default {
                 this.loading.isActive = false;
             }
         },
+        adsetHasVideo(a) {
+            return (a?.products || []).some((p) => p.has_video || (Array.isArray(p.videos) && p.videos.length));
+        },
+        suggestedPlacementsForAdset(a) {
+            return this.adsetHasVideo(a) ? [...VIDEO_PLACEMENTS] : [...IMAGE_PLACEMENTS];
+        },
+        normalizeFormat(value) {
+            const f = String(value || 'multi').toLowerCase();
+            if (f === 'carousel') return 'carousel';
+            if (f === 'one') return 'one';
+            // legacy "single" = many pics many ads
+            return 'multi';
+        },
         placementSummary(a) {
             const raw = Array.isArray(a?.targeting?.placements) && a.targeting.placements.length
                 ? a.targeting.placements
-                : DEFAULT_PLACEMENTS;
+                : this.suggestedPlacementsForAdset(a);
             if (raw.includes('automatic')) {
                 return 'Placements: Automatic';
             }
@@ -2936,24 +2968,45 @@ export default {
             return opt ? opt.label : key.replace(/_/g, ' ');
         },
         isCarouselFormat(a) {
-            return String(a?.targeting?.creative_format || 'single').toLowerCase() === 'carousel';
+            return this.normalizeFormat(a?.targeting?.creative_format) === 'carousel';
         },
         formatSummary(a) {
-            return this.isCarouselFormat(a) ? 'Format: Carousel' : 'Format: Single';
+            const f = this.normalizeFormat(a?.targeting?.creative_format);
+            if (f === 'carousel') return 'Format: Carousel';
+            if (f === 'one') return 'Format: One picture';
+            return 'Format: Many ads';
+        },
+        creativeImagesLabel(a) {
+            const f = this.normalizeFormat(a?.targeting?.creative_format);
+            if (f === 'carousel') {
+                return 'Ad images — select 2+ across products (carousel cards in 1 ad)';
+            }
+            if (f === 'one') {
+                return 'Ad images — select 1 (one picture → one ad per product)';
+            }
+            return 'Ad images — select 1+ (each image → separate Meta ad)';
         },
         creativeCountHint(a, productId) {
             const n = this.selectedCreativeCount(a, productId) || 1;
-            if (this.isCarouselFormat(a)) {
+            const f = this.normalizeFormat(a?.targeting?.creative_format);
+            if (f === 'carousel') {
                 return `${n} carousel card${n === 1 ? '' : 's'}`;
+            }
+            if (f === 'one') {
+                return '1 Meta ad (one picture)';
             }
             return `${n} Meta ad${n === 1 ? '' : 's'} (1 per image)`;
         },
         setPlacementAutomatic(on) {
             this.plannerEditForm.placement_automatic = !!on;
+            this.plannerEditForm.placements_manual = !on;
             if (on) {
                 this.plannerEditForm.placements = [...DEFAULT_PLACEMENTS];
             } else if (!this.plannerEditForm.placements?.length) {
-                this.plannerEditForm.placements = [...DEFAULT_PLACEMENTS];
+                const a = (this.plannerAdsets || []).find((x) => x.id === this.plannerEditId);
+                this.plannerEditForm.placements = a
+                    ? this.suggestedPlacementsForAdset(a)
+                    : [...DEFAULT_PLACEMENTS];
             }
         },
         togglePlannerEdit(a) {
@@ -2963,12 +3016,10 @@ export default {
             }
             const t = a.targeting || {};
             const genders = t.genders || [];
-            const raw = Array.isArray(t.placements) ? t.placements : [...DEFAULT_PLACEMENTS];
+            const suggested = this.suggestedPlacementsForAdset(a);
+            const raw = Array.isArray(t.placements) && t.placements.length ? t.placements : suggested;
             const automatic = raw.includes('automatic');
             const cta = String(t.call_to_action || 'BUY_NOW').toUpperCase();
-            const format = String(t.creative_format || 'single').toLowerCase() === 'carousel'
-                ? 'carousel'
-                : 'single';
             this.plannerEditForm = {
                 name: a.name || '',
                 daily_budget: Math.max(300, Number(a.daily_budget) || 300),
@@ -2978,10 +3029,11 @@ export default {
                 country: t.geo_locations?.countries?.[0] || 'PK',
                 placement_automatic: automatic,
                 placements: automatic
-                    ? [...DEFAULT_PLACEMENTS]
+                    ? [...suggested]
                     : raw.filter((k) => k !== 'automatic'),
+                placements_manual: !!t.placements_manual,
                 call_to_action: CTA_OPTIONS.some((x) => x.key === cta) ? cta : 'BUY_NOW',
-                creative_format: format,
+                creative_format: this.normalizeFormat(t.creative_format),
             };
             this.plannerEditId = a.id;
         },
@@ -3038,7 +3090,6 @@ export default {
             return selected.includes(Number(mediaId));
         },
         async toggleCreativeImage(adset, productId, mediaId) {
-            if (adset.external_adset_id) return;
             if (typeof mediaId === 'string' && String(mediaId).startsWith('url-')) {
                 alertService.error('Re-save product media, then reopen planner to pick images.');
                 return;
@@ -3074,28 +3125,38 @@ export default {
                 creative_media_ids: creativeMap,
             };
 
-            // First time we go to 2+ images: ask Separate ads vs Carousel.
+            // First time we go to 2+ images: ask Many ads vs Carousel.
             const totalBefore = this.totalSelectedCreativeCount(adset);
             const totalAfter = this.totalSelectedCreativeCount(adset, productId, next);
+            const format = this.normalizeFormat(adset?.targeting?.creative_format);
             if (
                 isAdding
                 && totalBefore < 2
                 && totalAfter >= 2
-                && !this.isCarouselFormat(adset)
+                && format !== 'carousel'
             ) {
                 const useCarousel = await this.showNotice({
                     type: 'confirm',
                     title: 'Multiple images selected',
                     message:
                         'Aap ne 2+ images select ki hain.\n\n'
-                        + '• Separate ads — har image alag Meta ad\n'
+                        + '• Many pictures — many ads (har image alag Meta ad)\n'
                         + '• Carousel — sab images 1 hi ad mein swipeable cards',
                     confirmLabel: 'Carousel — 1 ad',
-                    cancelLabel: 'Separate ads',
+                    cancelLabel: 'Many ads',
                 });
-                targeting.creative_format = useCarousel ? 'carousel' : 'single';
+                targeting.creative_format = useCarousel ? 'carousel' : 'multi';
                 if (this.plannerEditId === adset.id) {
                     this.plannerEditForm.creative_format = targeting.creative_format;
+                }
+            }
+
+            // Auto placements from media type unless user locked them / Advantage+.
+            const currentPlacements = Array.isArray(targeting.placements) ? targeting.placements : [];
+            if (!targeting.placements_manual && !currentPlacements.includes('automatic')) {
+                targeting.placements = this.suggestedPlacementsForAdset(adset);
+                if (this.plannerEditId === adset.id && !this.plannerEditForm.placement_automatic) {
+                    this.plannerEditForm.placements = [...targeting.placements];
                 }
             }
 
@@ -3118,6 +3179,9 @@ export default {
                 if (d.adset?.targeting) {
                     adset.targeting = { ...d.adset.targeting };
                 }
+                if (d.needs_meta_creative_refresh && adset.external_adset_id) {
+                    alertService.success('Images saved — click Update creatives on Meta to apply.');
+                }
                 await this.loadCampaigns();
                 const fresh = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
                 if (fresh) {
@@ -3126,6 +3190,36 @@ export default {
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
                 await this.rebuildPlanner(false);
+            }
+        },
+        async refreshCreativesOnMeta(a) {
+            if (!this.plannerCampaign?.id || !a?.id || !a.external_adset_id) return;
+            const go = await this.showNotice({
+                type: 'confirm',
+                title: 'Update creatives on Meta?',
+                message:
+                    'Old ads in this ad set will be paused. New ads will be created from your current image selection (PAUSED).',
+                confirmLabel: 'Update on Meta',
+                cancelLabel: 'Cancel',
+            });
+            if (!go) return;
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(
+                    `admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/refresh-creatives`
+                );
+                const d = res.data?.data || {};
+                if (!d.ok) {
+                    alertService.error(d.message || res.data?.message || 'Could not update creatives');
+                    return;
+                }
+                alertService.success(d.message || 'Creatives updated on Meta');
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
             }
         },
         async savePlannerEdit(a) {
@@ -3148,8 +3242,11 @@ export default {
                 preferred_age_max: preferredMax,
                 targeting_automation: { advantage_audience: 1 },
                 placements,
+                placements_manual: this.plannerEditForm.placement_automatic
+                    ? false
+                    : !!this.plannerEditForm.placements_manual,
                 call_to_action: this.plannerEditForm.call_to_action || 'BUY_NOW',
-                creative_format: this.plannerEditForm.creative_format === 'carousel' ? 'carousel' : 'single',
+                creative_format: this.normalizeFormat(this.plannerEditForm.creative_format),
                 creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
             };
             if (this.plannerEditForm.gender !== 'all') {
@@ -3159,12 +3256,24 @@ export default {
             }
             this.loading.isActive = true;
             try {
-                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}`, {
-                    name: this.plannerEditForm.name,
-                    daily_budget: Math.max(300, Number(this.plannerEditForm.daily_budget) || 300),
-                    targeting,
-                    creative_media_ids: targeting.creative_media_ids || {},
-                });
+                const payload = a.external_adset_id
+                    ? {
+                        targeting: {
+                            creative_media_ids: targeting.creative_media_ids,
+                            creative_format: targeting.creative_format,
+                            call_to_action: targeting.call_to_action,
+                            placements: targeting.placements,
+                            placements_manual: targeting.placements_manual,
+                        },
+                        creative_media_ids: targeting.creative_media_ids || {},
+                    }
+                    : {
+                        name: this.plannerEditForm.name,
+                        daily_budget: Math.max(300, Number(this.plannerEditForm.daily_budget) || 300),
+                        targeting,
+                        creative_media_ids: targeting.creative_media_ids || {},
+                    };
+                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}`, payload);
                 const d = res.data?.data || {};
                 if (!d.ok) {
                     alertService.error(d.message || 'Save failed');
@@ -3173,7 +3282,11 @@ export default {
                 await this.loadCampaigns();
                 this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
                 this.plannerEditId = null;
-                alertService.success('Ad set updated');
+                alertService.success(
+                    d.needs_meta_creative_refresh
+                        ? 'Saved — click Update creatives on Meta to apply images.'
+                        : (d.message || 'Ad set updated')
+                );
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
             } finally {
@@ -4076,6 +4189,13 @@ export default {
     font-size: 0.58rem;
 }
 .ch-plan-move,
+.ch-plan-refresh {
+    margin-top: 0.65rem;
+    padding-top: 0.55rem;
+    border-top: 1px dashed var(--ch-line);
+    display: grid;
+    gap: 0.35rem;
+}
 .ch-plan-add select {
     border: 1px solid var(--ch-line);
     border-radius: 8px;

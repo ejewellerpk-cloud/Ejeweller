@@ -92,6 +92,13 @@ class MarketingCampaignResource extends JsonResource
                             'thumb' => $p->thumb ?? $p->cover ?? null,
                             'selling_price' => (float) ($p->selling_price ?? 0),
                             'image_items' => array_slice($p->image_items ?? [], 0, 12),
+                            'has_video' => ($p->relationLoaded('videos') ? $p->videos : collect())->isNotEmpty(),
+                            'videos' => ($p->relationLoaded('videos') ? $p->videos : collect())->map(fn ($v) => [
+                                'id' => $v->id,
+                                'video_provider' => $v->video_provider,
+                                'link' => $v->link,
+                                'thumbnail' => $v->thumbnail_url ?: null,
+                            ])->values()->all(),
                         ])->values()->all(),
                         'last_error' => $a->last_error,
                         'last_synced_at' => optional($a->last_synced_at)->toDateTimeString(),

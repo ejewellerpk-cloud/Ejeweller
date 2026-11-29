@@ -136,6 +136,7 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             'targeting.placements.*' => ['nullable', 'string', 'max:40'],
             'targeting.call_to_action' => ['nullable', 'string', 'max:40'],
             'targeting.creative_format' => ['nullable', 'string', 'max:20'],
+            'targeting.placements_manual' => ['nullable', 'boolean'],
             'targeting.auto_note' => ['nullable', 'string', 'max:500'],
             // Top-level alias — more reliable than nested assoc keys alone
             'creative_media_ids' => ['nullable', 'array'],
@@ -180,6 +181,21 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
     {
         try {
             $result = $this->campaigns->copyAdset($campaign, $adset);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function refreshAdsetCreatives(MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    {
+        try {
+            $result = $this->campaigns->refreshAdsetCreativesOnMeta($campaign, $adset);
 
             return response([
                 'status' => (bool) ($result['ok'] ?? false),

@@ -46,7 +46,7 @@ class MarketingCampaignService
                 'products' => fn ($q) => $q->with(['videos', 'media']),
                 'adsets' => fn ($q) => $q->with([
                     'product:id,name,slug,sku',
-                    'products' => fn ($pq) => $pq->with('media'),
+                    'products' => fn ($pq) => $pq->with(['media', 'videos']),
                 ])->orderBy('sort_order')->orderByDesc('id'),
             ])
             ->withSum(['spends as total_spend'], 'spend')
@@ -93,7 +93,7 @@ class MarketingCampaignService
             'products' => fn ($q) => $q->with(['videos', 'media']),
             'adsets' => fn ($q) => $q->with([
                 'product:id,name,slug,sku',
-                'products' => fn ($pq) => $pq->with('media'),
+                'products' => fn ($pq) => $pq->with(['media', 'videos']),
             ])->orderBy('sort_order')->orderByDesc('id'),
         ])->loadSum(['spends as total_spend'], 'spend');
     }
@@ -466,18 +466,12 @@ class MarketingCampaignService
             'age_max' => 65,
             'preferred_age_max' => $preferredAgeMax,
             'targeting_automation' => ['advantage_audience' => 1],
-            // Default ecommerce placements (editable in planner).
-            'placements' => [
-                'facebook_feed',
-                'facebook_story',
-                'facebook_reels',
-                'instagram_feed',
-                'instagram_story',
-                'instagram_reels',
-            ],
+            // Image → Feed only; video/reel products → Feed + Reels (editable in planner).
+            'placements' => $this->defaultPlacementsForProducts($products),
+            'placements_manual' => false,
             'call_to_action' => 'BUY_NOW',
-            // single = 1 image → 1 ad; carousel = selected images → 1 swipeable ad (2–10 cards)
-            'creative_format' => 'single',
+            // multi = many pics → many ads; one = 1 pic → 1 ad; carousel = many pics → 1 ad
+            'creative_format' => 'multi',
             'auto_note' => 'Advantage+ audience — Meta requires max age 65; preferred lean '
                 . $ageMin . '–' . $preferredAgeMax . ' is stored as a suggestion only.',
         ];
@@ -486,6 +480,67 @@ class MarketingCampaignService
         }
 
         return $targeting;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function imageDefaultPlacements(): array
+    {
+        return ['facebook_feed', 'instagram_feed'];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function videoDefaultPlacements(): array
+    {
+        return [
+            'facebook_feed',
+            'facebook_reels',
+            'instagram_feed',
+            'instagram_reels',
+        ];
+    }
+
+    /**
+     * @param  array<int, mixed>|\Illuminate\Support\Collection  $products
+     * @return list<string>
+     */
+    public function defaultPlacementsForProducts($products): array
+    {
+        return $this->productsHaveVideo($products)
+            ? $this->videoDefaultPlacements()
+            : $this->imageDefaultPlacements();
+    }
+
+    /**
+     * @param  array<int, mixed>|\Illuminate\Support\Collection  $products
+     */
+    public function productsHaveVideo($products): bool
+    {
+        foreach ($products as $product) {
+            if (!$product) {
+                continue;
+            }
+            if (method_exists($product, 'relationLoaded')
+                && $product->relationLoaded('videos')
+                && $product->videos
+                && $product->videos->count() > 0
+            ) {
+                return true;
+            }
+            if (method_exists($product, 'getMedia')) {
+                foreach ($product->getMedia('product') as $media) {
+                    $mime = strtolower((string) ($media->mime_type ?? ''));
+                    if (str_starts_with($mime, 'video/')) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -578,8 +633,14 @@ class MarketingCampaignService
     public function normalizeCreativeFormat($format): string
     {
         $f = strtolower(trim((string) $format));
-
-        return $f === 'carousel' ? 'carousel' : 'single';
+        if ($f === 'carousel') {
+            return 'carousel';
+        }
+        if ($f === 'one') {
+            return 'one';
+        }
+        // multi, legacy "single" (meant 1 image = 1 ad / many pics many ads), empty → multi
+        return 'multi';
     }
 
     /**
@@ -686,8 +747,54 @@ class MarketingCampaignService
         if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
             return ['ok' => false, 'message' => 'Ad set mismatch.'];
         }
-        if ($adset->isPushed() && empty($data['force_pushed_edit'])) {
-            return ['ok' => false, 'message' => 'Already on Meta — pause/edit targeting in Ads Manager, or copy to a new draft.'];
+
+        $pushed = $adset->isPushed();
+        $force = !empty($data['force_pushed_edit']);
+
+        // After Meta push: allow creative/placement/CTA edits without full re-plan.
+        if ($pushed && !$force) {
+            $incoming = is_array($data['targeting'] ?? null) ? $data['targeting'] : [];
+            if (isset($data['creative_media_ids']) && is_array($data['creative_media_ids'])) {
+                $incoming['creative_media_ids'] = $data['creative_media_ids'];
+            }
+            $allowed = [
+                'creative_media_ids',
+                'creative_format',
+                'call_to_action',
+                'placements',
+                'placements_manual',
+            ];
+            $patch = [];
+            foreach ($allowed as $key) {
+                if (array_key_exists($key, $incoming)) {
+                    $patch[$key] = $incoming[$key];
+                }
+            }
+            if ($patch === []) {
+                return [
+                    'ok' => false,
+                    'message' => 'Already on Meta — you can still change images / format / placements here, then use Update creatives. Or copy to a new draft.',
+                ];
+            }
+            $adset->targeting = $this->normalizeTargetingForStorage(
+                array_merge($adset->targeting ?? [], $patch)
+            );
+            $adset->save();
+            $fresh = $adset->fresh(['products.media', 'products.videos', 'product']);
+
+            return [
+                'ok' => true,
+                'message' => 'Creatives updated locally. Use “Update creatives on Meta” to push new images.',
+                'adset' => [
+                    'id' => $fresh->id,
+                    'name' => $fresh->name,
+                    'targeting' => $fresh->targeting,
+                    'daily_budget' => (float) $fresh->daily_budget,
+                    'is_draft' => (bool) ($fresh->is_draft ?? empty($fresh->external_adset_id)),
+                    'external_adset_id' => $fresh->external_adset_id,
+                ],
+                'needs_meta_creative_refresh' => true,
+            ];
         }
 
         if (isset($data['name'])) {
@@ -2214,94 +2321,31 @@ class MarketingCampaignService
                 data_get($draft->targeting, 'call_to_action', 'BUY_NOW')
             );
             $creativeFormat = $this->normalizeCreativeFormat(
-                data_get($draft->targeting, 'creative_format', 'single')
+                data_get($draft->targeting, 'creative_format', 'multi')
             );
 
-            if ($creativeFormat === 'carousel') {
-                $carouselResult = $this->pushCarouselAdsForDraft(
-                    $draft,
-                    $products,
-                    $campaign,
-                    $token,
-                    $accountId,
-                    $pageId,
-                    $base,
-                    $captionUrl,
-                    $host,
-                    $adSetId,
-                    $ctaType,
-                    $errors,
-                    $billingBlocked
-                );
-                $firstAdId = $carouselResult['first_ad_id'];
-                $firstCreativeId = $carouselResult['first_creative_id'];
-                $productAds = $carouselResult['ads_created'];
-                $adsCreated += $productAds;
-                if ($billingBlocked) {
-                    break;
-                }
-            } else {
-                foreach ($products as $product) {
-                    $link = $base . '/product/' . ltrim((string) $product->slug, '/');
-                    if ($campaign->utm_query) {
-                        $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
-                    }
-
-                    $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
-                    $title = $this->sanitizeMetaAdText((string) $product->name, 100);
-                    $message = $this->sanitizeMetaAdText(
-                        strip_tags((string) ($product->description ?: $product->name)),
-                        200
-                    ) ?: $title;
-
-                    foreach ($mediaIds as $mediaIndex => $mediaId) {
-                        $imagePayload = $this->resolveMetaCreativeImage(
-                            $token,
-                            $accountId,
-                            $product,
-                            $mediaId
-                        );
-                        if (!($imagePayload['ok'] ?? false)) {
-                            $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
-                            continue;
-                        }
-
-                        $creativeLabel = count($mediaIds) > 1
-                            ? ($product->name . ' · img ' . ($mediaIndex + 1))
-                            : $product->name;
-                        $createdAd = $this->createMetaLinkAd(
-                            $token,
-                            $accountId,
-                            $pageId,
-                            $adSetId,
-                            $draft->name . ' - ' . $creativeLabel,
-                            $creativeLabel,
-                            $this->metaCreativeLinkDataAttempts(
-                                $pageId,
-                                $link,
-                                $captionUrl,
-                                $host,
-                                $title,
-                                $message,
-                                $imagePayload,
-                                $ctaType
-                            ),
-                            $errors,
-                            $billingBlocked,
-                            $product->name
-                        );
-                        if ($billingBlocked) {
-                            break 3;
-                        }
-                        if (!$createdAd) {
-                            continue;
-                        }
-                        $firstAdId = $firstAdId ?: $createdAd['ad_id'];
-                        $firstCreativeId = $firstCreativeId ?: $createdAd['creative_id'];
-                        $productAds++;
-                        $adsCreated++;
-                    }
-                }
+            $adsResult = $this->createAdsForDraftInMetaAdset(
+                $draft,
+                $products,
+                $campaign,
+                $token,
+                $accountId,
+                $pageId,
+                $base,
+                $captionUrl,
+                $host,
+                $adSetId,
+                $ctaType,
+                $creativeFormat,
+                $errors,
+                $billingBlocked
+            );
+            $firstAdId = $adsResult['first_ad_id'];
+            $firstCreativeId = $adsResult['first_creative_id'];
+            $productAds = $adsResult['ads_created'];
+            $adsCreated += $productAds;
+            if ($billingBlocked) {
+                break;
             }
 
             if ($productAds < 1) {
@@ -2415,21 +2459,18 @@ class MarketingCampaignService
             }
             $targeting['placements'] = $placements !== []
                 ? $placements
-                : [
-                    'facebook_feed',
-                    'facebook_story',
-                    'facebook_reels',
-                    'instagram_feed',
-                    'instagram_story',
-                    'instagram_reels',
-                ];
+                : $this->imageDefaultPlacements();
+        }
+
+        if (array_key_exists('placements_manual', $targeting)) {
+            $targeting['placements_manual'] = (bool) $targeting['placements_manual'];
         }
 
         $targeting['call_to_action'] = $this->normalizeCallToActionType(
             $targeting['call_to_action'] ?? 'BUY_NOW'
         );
         $targeting['creative_format'] = $this->normalizeCreativeFormat(
-            $targeting['creative_format'] ?? 'single'
+            $targeting['creative_format'] ?? 'multi'
         );
 
         return $targeting;
@@ -2448,14 +2489,7 @@ class MarketingCampaignService
             $out['genders'] = array_values(array_map('intval', $targeting['genders']));
         }
 
-        $placements = $targeting['placements'] ?? [
-            'facebook_feed',
-            'facebook_story',
-            'facebook_reels',
-            'instagram_feed',
-            'instagram_story',
-            'instagram_reels',
-        ];
+        $placements = $targeting['placements'] ?? $this->imageDefaultPlacements();
         $placementFields = $this->mapPlacementsForMeta($placements);
         foreach ($placementFields as $key => $value) {
             $out[$key] = $value;
@@ -2466,6 +2500,7 @@ class MarketingCampaignService
             $out['auto_note'],
             $out['preferred_age_max'],
             $out['placements'],
+            $out['placements_manual'],
             $out['creative_media_ids'],
             $out['call_to_action'],
             $out['creative_format']
@@ -2892,6 +2927,263 @@ class MarketingCampaignService
     }
 
     /**
+     * Create Meta ads inside an existing ad set from planner creative settings.
+     *
+     * @param  \Illuminate\Support\Collection|array  $products
+     * @param  list<string>  $errors
+     * @return array{first_ad_id:?string,first_creative_id:?string,ads_created:int}
+     */
+    private function createAdsForDraftInMetaAdset(
+        MarketingCampaignAdset $draft,
+        $products,
+        MarketingCampaign $campaign,
+        string $token,
+        string $accountId,
+        string $pageId,
+        string $base,
+        string $captionUrl,
+        string $host,
+        string $adSetId,
+        string $ctaType,
+        string $creativeFormat,
+        array &$errors,
+        bool &$billingBlocked
+    ): array {
+        $creativeFormat = $this->normalizeCreativeFormat($creativeFormat);
+        if ($creativeFormat === 'carousel') {
+            return $this->pushCarouselAdsForDraft(
+                $draft,
+                $products,
+                $campaign,
+                $token,
+                $accountId,
+                $pageId,
+                $base,
+                $captionUrl,
+                $host,
+                $adSetId,
+                $ctaType,
+                $errors,
+                $billingBlocked
+            );
+        }
+
+        $firstAdId = null;
+        $firstCreativeId = null;
+        $adsCreated = 0;
+
+        foreach ($products as $product) {
+            $link = $base . '/product/' . ltrim((string) $product->slug, '/');
+            if ($campaign->utm_query) {
+                $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
+            }
+
+            $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
+            if ($creativeFormat === 'one') {
+                $mediaIds = [($mediaIds[0] ?? null)];
+            }
+
+            $title = $this->sanitizeMetaAdText((string) $product->name, 100);
+            $message = $this->sanitizeMetaAdText(
+                strip_tags((string) ($product->description ?: $product->name)),
+                200
+            ) ?: $title;
+
+            foreach ($mediaIds as $mediaIndex => $mediaId) {
+                $imagePayload = $this->resolveMetaCreativeImage(
+                    $token,
+                    $accountId,
+                    $product,
+                    $mediaId
+                );
+                if (!($imagePayload['ok'] ?? false)) {
+                    $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
+                    continue;
+                }
+
+                $creativeLabel = count($mediaIds) > 1
+                    ? ($product->name . ' · img ' . ($mediaIndex + 1))
+                    : $product->name;
+                $createdAd = $this->createMetaLinkAd(
+                    $token,
+                    $accountId,
+                    $pageId,
+                    $adSetId,
+                    $draft->name . ' - ' . $creativeLabel,
+                    $creativeLabel,
+                    $this->metaCreativeLinkDataAttempts(
+                        $pageId,
+                        $link,
+                        $captionUrl,
+                        $host,
+                        $title,
+                        $message,
+                        $imagePayload,
+                        $ctaType
+                    ),
+                    $errors,
+                    $billingBlocked,
+                    $product->name
+                );
+                if ($billingBlocked) {
+                    return [
+                        'first_ad_id' => $firstAdId,
+                        'first_creative_id' => $firstCreativeId,
+                        'ads_created' => $adsCreated,
+                    ];
+                }
+                if (!$createdAd) {
+                    continue;
+                }
+                $firstAdId = $firstAdId ?: $createdAd['ad_id'];
+                $firstCreativeId = $firstCreativeId ?: $createdAd['creative_id'];
+                $adsCreated++;
+            }
+        }
+
+        return [
+            'first_ad_id' => $firstAdId,
+            'first_creative_id' => $firstCreativeId,
+            'ads_created' => $adsCreated,
+        ];
+    }
+
+    /**
+     * Re-create Meta ads for a pushed ad set using current planner image/format settings.
+     * Pauses previous ads in the Meta ad set, then creates new ones (PAUSED).
+     */
+    public function refreshAdsetCreativesOnMeta(MarketingCampaign $campaign, MarketingCampaignAdset $adset): array
+    {
+        if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
+            return ['ok' => false, 'message' => 'Ad set mismatch.'];
+        }
+        $adSetId = (string) ($adset->external_adset_id ?? '');
+        if ($adSetId === '') {
+            return ['ok' => false, 'message' => 'Ad set is not on Meta yet — use Push Ads first.'];
+        }
+
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return ['ok' => false, 'message' => 'Meta token / ad account not configured.'];
+        }
+
+        $pageId = $this->resolveMetaPageId($token);
+        if (!$pageId) {
+            return ['ok' => false, 'message' => 'Set Meta Page ID in Facebook CAPI settings.'];
+        }
+
+        $adset->load(['products' => fn ($q) => $q->with(['videos', 'media']), 'product']);
+        $products = $adset->products;
+        if ($products->isEmpty() && $adset->product) {
+            $products = collect([$adset->product->loadMissing(['videos', 'media'])]);
+        }
+        if ($products->isEmpty()) {
+            return ['ok' => false, 'message' => 'No products on this ad set.'];
+        }
+
+        // Auto placements from media type unless user locked them.
+        $targeting = is_array($adset->targeting) ? $adset->targeting : [];
+        if (empty($targeting['placements_manual'])) {
+            $targeting['placements'] = $this->defaultPlacementsForProducts($products->all());
+            $adset->targeting = $this->normalizeTargetingForStorage($targeting);
+            $adset->save();
+        }
+
+        // Sync placements on Meta ad set.
+        $metaTargeting = $this->normalizeTargetingForMeta(is_array($adset->targeting) ? $adset->targeting : []);
+        $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$adSetId}", [
+            'access_token' => $token,
+            'targeting' => json_encode($metaTargeting),
+        ]);
+
+        $paused = 0;
+        $list = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$adSetId}/ads", [
+            'access_token' => $token,
+            'fields' => 'id,status,effective_status',
+            'limit' => 50,
+        ]);
+        if ($list->successful()) {
+            foreach (($list->json('data') ?? []) as $row) {
+                $oldId = (string) ($row['id'] ?? '');
+                if ($oldId === '') {
+                    continue;
+                }
+                $pause = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$oldId}", [
+                    'access_token' => $token,
+                    'status' => 'PAUSED',
+                ]);
+                if ($pause->successful()) {
+                    $paused++;
+                }
+            }
+        }
+
+        $base = rtrim((string) config('app.url'), '/');
+        if (Str::startsWith($base, 'http://')) {
+            $base = 'https://' . substr($base, 7);
+        }
+        $captionUrl = $base;
+        $host = parse_url($base, PHP_URL_HOST) ?: 'ejeweller.pk';
+        $errors = [];
+        $billingBlocked = false;
+        $ctaType = $this->normalizeCallToActionType(data_get($adset->targeting, 'call_to_action', 'BUY_NOW'));
+        $creativeFormat = $this->normalizeCreativeFormat(data_get($adset->targeting, 'creative_format', 'multi'));
+
+        $result = $this->createAdsForDraftInMetaAdset(
+            $adset,
+            $products,
+            $campaign,
+            $token,
+            $accountId,
+            $pageId,
+            $base,
+            $captionUrl,
+            $host,
+            $adSetId,
+            $ctaType,
+            $creativeFormat,
+            $errors,
+            $billingBlocked
+        );
+
+        if ($billingBlocked) {
+            return [
+                'ok' => false,
+                'billing_required' => true,
+                'message' => $errors[0] ?? 'Meta billing / API access blocked.',
+                'errors' => $errors,
+            ];
+        }
+        if (($result['ads_created'] ?? 0) < 1) {
+            return [
+                'ok' => false,
+                'message' => $errors[0] ?? 'Could not create new creatives on Meta.',
+                'errors' => $errors,
+            ];
+        }
+
+        $adset->update([
+            'external_ad_id' => $result['first_ad_id'] ?: $adset->external_ad_id,
+            'external_creative_id' => $result['first_creative_id'] ?: $adset->external_creative_id,
+            'last_error' => null,
+            'last_synced_at' => now(),
+        ]);
+
+        return [
+            'ok' => true,
+            'ads_created' => $result['ads_created'],
+            'paused_old' => $paused,
+            'message' => "Updated creatives on Meta: {$result['ads_created']} new ad(s) (PAUSED)"
+                . ($paused ? ", {$paused} old ad(s) paused" : '') . '.',
+            'errors' => $errors,
+            'ads_manager_url' => $this->adsManagerCampaignUrl(
+                $accountId,
+                (string) ($campaign->external_campaign_id ?? '')
+            ),
+        ];
+    }
+
+    /**
      * Build carousel ads (2–10 cards each) from selected product images in the ad set.
      *
      * @param  \Illuminate\Support\Collection|array  $products
@@ -2960,7 +3252,7 @@ class MarketingCampaignService
         }
 
         if (count($cards) < 2) {
-            $errors[] = $draft->name . ': carousel needs at least 2 images (select more images or switch to Single images)';
+            $errors[] = $draft->name . ': carousel needs at least 2 images (select more images or switch to Many pictures / Carousel)';
             return ['first_ad_id' => null, 'first_creative_id' => null, 'ads_created' => 0];
         }
 
