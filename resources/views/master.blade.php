@@ -179,10 +179,11 @@
                 endpoint: @json(config('analytics.tracker.collect_url') ?? url('/api/analytics/v1/collect')),
                 userId: @json(auth()->id()),
                 batchSize: {{ (int) config('analytics.tracker.batch_size', 20) }},
-                flushInterval: {{ (int) config('analytics.tracker.flush_interval_ms', 3000) }}
+                flushInterval: {{ (int) config('analytics.tracker.flush_interval_ms', 3000) }},
+                sessionTimeoutMinutes: {{ (int) config('analytics.tracker.session_timeout_minutes', 30) }}
             };
         </script>
-        <script async src="{{ asset(config('analytics.tracker.cdn_url', '/analytics/tracker.js')) }}"></script>
+        <script async src="{{ asset(config('analytics.tracker.cdn_url', '/analytics/tracker.js')) }}?v={{ @filemtime(public_path('analytics/tracker.js')) ?: time() }}"></script>
         @if (config('analytics_enterprise.enabled', true) && config('analytics_enterprise.features.heatmaps', true))
         <script async src="{{ asset('/analytics/intelligence-tracker.js') }}"></script>
         @endif

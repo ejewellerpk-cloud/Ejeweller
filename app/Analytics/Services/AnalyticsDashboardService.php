@@ -41,10 +41,15 @@ class AnalyticsDashboardService
             ->whereBetween('first_seen_at', [$fromAt, $toAt])
             ->count();
 
+        // Returning = visited before this range, OR came back again (2+ sessions).
+        // New visitors stay as first_seen in range; same person can appear in both after a return.
         $returningVisitors = AnalyticsVisitor::query()
             ->where('site_id', $siteId)
             ->whereBetween('last_seen_at', [$fromAt, $toAt])
-            ->where('first_seen_at', '<', $fromAt)
+            ->where(function ($q) use ($fromAt) {
+                $q->where('first_seen_at', '<', $fromAt)
+                    ->orWhere('session_count', '>', 1);
+            })
             ->count();
 
         $pageViews = AnalyticsEvent::query()

@@ -30,11 +30,17 @@ return [
         'poll_interval_ms' => (int) env('ANALYTICS_POLL_INTERVAL_MS', 5000),
     ],
 
+    /** Idle gap after which a come-back counts as a new session (returning visitor). */
+    'session' => [
+        'timeout_minutes' => (int) env('ANALYTICS_SESSION_TIMEOUT_MINUTES', 30),
+    ],
+
     'tracker' => [
         'cdn_url' => env('ANALYTICS_TRACKER_URL', '/analytics/tracker.js'),
         'collect_url' => env('ANALYTICS_COLLECT_URL', null),
         'batch_size' => (int) env('ANALYTICS_TRACKER_BATCH_SIZE', 20),
         'flush_interval_ms' => (int) env('ANALYTICS_TRACKER_FLUSH_MS', 3000),
+        'session_timeout_minutes' => (int) env('ANALYTICS_SESSION_TIMEOUT_MINUTES', 30),
     ],
 
     'bot_user_agents' => [

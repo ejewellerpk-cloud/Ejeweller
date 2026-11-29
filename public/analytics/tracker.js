@@ -47,10 +47,13 @@
     var queue = [];
     var flushing = false;
     var lastPageView = 0;
-    var sessionId = storageGet('analytics_session') || uuid();
+    // Same visitor forever; new session after 30 min idle = "returning" on come-back.
+    var SESSION_TIMEOUT_MS = (cfg.sessionTimeoutMinutes || 30) * 60 * 1000;
     var visitorId = storageGet('analytics_visitor') || uuid();
-    storageSet('analytics_session', sessionId);
+    var sessionId = storageGet('analytics_session') || '';
+    var lastActivity = parseInt(storageGet('analytics_session_activity') || '0', 10) || 0;
     storageSet('analytics_visitor', visitorId);
+    ensureSession(true);
 
     function uuid() {
         if (w.crypto && w.crypto.randomUUID) return w.crypto.randomUUID();
@@ -67,6 +70,21 @@
 
     function storageSet(k, v) {
         try { w.localStorage.setItem(k, v); } catch (e) {}
+    }
+
+    function ensureSession(isInit) {
+        var now = Date.now();
+        var expired = !sessionId || !lastActivity || (now - lastActivity) > SESSION_TIMEOUT_MS;
+        if (expired) {
+            sessionId = uuid();
+            storageSet('analytics_session', sessionId);
+            if (!isInit || lastActivity) {
+                log('new session (return / timeout)', sessionId);
+            }
+        }
+        lastActivity = now;
+        storageSet('analytics_session_activity', String(now));
+        return sessionId;
     }
 
     function log() {
@@ -122,11 +140,13 @@
     }
 
     function enqueue(ev) {
+        ensureSession(false);
         queue.push(ev);
         if (queue.length >= batchSize) flush();
     }
 
     function payload(events) {
+        ensureSession(false);
         return JSON.stringify({
             site_key: siteKey,
             session_id: sessionId,
@@ -270,9 +290,11 @@
 
     setInterval(function () { flush(false); }, flushMs);
     w.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') ensureSession(false);
         if (document.visibilityState === 'hidden') flush(true);
     });
     w.addEventListener('pagehide', function () { flush(true); });
+    w.addEventListener('focus', function () { ensureSession(false); });
 
     if (w.history && w.history.pushState) {
         var push = w.history.pushState;

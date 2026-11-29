@@ -5,6 +5,7 @@ namespace App\Analytics\Services;
 use App\Analytics\DTOs\IngestPayloadDTO;
 use App\Analytics\Events\AnalyticsRealtimeUpdated;
 use App\Analytics\Models\AnalyticsDevice;
+use App\Analytics\Models\AnalyticsSession;
 use App\Analytics\Models\AnalyticsSite;
 use App\Analytics\Models\AnalyticsVisitor;
 use App\Analytics\Contracts\AnalyticsEventRepositoryInterface;
@@ -140,8 +141,22 @@ class AnalyticsEventProcessingService
     {
         $attr = $this->attribution->resolve($payload->context);
         $pageUrl = $payload->context['page_url'] ?? null;
+        $timeoutMinutes = max(5, (int) config('analytics.session.timeout_minutes', 30));
 
         $existing = $this->sessions->findByUuid($site->id, $payload->sessionUuid);
+
+        // Same browser session id after a long idle gap = visitor came back → new session.
+        if ($existing) {
+            $lastTouch = $existing->updated_at ?? $existing->ended_at ?? $existing->started_at;
+            if ($lastTouch && $lastTouch->lt(now()->subMinutes($timeoutMinutes))) {
+                $existing->session_uuid = (string) Str::uuid();
+                $existing->is_active = false;
+                $existing->ended_at = $existing->ended_at ?: $lastTouch;
+                $existing->save();
+                $existing = null;
+            }
+        }
+
         $session = $this->sessions->upsertSession([
             'site_id' => $site->id,
             'visitor_id' => $visitor->id,
@@ -159,7 +174,9 @@ class AnalyticsEventProcessingService
         ]);
 
         if (!$existing) {
-            $visitor->session_count = ((int) ($visitor->session_count ?? 0)) + 1;
+            $visitor->session_count = AnalyticsSession::query()
+                ->where('visitor_id', $visitor->id)
+                ->count();
             $visitor->save();
         }
 
