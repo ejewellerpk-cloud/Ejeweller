@@ -174,21 +174,13 @@
                             <section class="ch-form-section ch-form-section--products">
                                 <div class="ch-form-section__head">
                                     <div>
-                                        <h2 class="ch-form-section__title">Products & Meta catalog</h2>
+                                        <h2 class="ch-form-section__title">Products</h2>
                                         <p class="ch-panel__hint">
-                                            Select products — images, price, and landing URL load automatically from your store.
+                                            Select products for this campaign. Landing page &amp; creatives are set in the ad set planner.
                                         </p>
                                     </div>
                                     <div class="ch-toolbar">
                                         <span class="ch-pill-count" v-if="selectedProducts.length">{{ selectedProducts.length }} selected</span>
-                                        <button
-                                            v-if="selectedProducts.length"
-                                            type="button"
-                                            class="ch-btn ch-btn--primary ch-btn--sm"
-                                            @click="syncSelectedToMeta"
-                                        >
-                                            Sync selected
-                                        </button>
                                     </div>
                                 </div>
 
@@ -197,58 +189,15 @@
                                         v-for="p in selectedProducts"
                                         :key="'sel-' + p.id"
                                         class="ch-selected-product"
-                                        :class="{ 'is-active': productPreview?.product_id === p.id }"
-                                        @click="prepareProductById(p.id)"
                                     >
                                         <img :src="p.cover || p.thumb" :alt="p.name" />
                                         <div class="min-w-0">
                                             <strong class="truncate block">{{ p.name }}</strong>
-                                            <span class="ch-selected-product__meta">
-                                                {{ (p.images || []).length || 1 }} img
-                                                <template v-if="(p.videos || []).length"> · {{ p.videos.length }} vid</template>
-                                                <template v-if="p.meta_sync?.sync_status"> · {{ p.meta_sync.sync_status }}</template>
-                                            </span>
                                         </div>
                                         <button type="button" class="ch-icon-btn" aria-label="Remove" @click.stop="removeSelectedProduct(p.id)">
                                             <i class="fa-solid fa-xmark"></i>
                                         </button>
                                     </article>
-                                </div>
-
-                                <div v-if="productPreview" class="ch-meta-preview">
-                                    <div class="ch-meta-preview__media">
-                                        <img :src="productPreview.preview?.image || productPreview.payload?.image_link" alt="" />
-                                    </div>
-                                    <div class="ch-meta-preview__body">
-                                        <div class="ch-form-section__head" style="margin-bottom:0.5rem">
-                                            <div>
-                                                <h3 class="ch-meta-preview__title">{{ productPreview.preview?.title }}</h3>
-                                                <p class="ch-panel__hint truncate">{{ productPreview.preview?.url }}</p>
-                                            </div>
-                                            <span class="ch-sync-badge" :class="'is-' + (productPreview.sync_status || productPreview.meta?.sync_status || 'pending')">
-                                                {{ productPreview.sync_status || productPreview.meta?.sync_status || 'pending' }}
-                                            </span>
-                                        </div>
-                                        <p class="ch-meta-preview__desc">{{ productPreview.preview?.description }}</p>
-                                        <div class="ch-meta-preview__facts">
-                                            <span>Price {{ productPreview.preview?.price }}</span>
-                                            <span v-if="productPreview.preview?.sale_price">Sale {{ productPreview.preview.sale_price }}</span>
-                                            <span>{{ productPreview.preview?.availability }}</span>
-                                            <span v-if="productPreview.preview?.brand">{{ productPreview.preview.brand }}</span>
-                                            <span v-if="productPreview.preview?.category">{{ productPreview.preview.category }}</span>
-                                        </div>
-                                        <ul v-if="(productPreview.errors || []).length" class="ch-meta-list is-error">
-                                            <li v-for="(e, i) in productPreview.errors" :key="'pe-' + i">{{ e.message || e }}</li>
-                                        </ul>
-                                        <ul v-if="(productPreview.warnings || []).length" class="ch-meta-list is-warn">
-                                            <li v-for="(w, i) in productPreview.warnings" :key="'pw-' + i">{{ w.message || w }}</li>
-                                        </ul>
-                                        <div class="ch-toolbar mt-3">
-                                            <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="validateProductById(productPreview.product_id)">Validate</button>
-                                            <button type="button" class="ch-btn ch-btn--primary ch-btn--sm" @click="syncProductById(productPreview.product_id)">Sync to Meta</button>
-                                            <a v-if="productPreview.preview?.url" :href="productPreview.preview.url" target="_blank" class="ch-btn ch-btn--soft ch-btn--sm">Open landing</a>
-                                        </div>
-                                    </div>
                                 </div>
 
                                 <div class="ch-product-search">
@@ -2800,9 +2749,6 @@ export default {
                 };
                 this.selectedProducts = [...products];
                 this.productPreview = null;
-                if (products[0]) {
-                    await this.prepareProductById(products[0].id);
-                }
                 alertService.success('Dummy data filled — review and Save');
             } catch (e) {
                 alertService.error(e.response?.data?.message || e.message);
@@ -2844,7 +2790,6 @@ export default {
             this.closePlanner();
             this.editorOpen = true;
             this.loadProductPicker();
-            if (products[0]) this.prepareProductById(products[0].id);
             this.scheduleScrollWorkspaceToTop();
         },
         closeDrawer() {
@@ -2862,7 +2807,6 @@ export default {
             }
             this.selectedProducts = [...this.selectedProducts, product];
             this.form.product_ids = this.selectedProducts.map((p) => p.id);
-            this.prepareProductById(product.id);
         },
         removeSelectedProduct(id) {
             this.selectedProducts = this.selectedProducts.filter((p) => p.id !== id);
