@@ -79,6 +79,7 @@ class MarketingCampaignService
         $data['landing_path'] = $data['landing_path'] ?? '/';
         $data['currency'] = $data['currency'] ?? $this->defaultCurrency();
         $data['status'] = $data['status'] ?? 'draft';
+        $data['objective'] = $this->normalizeCampaignObjective($data['objective'] ?? null);
 
         $campaign = MarketingCampaign::query()->create($data);
         $this->syncProducts($campaign, $productIds);
@@ -111,6 +112,10 @@ class MarketingCampaignService
             if ($exists) {
                 throw new Exception('UTM campaign slug already in use.');
             }
+        }
+
+        if (array_key_exists('objective', $data)) {
+            $data['objective'] = $this->normalizeCampaignObjective($data['objective']);
         }
 
         $campaign->update($data);
@@ -371,6 +376,9 @@ class MarketingCampaignService
         $primary = $products[0];
         $economics = $this->aggregateAdsetEconomics($products, $campaignCap);
         $targeting = $this->autoTargetingForProducts($products);
+        if (count($products) === 1 && ! empty($primary->slug)) {
+            $targeting['landing_path'] = '/product/' . ltrim((string) $primary->slug, '/');
+        }
         $name = count($products) === 1
             ? ($campaign->name . ' · ' . $primary->name)
             : ($campaign->name . ' · ' . count($products) . ' products');
@@ -767,6 +775,7 @@ class MarketingCampaignService
                 'call_to_action',
                 'placements',
                 'placements_manual',
+                'landing_path',
             ];
             $patch = [];
             foreach ($allowed as $key) {
@@ -1550,10 +1559,13 @@ class MarketingCampaignService
 
         // Product image → website URL ads are most reliable as OUTCOME_SALES + WEBSITE destination.
         // Pure TRAFFIC shells often reject LINK_CLICKS/WEBSITE combos (subcode 2490408) on newer accounts.
-        $objective = match ($campaign->objective) {
+        $objective = match ((string) $campaign->objective) {
             'awareness' => 'OUTCOME_AWARENESS',
             'traffic' => 'OUTCOME_TRAFFIC',
-            'catalog', 'conversions' => 'OUTCOME_SALES',
+            'engagement' => 'OUTCOME_ENGAGEMENT',
+            'leads' => 'OUTCOME_LEADS',
+            'app_promotion' => 'OUTCOME_APP_PROMOTION',
+            'sales', 'catalog', 'conversions' => 'OUTCOME_SALES',
             default => 'OUTCOME_SALES',
         };
         if ($campaign->products()->exists() && $objective === 'OUTCOME_TRAFFIC') {
@@ -3484,7 +3496,7 @@ class MarketingCampaignService
         $adsCreated = 0;
 
         foreach ($products as $product) {
-            $link = $this->productTrackingLink($campaign, $product, $base);
+            $link = $this->productTrackingLink($campaign, $product, $base, $draft);
             $urlTags = $this->campaignUrlTags($campaign, $product);
             $title = $this->sanitizeMetaAdText((string) $product->name, 100);
             $message = $this->sanitizeMetaAdText(
@@ -3775,7 +3787,7 @@ class MarketingCampaignService
         $cards = [];
         $urlTags = $this->campaignUrlTags($campaign);
         foreach ($products as $product) {
-            $link = $this->productTrackingLink($campaign, $product, $base);
+            $link = $this->productTrackingLink($campaign, $product, $base, $draft);
             $title = $this->sanitizeMetaAdText((string) $product->name, 40);
             $description = $this->sanitizeMetaAdText(
                 strip_tags((string) ($product->description ?: $product->name)),
@@ -3988,17 +4000,43 @@ class MarketingCampaignService
 
     /**
      * Product landing URL with campaign UTM params (for analytics).
+     * Ad set targeting.landing_path overrides the default /product/{slug} path when set.
      */
-    private function productTrackingLink(MarketingCampaign $campaign, $product, string $base): string
-    {
-        $link = $base . '/product/' . ltrim((string) $product->slug, '/');
+    private function productTrackingLink(
+        MarketingCampaign $campaign,
+        $product,
+        string $base,
+        ?MarketingCampaignAdset $draft = null
+    ): string {
+        $override = '';
+        if ($draft) {
+            $targeting = is_array($draft->targeting) ? $draft->targeting : [];
+            $override = trim((string) ($targeting['landing_path'] ?? ''));
+        }
+
+        if ($override !== '') {
+            if (preg_match('#^https?://#i', $override) === 1) {
+                $link = $override;
+            } else {
+                $link = $base . '/' . ltrim($override, '/');
+            }
+        } else {
+            $link = $base . '/product/' . ltrim((string) $product->slug, '/');
+        }
+
         $params = [];
         parse_str((string) ($campaign->utm_query ?? ''), $params);
         $params['utm_content'] = Str::slug((string) ($product->slug ?: $product->name ?: ('product-' . $product->id)))
             ?: ('product-' . $product->id);
         $q = http_build_query(array_filter($params, fn ($v) => $v !== null && $v !== ''));
 
-        return $q !== '' ? ($link . '?' . $q) : $link;
+        // Absolute override URLs may already include a query string.
+        if ($q === '') {
+            return $link;
+        }
+        $sep = str_contains($link, '?') ? '&' : '?';
+
+        return $link . $sep . $q;
     }
 
     /**
@@ -4524,6 +4562,21 @@ class MarketingCampaignService
         }
 
         return AnalyticsSite::query()->where('is_active', true)->orderBy('id')->value('id');
+    }
+
+    private function normalizeCampaignObjective(mixed $objective): string
+    {
+        $value = strtolower(trim((string) $objective));
+
+        return match ($value) {
+            'conversions', 'catalog', 'sales' => 'sales',
+            'traffic' => 'traffic',
+            'awareness' => 'awareness',
+            'engagement' => 'engagement',
+            'leads' => 'leads',
+            'app_promotion' => 'app_promotion',
+            default => 'sales',
+        };
     }
 
     private function defaultSourceForChannel(string $channel): string

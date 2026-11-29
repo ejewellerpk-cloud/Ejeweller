@@ -19,7 +19,22 @@ class MarketingCampaignRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:190'],
             'channel' => ['nullable', 'string', 'max:32'],
-            'objective' => ['nullable', 'string', 'max:32'],
+            'objective' => [
+                'nullable',
+                'string',
+                'max:32',
+                Rule::in([
+                    'sales',
+                    'traffic',
+                    'awareness',
+                    'engagement',
+                    'leads',
+                    'app_promotion',
+                    // Legacy values still accepted from older campaigns
+                    'conversions',
+                    'catalog',
+                ]),
+            ],
             'status' => ['nullable', 'string', 'max:16'],
             'utm_source' => ['nullable', 'string', 'max:64'],
             'utm_medium' => ['nullable', 'string', 'max:64'],

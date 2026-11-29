@@ -21,7 +21,7 @@
                             Review each ad set, merge products, edit audience & budget — then push drafts to Meta as PAUSED.
                         </template>
                         <template v-else-if="editorOpen">
-                            Configure basics, tracking, budget, and link products from your catalog — laptop-optimized workspace.
+                            Set name, objective & products — budgets and landing pages are configured per ad set.
                         </template>
                         <template v-else>
                             Launch Meta ads, track ROAS, recover carts, sync audiences & catalog — one place.
@@ -128,18 +128,24 @@
                         <div class="ch-editor__main">
                             <section class="ch-form-section">
                                 <h2 id="campaign-editor-title" class="ch-form-section__title">Basics</h2>
-                                <div class="ch-form-grid ch-form-grid--3">
-                                    <div class="ch-field ch-field--span-2">
+                                <p class="ch-panel__hint" style="margin-top:-0.35rem;margin-bottom:0.85rem">
+                                    Campaign shell only — landing page, budget &amp; audience live on each ad set.
+                                </p>
+                                <div class="ch-form-grid ch-form-grid--2">
+                                    <div class="ch-field ch-field--full">
                                         <label for="campaign_name">Name</label>
                                         <input id="campaign_name" v-model="form.name" required />
                                     </div>
                                     <div class="ch-field">
-                                        <label for="campaign_status">Status</label>
-                                        <select id="campaign_status" v-model="form.status">
-                                            <option value="draft">Draft</option>
-                                            <option value="active">Active</option>
-                                            <option value="paused">Paused</option>
-                                            <option value="completed">Completed</option>
+                                        <label for="campaign_objective">Objective</label>
+                                        <select id="campaign_objective" v-model="form.objective">
+                                            <option
+                                                v-for="opt in objectiveOptions"
+                                                :key="opt.value"
+                                                :value="opt.value"
+                                            >
+                                                {{ opt.label }}
+                                            </option>
                                         </select>
                                     </div>
                                     <div class="ch-field">
@@ -152,69 +158,13 @@
                                         </select>
                                     </div>
                                     <div class="ch-field">
-                                        <label for="campaign_objective">Objective</label>
-                                        <select id="campaign_objective" v-model="form.objective">
-                                            <option value="conversions">Conversions</option>
-                                            <option value="traffic">Traffic</option>
-                                            <option value="awareness">Awareness</option>
-                                            <option value="catalog">Catalog sales</option>
+                                        <label for="campaign_status">Status</label>
+                                        <select id="campaign_status" v-model="form.status">
+                                            <option value="draft">Draft</option>
+                                            <option value="active">Active</option>
+                                            <option value="paused">Paused</option>
+                                            <option value="completed">Completed</option>
                                         </select>
-                                    </div>
-                                    <div class="ch-field">
-                                        <label for="campaign_landing">Landing path</label>
-                                        <input id="campaign_landing" v-model="form.landing_path" placeholder="/" />
-                                    </div>
-                                </div>
-                            </section>
-
-                            <section class="ch-form-section">
-                                <h2 class="ch-form-section__title">Tracking & UTM</h2>
-                                <div class="ch-form-grid ch-form-grid--3">
-                                    <div class="ch-field">
-                                        <label for="campaign_utm_source">utm_source</label>
-                                        <input id="campaign_utm_source" v-model="form.utm_source" />
-                                    </div>
-                                    <div class="ch-field">
-                                        <label for="campaign_utm_medium">utm_medium</label>
-                                        <input id="campaign_utm_medium" v-model="form.utm_medium" />
-                                    </div>
-                                    <div class="ch-field">
-                                        <label for="campaign_utm_campaign">utm_campaign</label>
-                                        <input id="campaign_utm_campaign" v-model="form.utm_campaign" placeholder="Auto if empty" />
-                                    </div>
-                                    <div class="ch-field">
-                                        <label for="campaign_utm_content">utm_content</label>
-                                        <input id="campaign_utm_content" v-model="form.utm_content" />
-                                    </div>
-                                    <div class="ch-field">
-                                        <label for="campaign_utm_term">utm_term</label>
-                                        <input id="campaign_utm_term" v-model="form.utm_term" />
-                                    </div>
-                                </div>
-                            </section>
-
-                            <section class="ch-form-section">
-                                <h2 class="ch-form-section__title">Budget & schedule</h2>
-                                <div class="ch-form-grid ch-form-grid--4">
-                                    <div class="ch-field">
-                                        <label for="campaign_daily_budget">Daily budget</label>
-                                        <input id="campaign_daily_budget" v-model="form.daily_budget" type="number" min="0" step="0.01" />
-                                    </div>
-                                    <div class="ch-field">
-                                        <label for="campaign_total_budget">Total budget</label>
-                                        <input id="campaign_total_budget" v-model="form.total_budget" type="number" min="0" step="0.01" />
-                                    </div>
-                                    <div class="ch-field">
-                                        <label for="campaign_starts_at">Starts</label>
-                                        <input id="campaign_starts_at" v-model="form.starts_at" type="date" />
-                                    </div>
-                                    <div class="ch-field">
-                                        <label for="campaign_ends_at">Ends</label>
-                                        <input id="campaign_ends_at" v-model="form.ends_at" type="date" />
-                                    </div>
-                                    <div class="ch-field ch-field--full">
-                                        <label for="campaign_notes">Notes</label>
-                                        <textarea id="campaign_notes" v-model="form.notes" rows="3"></textarea>
                                     </div>
                                 </div>
                             </section>
@@ -547,6 +497,23 @@
 
                                 <div v-if="plannerEditId === a.id" class="ch-plan-edit">
                                     <div class="ch-form-grid ch-form-grid--3">
+                                        <div class="ch-field ch-field--full">
+                                            <label>Product landing path</label>
+                                            <input
+                                                v-model="plannerEditForm.landing_path"
+                                                type="text"
+                                                placeholder="/product/your-product-slug"
+                                            />
+                                            <p class="ch-panel__hint">
+                                                Ad click URL path (product page). Default uses the product slug.
+                                                <a
+                                                    v-if="plannerEditForm.landing_path"
+                                                    :href="landingPathPreviewUrl(plannerEditForm.landing_path)"
+                                                    target="_blank"
+                                                    rel="noopener"
+                                                >Open preview</a>
+                                            </p>
+                                        </div>
                                         <div class="ch-field">
                                             <label>Daily budget</label>
                                             <input v-model.number="plannerEditForm.daily_budget" type="number" min="300" step="50" />
@@ -647,6 +614,9 @@
                                                         · offer {{ formatMoney(a.effective_price) }}
                                                     </template>
                                                     · {{ creativeCountHint(a, p.id) }}
+                                                </span>
+                                                <span class="ch-plan-prod__landing truncate" :title="adsetProductLandingPath(a, p)">
+                                                    Landing: {{ adsetProductLandingPath(a, p) }}
                                                 </span>
                                             </div>
                                             <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
@@ -1812,11 +1782,20 @@ import axios from 'axios';
 import LoadingComponent from '../components/LoadingComponent.vue';
 import alertService from '../../../services/alertService';
 
+const OBJECTIVE_OPTIONS = [
+    { value: 'sales', label: 'Sales' },
+    { value: 'traffic', label: 'Traffic' },
+    { value: 'awareness', label: 'Awareness' },
+    { value: 'engagement', label: 'Engagement' },
+    { value: 'leads', label: 'Leads' },
+    { value: 'app_promotion', label: 'App promotion' },
+];
+
 const emptyForm = () => ({
     id: null,
     name: '',
     channel: 'meta',
-    objective: 'conversions',
+    objective: 'sales',
     status: 'draft',
     utm_source: 'facebook',
     utm_medium: 'cpc',
@@ -1831,6 +1810,13 @@ const emptyForm = () => ({
     notes: '',
     product_ids: [],
 });
+
+const normalizeObjective = (value) => {
+    const raw = String(value || '').toLowerCase();
+    if (raw === 'conversions' || raw === 'catalog') return 'sales';
+    if (OBJECTIVE_OPTIONS.some((o) => o.value === raw)) return raw;
+    return 'sales';
+};
 
 const IMAGE_PLACEMENTS = [
     'facebook_feed',
@@ -1981,6 +1967,7 @@ export default {
             creativeDragMoved: false,
             plannerEditForm: {
                 name: '',
+                landing_path: '',
                 daily_budget: 300,
                 age_min: 18,
                 age_max: 65,
@@ -1992,6 +1979,7 @@ export default {
                 call_to_action: 'BUY_NOW',
                 creative_format: 'multi',
             },
+            objectiveOptions: OBJECTIVE_OPTIONS,
             placementOptions: PLACEMENT_OPTIONS,
             ctaOptions: CTA_OPTIONS,
             pushProgress: {
@@ -2777,26 +2765,22 @@ export default {
         },
         dummyCampaignPayload(products = []) {
             const stamp = Date.now().toString().slice(-6);
-            const start = new Date();
-            const end = new Date();
-            end.setDate(end.getDate() + 14);
-            const first = products[0];
 
             return {
                 name: `Dummy Test Campaign ${stamp}`,
                 channel: 'meta',
-                objective: 'traffic',
+                objective: 'sales',
                 status: 'draft',
                 utm_source: 'facebook',
                 utm_medium: 'cpc',
                 utm_campaign: `dummy-test-${stamp}`,
                 utm_content: 'dummy_ad',
                 utm_term: 'jewellery',
-                landing_path: first?.slug ? `/product/${first.slug}` : '/',
-                daily_budget: 500,
-                total_budget: 5000,
-                starts_at: start.toISOString().slice(0, 10),
-                ends_at: end.toISOString().slice(0, 10),
+                landing_path: '/',
+                daily_budget: null,
+                total_budget: null,
+                starts_at: '',
+                ends_at: '',
                 notes: 'Auto-generated dummy campaign for testing. Safe to delete.',
                 product_ids: products.slice(0, 2).map((p) => p.id),
             };
@@ -2848,6 +2832,7 @@ export default {
             this.form = {
                 ...emptyForm(),
                 ...c,
+                objective: normalizeObjective(c.objective),
                 starts_at: c.starts_at || '',
                 ends_at: c.ends_at || '',
                 product_ids: products.map((p) => p.id),
@@ -2996,6 +2981,7 @@ export default {
             try {
                 const payload = {
                     ...this.form,
+                    objective: normalizeObjective(this.form.objective),
                     product_ids: this.selectedProducts.map((p) => p.id),
                 };
                 if (this.form.id) {
@@ -3928,6 +3914,7 @@ export default {
             const cta = String(t.call_to_action || 'BUY_NOW').toUpperCase();
             this.plannerEditForm = {
                 name: a.name || '',
+                landing_path: this.adsetLandingPath(a),
                 daily_budget: Math.max(300, Number(a.daily_budget) || 300),
                 age_min: Number(t.age_min) || 18,
                 age_max: Number(t.preferred_age_max || t.age_max) || 65,
@@ -3942,6 +3929,52 @@ export default {
                 creative_format: this.normalizeFormat(t.creative_format),
             };
             this.plannerEditId = a.id;
+        },
+        defaultProductLandingPath(product) {
+            if (!product) return '/';
+            const slug = String(product.slug || '').trim();
+            if (slug) return `/product/${slug.replace(/^\/+/, '')}`;
+            const url = String(product.url || '').trim();
+            if (url) {
+                try {
+                    return new URL(url, window.location.origin).pathname || '/';
+                } catch (e) {
+                    /* ignore */
+                }
+            }
+            return '/';
+        },
+        adsetLandingPath(adset) {
+            const override = String(adset?.targeting?.landing_path || '').trim();
+            if (override) return override.startsWith('/') || /^https?:\/\//i.test(override)
+                ? override
+                : `/${override}`;
+            const products = adset?.products || [];
+            if (products.length === 1) {
+                return this.defaultProductLandingPath(products[0]);
+            }
+            const fromCampaign = (this.plannerCampaign?.products || []).find(
+                (p) => p.id === (adset?.product_id || products[0]?.id)
+            );
+            return this.defaultProductLandingPath(fromCampaign || products[0]);
+        },
+        adsetProductLandingPath(adset, product) {
+            const override = String(adset?.targeting?.landing_path || '').trim();
+            if (override && (adset?.products || []).length <= 1) {
+                return override.startsWith('/') || /^https?:\/\//i.test(override)
+                    ? override
+                    : `/${override}`;
+            }
+            const fromCampaign = (this.plannerCampaign?.products || []).find((p) => p.id === product?.id);
+            return this.defaultProductLandingPath(fromCampaign || product);
+        },
+        landingPathPreviewUrl(path) {
+            const raw = String(path || '/').trim() || '/';
+            if (/^https?:\/\//i.test(raw)) return raw;
+            const origin = (typeof window !== 'undefined' && window.location?.origin)
+                ? window.location.origin
+                : '';
+            return `${origin}/${raw.replace(/^\/+/, '')}`;
         },
         productImageItems(p) {
             if (Array.isArray(p?.image_items) && p.image_items.length) {
@@ -4258,6 +4291,8 @@ export default {
                     return;
                 }
             }
+            const landingPath = String(this.plannerEditForm.landing_path || '').trim()
+                || this.adsetLandingPath(a);
             const targeting = {
                 ...(a.targeting || {}),
                 geo_locations: { countries: [(this.plannerEditForm.country || 'PK').toUpperCase()] },
@@ -4272,6 +4307,9 @@ export default {
                 call_to_action: this.plannerEditForm.call_to_action || 'BUY_NOW',
                 creative_format: this.normalizeFormat(this.plannerEditForm.creative_format),
                 creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
+                landing_path: landingPath.startsWith('/') || /^https?:\/\//i.test(landingPath)
+                    ? landingPath
+                    : `/${landingPath}`,
             };
             if (targeting.creative_format === 'carousel' && this.totalSelectedCreativeCount(a) < 2) {
                 targeting.creative_format = 'multi';
@@ -4294,6 +4332,7 @@ export default {
                             call_to_action: targeting.call_to_action,
                             placements: targeting.placements,
                             placements_manual: targeting.placements_manual,
+                            landing_path: targeting.landing_path,
                         },
                         creative_media_ids: targeting.creative_media_ids || {},
                         creative_video_ids: targeting.creative_video_ids || {},
@@ -5265,6 +5304,12 @@ export default {
 .ch-plan-prod strong {
     display: block;
     font-size: 0.8rem;
+}
+.ch-plan-prod__landing {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.72rem;
+    color: #64748b;
 }
 .ch-plan-prod__row span {
     font-size: 0.72rem;

@@ -98,6 +98,8 @@ class MarketingCampaignResource extends JsonResource
                             'id' => $p->id,
                             'name' => $p->name,
                             'sku' => $p->sku,
+                            'slug' => $p->slug,
+                            'url' => rtrim(config('app.url'), '/') . '/product/' . $p->slug,
                             'thumb' => $p->thumb ?? $p->cover ?? null,
                             'selling_price' => (float) ($p->selling_price ?? 0),
                             'image_items' => array_slice($p->image_items ?? [], 0, 12),
