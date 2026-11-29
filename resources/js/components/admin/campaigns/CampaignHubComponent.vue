@@ -2200,6 +2200,27 @@ export default {
                 { variant: 'meta', confirmLabel: 'Yes, delete on Meta', cancelLabel: 'Admin only' }
             );
         },
+        async confirmAdminOnlyDelete(kind, message) {
+            return this.showConfirm(
+                `${message}\n\nDelete the ${kind} from admin only and keep the Meta copy?`,
+                'Delete from admin only?',
+                { variant: 'meta', confirmLabel: 'Delete admin only', cancelLabel: 'Keep both' }
+            );
+        },
+        async handleDeleteFailure(kind, message) {
+            const text = message || `Could not delete ${kind}`;
+            const canFallback = /delete without meta|admin record was not deleted|local record kept/i.test(text);
+            if (!canFallback) {
+                await this.showNotice({
+                    type: 'error',
+                    variant: 'meta',
+                    title: 'Delete failed',
+                    message: text,
+                });
+                return false;
+            }
+            return this.confirmAdminOnlyDelete(kind, text);
+        },
         async destroy(c) {
             const ok = await this.showConfirm(
                 `Delete campaign “${c.name}” from admin?\nThis cannot be undone.`,
@@ -2215,29 +2236,63 @@ export default {
 
             this.loading.isActive = true;
             try {
-                const res = await axios.delete(`admin/campaigns/${c.id}`, {
+                let res = await axios.delete(`admin/campaigns/${c.id}`, {
                     params: { delete_from_meta: deleteFromMeta ? 1 : 0 },
                 });
-                const d = res.data?.data || {};
+                let d = res.data?.data || {};
                 if (res.data?.status === false || d.ok === false) {
-                    await this.showNotice({
-                        type: 'error',
-                        variant: 'meta',
-                        title: 'Delete failed',
-                        message: d.message || res.data?.message || 'Could not delete campaign',
+                    const goAdminOnly = deleteFromMeta
+                        ? await this.handleDeleteFailure('campaign', d.message || res.data?.message || 'Could not delete campaign')
+                        : false;
+                    if (!goAdminOnly) return;
+                    res = await axios.delete(`admin/campaigns/${c.id}`, {
+                        params: { delete_from_meta: 0 },
                     });
-                    return;
+                    d = res.data?.data || {};
+                    if (res.data?.status === false || d.ok === false) {
+                        await this.showNotice({
+                            type: 'error',
+                            variant: 'meta',
+                            title: 'Delete failed',
+                            message: d.message || res.data?.message || 'Could not delete campaign',
+                        });
+                        return;
+                    }
                 }
                 await this.loadCampaigns();
                 alertService.success(d.message || res.data?.message || 'Deleted');
             } catch (e) {
                 const d = e.response?.data?.data || {};
-                await this.showNotice({
-                    type: 'error',
-                    variant: 'meta',
-                    title: 'Delete failed',
-                    message: d.message || e.response?.data?.message || e.message,
-                });
+                const text = d.message || e.response?.data?.message || e.message;
+                const goAdminOnly = deleteFromMeta
+                    ? await this.handleDeleteFailure('campaign', text)
+                    : false;
+                if (!goAdminOnly) return;
+                try {
+                    const res = await axios.delete(`admin/campaigns/${c.id}`, {
+                        params: { delete_from_meta: 0 },
+                    });
+                    const data = res.data?.data || {};
+                    if (res.data?.status === false || data.ok === false) {
+                        await this.showNotice({
+                            type: 'error',
+                            variant: 'meta',
+                            title: 'Delete failed',
+                            message: data.message || res.data?.message || 'Could not delete campaign',
+                        });
+                        return;
+                    }
+                    await this.loadCampaigns();
+                    alertService.success(data.message || res.data?.message || 'Deleted');
+                } catch (fallbackError) {
+                    const fd = fallbackError.response?.data?.data || {};
+                    await this.showNotice({
+                        type: 'error',
+                        variant: 'meta',
+                        title: 'Delete failed',
+                        message: fd.message || fallbackError.response?.data?.message || fallbackError.message,
+                    });
+                }
             } finally {
                 this.loading.isActive = false;
             }
@@ -2257,18 +2312,28 @@ export default {
 
             this.loading.isActive = true;
             try {
-                const res = await axios.delete(`admin/campaigns/${c.id}/adsets/${a.id}`, {
+                let res = await axios.delete(`admin/campaigns/${c.id}/adsets/${a.id}`, {
                     params: { delete_from_meta: deleteFromMeta ? 1 : 0 },
                 });
-                const d = res.data?.data || {};
+                let d = res.data?.data || {};
                 if (res.data?.status === false || d.ok === false) {
-                    await this.showNotice({
-                        type: 'error',
-                        variant: 'meta',
-                        title: 'Delete failed',
-                        message: d.message || res.data?.message || 'Could not delete ad set',
+                    const goAdminOnly = deleteFromMeta
+                        ? await this.handleDeleteFailure('ad set', d.message || res.data?.message || 'Could not delete ad set')
+                        : false;
+                    if (!goAdminOnly) return;
+                    res = await axios.delete(`admin/campaigns/${c.id}/adsets/${a.id}`, {
+                        params: { delete_from_meta: 0 },
                     });
-                    return;
+                    d = res.data?.data || {};
+                    if (res.data?.status === false || d.ok === false) {
+                        await this.showNotice({
+                            type: 'error',
+                            variant: 'meta',
+                            title: 'Delete failed',
+                            message: d.message || res.data?.message || 'Could not delete ad set',
+                        });
+                        return;
+                    }
                 }
                 await this.loadCampaigns();
                 if (this.plannerOpen && this.plannerCampaign?.id === c.id) {
@@ -2277,12 +2342,39 @@ export default {
                 alertService.success(d.message || res.data?.message || 'Ad set deleted');
             } catch (e) {
                 const d = e.response?.data?.data || {};
-                await this.showNotice({
-                    type: 'error',
-                    variant: 'meta',
-                    title: 'Delete failed',
-                    message: d.message || e.response?.data?.message || e.message,
-                });
+                const text = d.message || e.response?.data?.message || e.message;
+                const goAdminOnly = deleteFromMeta
+                    ? await this.handleDeleteFailure('ad set', text)
+                    : false;
+                if (!goAdminOnly) return;
+                try {
+                    const res = await axios.delete(`admin/campaigns/${c.id}/adsets/${a.id}`, {
+                        params: { delete_from_meta: 0 },
+                    });
+                    const data = res.data?.data || {};
+                    if (res.data?.status === false || data.ok === false) {
+                        await this.showNotice({
+                            type: 'error',
+                            variant: 'meta',
+                            title: 'Delete failed',
+                            message: data.message || res.data?.message || 'Could not delete ad set',
+                        });
+                        return;
+                    }
+                    await this.loadCampaigns();
+                    if (this.plannerOpen && this.plannerCampaign?.id === c.id) {
+                        this.plannerCampaign = (this.campaigns || []).find((x) => x.id === c.id) || null;
+                    }
+                    alertService.success(data.message || res.data?.message || 'Ad set deleted');
+                } catch (fallbackError) {
+                    const fd = fallbackError.response?.data?.data || {};
+                    await this.showNotice({
+                        type: 'error',
+                        variant: 'meta',
+                        title: 'Delete failed',
+                        message: fd.message || fallbackError.response?.data?.message || fallbackError.message,
+                    });
+                }
             } finally {
                 this.loading.isActive = false;
             }
