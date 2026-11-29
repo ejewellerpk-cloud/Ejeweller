@@ -19,6 +19,22 @@
         return;
     }
 
+    function isInternalPath(path) {
+        path = String(path || w.location.pathname || '').toLowerCase();
+        return path === '/admin'
+            || path.indexOf('/admin/') === 0
+            || path === '/pos'
+            || path.indexOf('/pos/') === 0
+            || path === '/exception'
+            || path.indexOf('/api/admin') === 0;
+    }
+
+    // Customer behaviour only — never track admin/POS tooling.
+    if (isInternalPath(w.location.pathname)) {
+        log('skipped internal/admin path', w.location.pathname);
+        return;
+    }
+
     var lastSiteKey = storageGet('analytics_site_key');
     if (lastSiteKey && lastSiteKey !== siteKey) {
         try {
@@ -221,6 +237,7 @@
     }
 
     var pageView = debounce(function () {
+        if (isInternalPath(w.location.pathname)) return;
         var now = Date.now();
         if (now - lastPageView < 800) return;
         lastPageView = now;
@@ -228,6 +245,7 @@
     }, 300);
 
     function track(name, category, props) {
+        if (isInternalPath(w.location.pathname)) return;
         enqueue(buildEvent(name, category || 'general', props || {}));
     }
 

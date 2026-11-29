@@ -2,6 +2,7 @@
 
 namespace App\Analytics\Services;
 
+use App\Analytics\Support\AnalyticsPathFilter;
 use App\Analytics\Support\AnalyticsRedis;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -24,21 +25,40 @@ class AnalyticsRealtimeService
         return 'analytics:rt:cache:' . $siteId . ':' . $suffix;
     }
 
-    public function touchActiveVisitor(int $siteId, string $sessionUuid): void
+    /**
+     * @param  array{country?:?string,city?:?string,path?:?string,page_url?:?string}  $meta
+     */
+    public function touchActiveVisitor(int $siteId, string $sessionUuid, array $meta = []): void
     {
+        $path = AnalyticsPathFilter::normalizePath($meta['path'] ?? $meta['page_url'] ?? null);
+        if (AnalyticsPathFilter::isInternal($path)) {
+            return;
+        }
+
+        $payload = [
+            'session_uuid' => $sessionUuid,
+            'country' => $this->cleanGeo($meta['country'] ?? null, 8),
+            'city' => $this->cleanGeo($meta['city'] ?? null, 128),
+            'path' => $path !== '' ? $path : '/',
+            'ts' => now()->timestamp,
+        ];
+
         if (!AnalyticsRedis::available()) {
             $key = $this->cacheKey($siteId, 'active');
             $active = Cache::get($key, []);
-            $active[$sessionUuid] = now()->timestamp;
+            $active[$sessionUuid] = $payload;
             Cache::put($key, $active, now()->addMinutes(10));
 
             return;
         }
 
         $key = $this->prefix($siteId) . ':active';
+        $metaKey = $this->prefix($siteId) . ':active_meta';
         $window = config('analytics.realtime.active_window_seconds', 300);
         Redis::zadd($key, now()->timestamp, $sessionUuid);
+        Redis::hset($metaKey, $sessionUuid, json_encode($payload));
         Redis::expire($key, $window + 60);
+        Redis::expire($metaKey, $window + 60);
         Redis::zremrangebyscore($key, 0, now()->subSeconds($window)->timestamp);
     }
 
@@ -62,6 +82,11 @@ class AnalyticsRealtimeService
 
     public function recordPage(int $siteId, string $path): void
     {
+        $path = AnalyticsPathFilter::normalizePath($path);
+        if ($path === '' || AnalyticsPathFilter::isInternal($path)) {
+            return;
+        }
+
         $path = mb_substr($path, 0, 512);
         $day = $this->todayKey();
 
@@ -97,59 +122,152 @@ class AnalyticsRealtimeService
         Redis::expire($key, 172800);
     }
 
-    public function snapshot(int $siteId): array
+    /**
+     * @param  array{country?:?string,city?:?string}  $filters
+     */
+    public function snapshot(int $siteId, array $filters = []): array
     {
+        $live = $this->liveVisitors($siteId, $filters);
+
         if (!AnalyticsRedis::available()) {
-            return $this->snapshotFromCache($siteId);
+            $base = $this->snapshotFromCache($siteId);
+        } else {
+            $prefix = $this->prefix($siteId);
+            $day = $this->todayKey();
+            $counters = Redis::hgetall($prefix . ':counters:' . $day) ?: [];
+            $pages = $this->zsetTop($prefix . ':pages:' . $day, 8);
+            $sources = $this->zsetTop($prefix . ':sources:' . $day, 8);
+
+            $base = [
+                'page_views_today' => (int) ($counters['page_views'] ?? 0),
+                'orders_today' => (int) ($counters['orders'] ?? 0),
+                'add_to_carts_today' => (int) ($counters['add_to_cart'] ?? 0),
+                'top_pages' => array_values(array_filter(
+                    $pages,
+                    fn ($row) => !AnalyticsPathFilter::isInternal($row['label'] ?? null)
+                )),
+                'top_sources' => $sources,
+                'updated_at' => now()->toIso8601String(),
+            ];
         }
 
-        $prefix = $this->prefix($siteId);
-        $day = $this->todayKey();
-        $window = config('analytics.realtime.active_window_seconds', 300);
-        $activeKey = $prefix . ':active';
-        Redis::zremrangebyscore($activeKey, 0, now()->subSeconds($window)->timestamp);
-        $activeVisitors = (int) Redis::zcard($activeKey);
-
-        $counters = Redis::hgetall($prefix . ':counters:' . $day) ?: [];
-        $pages = $this->zsetTop($prefix . ':pages:' . $day, 5);
-        $sources = $this->zsetTop($prefix . ':sources:' . $day, 5);
-
-        $data = [
-            'active_visitors' => $activeVisitors,
-            'page_views_today' => (int) ($counters['page_views'] ?? 0),
-            'orders_today' => (int) ($counters['orders'] ?? 0),
-            'add_to_carts_today' => (int) ($counters['add_to_cart'] ?? 0),
-            'top_pages' => $pages,
-            'top_sources' => $sources,
-            'updated_at' => now()->toIso8601String(),
-        ];
-
+        $data = array_merge($base, $live);
         $this->cacheSnapshot($siteId, $data);
 
         return $data;
     }
 
+    /**
+     * @param  array{country?:?string,city?:?string}  $filters
+     * @return array{
+     *   active_visitors:int,
+     *   live_visitors:list<array<string,mixed>>,
+     *   countries:list<string>,
+     *   cities:list<string>
+     * }
+     */
+    public function liveVisitors(int $siteId, array $filters = []): array
+    {
+        $countryFilter = $this->cleanGeo($filters['country'] ?? null, 8);
+        $cityFilter = $this->cleanGeo($filters['city'] ?? null, 128);
+        $window = config('analytics.realtime.active_window_seconds', 300);
+        $cutoff = now()->subSeconds($window)->timestamp;
+
+        $rows = [];
+        if (!AnalyticsRedis::available()) {
+            $active = Cache::get($this->cacheKey($siteId, 'active'), []);
+            foreach ($active as $sessionUuid => $meta) {
+                if (is_int($meta) || is_numeric($meta)) {
+                    if ((int) $meta < $cutoff) {
+                        continue;
+                    }
+                    $meta = ['session_uuid' => (string) $sessionUuid, 'ts' => (int) $meta, 'path' => '/', 'country' => null, 'city' => null];
+                }
+                if (!is_array($meta) || (int) ($meta['ts'] ?? 0) < $cutoff) {
+                    continue;
+                }
+                if (AnalyticsPathFilter::isInternal($meta['path'] ?? null)) {
+                    continue;
+                }
+                $rows[] = $this->normalizeLiveRow($meta, (string) $sessionUuid);
+            }
+        } else {
+            $key = $this->prefix($siteId) . ':active';
+            $metaKey = $this->prefix($siteId) . ':active_meta';
+            Redis::zremrangebyscore($key, 0, $cutoff);
+            $members = Redis::zrevrange($key, 0, 199) ?: [];
+            $rawMeta = $members ? (Redis::hmget($metaKey, $members) ?: []) : [];
+            foreach ($members as $i => $sessionUuid) {
+                $decoded = json_decode((string) ($rawMeta[$i] ?? ''), true);
+                if (!is_array($decoded)) {
+                    $decoded = ['session_uuid' => $sessionUuid, 'path' => '/', 'country' => null, 'city' => null, 'ts' => now()->timestamp];
+                }
+                if (AnalyticsPathFilter::isInternal($decoded['path'] ?? null)) {
+                    continue;
+                }
+                $rows[] = $this->normalizeLiveRow($decoded, (string) $sessionUuid);
+            }
+        }
+
+        $countries = collect($rows)->pluck('country')->filter()->unique()->sort()->values()->all();
+        $cities = collect($rows)->pluck('city')->filter()->unique()->sort()->values()->all();
+
+        if ($countryFilter) {
+            $rows = array_values(array_filter($rows, fn ($r) => strcasecmp((string) ($r['country'] ?? ''), $countryFilter) === 0));
+        }
+        if ($cityFilter) {
+            $rows = array_values(array_filter($rows, fn ($r) => strcasecmp((string) ($r['city'] ?? ''), $cityFilter) === 0));
+        }
+
+        return [
+            'active_visitors' => count($rows),
+            'live_visitors' => array_slice($rows, 0, 100),
+            'countries' => $countries,
+            'cities' => $cities,
+        ];
+    }
+
     private function snapshotFromCache(int $siteId): array
     {
         $day = $this->todayKey();
-        $window = config('analytics.realtime.active_window_seconds', 300);
-        $cutoff = now()->subSeconds($window)->timestamp;
-        $active = Cache::get($this->cacheKey($siteId, 'active'), []);
-        $activeVisitors = collect($active)->filter(fn ($ts) => $ts >= $cutoff)->count();
-
         $counters = Cache::get($this->cacheKey($siteId, 'counters:' . $day), []);
-        $pages = $this->topFromAssoc(Cache::get($this->cacheKey($siteId, 'pages:' . $day), []), 5);
-        $sources = $this->topFromAssoc(Cache::get($this->cacheKey($siteId, 'sources:' . $day), []), 5);
+        $pages = $this->topFromAssoc(Cache::get($this->cacheKey($siteId, 'pages:' . $day), []), 8);
+        $sources = $this->topFromAssoc(Cache::get($this->cacheKey($siteId, 'sources:' . $day), []), 8);
 
         return [
-            'active_visitors' => $activeVisitors,
             'page_views_today' => (int) ($counters['page_views'] ?? 0),
             'orders_today' => (int) ($counters['orders'] ?? 0),
             'add_to_carts_today' => (int) ($counters['add_to_cart'] ?? 0),
-            'top_pages' => $pages,
+            'top_pages' => array_values(array_filter(
+                $pages,
+                fn ($row) => !AnalyticsPathFilter::isInternal($row['label'] ?? null)
+            )),
             'top_sources' => $sources,
             'updated_at' => now()->toIso8601String(),
         ];
+    }
+
+    private function normalizeLiveRow(array $meta, string $sessionUuid): array
+    {
+        return [
+            'session_uuid' => (string) ($meta['session_uuid'] ?? $sessionUuid),
+            'country' => $this->cleanGeo($meta['country'] ?? null, 8),
+            'city' => $this->cleanGeo($meta['city'] ?? null, 128),
+            'path' => AnalyticsPathFilter::normalizePath($meta['path'] ?? '/') ?: '/',
+            'seen_at' => isset($meta['ts'])
+                ? Carbon::createFromTimestamp((int) $meta['ts'])->toIso8601String()
+                : now()->toIso8601String(),
+        ];
+    }
+
+    private function cleanGeo(mixed $value, int $max): ?string
+    {
+        $v = trim((string) ($value ?? ''));
+        if ($v === '' || strtoupper($v) === 'XX' || strtoupper($v) === 'T1') {
+            return null;
+        }
+
+        return mb_substr($v, 0, $max);
     }
 
     private function topFromAssoc(array $data, int $limit): array

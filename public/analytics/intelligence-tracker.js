@@ -8,6 +8,16 @@
     var cfg = w.__ANALYTICS__ || {};
     if (!cfg.siteKey) return;
 
+    function isInternalPath(path) {
+        path = String(path || w.location.pathname || '').toLowerCase();
+        return path === '/admin'
+            || path.indexOf('/admin/') === 0
+            || path === '/pos'
+            || path.indexOf('/pos/') === 0
+            || path === '/exception';
+    }
+    if (isInternalPath(w.location.pathname)) return;
+
     var endpoint = (cfg.endpoint || '/api/analytics/v1/collect').replace(/\/collect\/?$/, '/collect/behavior');
     var queue = [];
     var flushMs = cfg.behaviorFlushMs || 5000;

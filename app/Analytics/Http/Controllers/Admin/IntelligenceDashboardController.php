@@ -101,7 +101,10 @@ class IntelligenceDashboardController extends AdminController
 
         return response()->json([
             'success' => true,
-            'data' => $realtime->snapshot($site->id),
+            'data' => $realtime->snapshot($site->id, [
+                'country' => $request->query('country'),
+                'city' => $request->query('city'),
+            ]),
         ]);
     }
 

@@ -9,6 +9,7 @@ use App\Analytics\Models\AnalyticsSite;
 use App\Analytics\Models\AnalyticsVisitor;
 use App\Analytics\Contracts\AnalyticsEventRepositoryInterface;
 use App\Analytics\Contracts\AnalyticsSessionRepositoryInterface;
+use App\Analytics\Support\AnalyticsPathFilter;
 use App\Analytics\Support\AnalyticsRedis;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -36,6 +37,20 @@ class AnalyticsEventProcessingService
         }
 
         return DB::transaction(function () use ($site, $payload) {
+            $contextPath = (string) ($payload->context['page_path'] ?? $payload->context['page_url'] ?? '');
+            if (AnalyticsPathFilter::isInternal($contextPath)) {
+                return 0;
+            }
+
+            $customerEvents = array_values(array_filter(
+                $payload->events,
+                fn ($event) => !AnalyticsPathFilter::isInternal($event->pageUrl)
+                    && !AnalyticsPathFilter::isInternal($event->properties['path'] ?? null)
+            ));
+            if ($customerEvents === []) {
+                return 0;
+            }
+
             $visitor = $this->resolveVisitor($site, $payload);
             $session = $this->resolveSession($site, $payload, $visitor);
             $this->syncDevice($session->id, $payload->context);
@@ -43,7 +58,7 @@ class AnalyticsEventProcessingService
             $rows = [];
             $inserted = 0;
 
-            foreach ($payload->events as $event) {
+            foreach ($customerEvents as $event) {
                 if (blank($event->eventUuid)) {
                     continue;
                 }
@@ -59,11 +74,16 @@ class AnalyticsEventProcessingService
 
             if (!empty($rows)) {
                 $this->events->insertBatch($rows);
-                $this->updateSessionMetrics($session, $payload);
+                $this->updateSessionMetrics($session, $payload, $customerEvents);
             }
 
             try {
-                $this->realtime->touchActiveVisitor($site->id, $payload->sessionUuid);
+                $this->realtime->touchActiveVisitor($site->id, $payload->sessionUuid, [
+                    'country' => $payload->context['country'] ?? null,
+                    'city' => $payload->context['city'] ?? null,
+                    'path' => $payload->context['page_path'] ?? $payload->context['page_url'] ?? null,
+                    'page_url' => $payload->context['page_url'] ?? null,
+                ]);
                 event(new AnalyticsRealtimeUpdated($site->id, $this->realtime->snapshot($site->id)));
             } catch (\Throwable) {
                 // Realtime counters optional when Redis is not installed
@@ -103,6 +123,7 @@ class AnalyticsEventProcessingService
             $visitor->first_medium = $attr['medium'];
             $visitor->first_campaign = $attr['campaign'];
             $visitor->first_seen_at = now();
+            $visitor->session_count = 0;
         }
 
         if ($payload->userId) {
@@ -110,7 +131,6 @@ class AnalyticsEventProcessingService
         }
 
         $visitor->last_seen_at = now();
-        $visitor->session_count = ($visitor->session_count ?? 0) + 1;
         $visitor->save();
 
         return $visitor;
@@ -121,21 +141,29 @@ class AnalyticsEventProcessingService
         $attr = $this->attribution->resolve($payload->context);
         $pageUrl = $payload->context['page_url'] ?? null;
 
-        return $this->sessions->upsertSession([
+        $existing = $this->sessions->findByUuid($site->id, $payload->sessionUuid);
+        $session = $this->sessions->upsertSession([
             'site_id' => $site->id,
             'visitor_id' => $visitor->id,
             'session_uuid' => $payload->sessionUuid,
             'user_id' => $payload->userId,
-            'landing_page' => $pageUrl,
-            'referrer' => $attr['referrer'],
-            'source' => $attr['source'],
-            'medium' => $attr['medium'],
-            'campaign' => $attr['campaign'],
-            'content' => $attr['content'],
-            'term' => $attr['term'],
+            'landing_page' => $existing?->landing_page ?: $pageUrl,
+            'referrer' => $existing?->referrer ?: $attr['referrer'],
+            'source' => $existing?->source ?: $attr['source'],
+            'medium' => $existing?->medium ?: $attr['medium'],
+            'campaign' => $existing?->campaign ?: $attr['campaign'],
+            'content' => $existing?->content ?: $attr['content'],
+            'term' => $existing?->term ?: $attr['term'],
             'is_active' => true,
-            'started_at' => now(),
+            'started_at' => $existing?->started_at ?: now(),
         ]);
+
+        if (!$existing) {
+            $visitor->session_count = ((int) ($visitor->session_count ?? 0)) + 1;
+            $visitor->save();
+        }
+
+        return $session;
     }
 
     private function syncDevice(int $sessionId, array $context): void
@@ -160,21 +188,31 @@ class AnalyticsEventProcessingService
         );
     }
 
-    private function updateSessionMetrics($session, IngestPayloadDTO $payload): void
+    private function updateSessionMetrics($session, IngestPayloadDTO $payload, array $events = []): void
     {
-        $pageViews = collect($payload->events)->where('eventName', 'page_view')->count();
+        $events = $events !== [] ? $events : $payload->events;
+        $pageViews = collect($events)->where('eventName', 'page_view')->count();
         $maxScroll = (int) ($payload->context['scroll_depth'] ?? 0);
 
-        $session->page_views = ($session->page_views ?? 0) + max(1, $pageViews);
+        $session->page_views = ($session->page_views ?? 0) + max(0, $pageViews);
+        if ($pageViews === 0 && empty($session->page_views)) {
+            $session->page_views = 1;
+        }
         $session->max_scroll_depth = max($session->max_scroll_depth ?? 0, $maxScroll);
         $session->is_bounce = $session->page_views <= 1;
-        $session->exit_page = $payload->context['page_url'] ?? $session->exit_page;
+        $exit = $payload->context['page_url'] ?? null;
+        if ($exit && !AnalyticsPathFilter::isInternal($exit)) {
+            $session->exit_page = $exit;
+        }
         $session->save();
     }
 
     private function applySideEffects(int $siteId, $session, string $eventName, ?string $pageUrl): void
     {
         if ($eventName === 'page_view') {
+            if (AnalyticsPathFilter::isInternal($pageUrl)) {
+                return;
+            }
             $this->realtime->increment($siteId, 'page_views');
             if ($pageUrl) {
                 $path = parse_url($pageUrl, PHP_URL_PATH) ?: '/';

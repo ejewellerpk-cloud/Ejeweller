@@ -3,6 +3,7 @@
 namespace App\Analytics\Enterprise\Services;
 
 use App\Analytics\Models\AnalyticsSite;
+use App\Analytics\Support\AnalyticsPathFilter;
 use App\Analytics\Support\AnalyticsSchema;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -30,12 +31,16 @@ class BehaviorIngestionService
         $rows = [];
         $now = now();
         foreach ($events as $ev) {
+            $pagePath = (string) ($ev['page_path'] ?? '/');
+            if (AnalyticsPathFilter::isInternal($pagePath)) {
+                continue;
+            }
             $rows[] = [
                 'site_id' => $site->id,
                 'session_uuid' => $validated['session_id'],
                 'visitor_uuid' => $validated['visitor_id'] ?? null,
                 'event_type' => $ev['type'],
-                'page_path' => mb_substr($ev['page_path'] ?? '/', 0, 512),
+                'page_path' => mb_substr($pagePath, 0, 512),
                 'viewport_w' => (int) ($ev['viewport_w'] ?? 0),
                 'viewport_h' => (int) ($ev['viewport_h'] ?? 0),
                 'device_type' => $ev['device_type'] ?? null,
@@ -43,6 +48,10 @@ class BehaviorIngestionService
                 'occurred_at' => $this->parseOccurredAt($ev['occurred_at'] ?? null),
                 'created_at' => $now->format('Y-m-d H:i:s'),
             ];
+        }
+
+        if ($rows === []) {
+            return ['accepted' => true, 'queued' => 0, 'status' => 202];
         }
 
         try {

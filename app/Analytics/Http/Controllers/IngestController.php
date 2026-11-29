@@ -22,9 +22,23 @@ class IngestController extends Controller
 
         try {
             $site = $request->attributes->get('analytics_site');
+            $body = $request->validated();
+            $context = is_array($body['context'] ?? null) ? $body['context'] : [];
+            $body['context'] = array_merge($context, [
+                'ip' => $request->ip(),
+                'country' => $context['country']
+                    ?? $request->header('CF-IPCountry')
+                    ?? $request->header('X-AppEngine-Country')
+                    ?? $request->header('X-Country-Code'),
+                'city' => $context['city']
+                    ?? $request->header('CF-IPCity')
+                    ?? $request->header('X-AppEngine-City')
+                    ?? $request->header('X-City'),
+            ]);
+
             $result = $this->ingestion->accept(
                 $site,
-                $request->validated(),
+                $body,
                 $request->header('Origin')
             );
 

@@ -28,14 +28,34 @@ class AnalyticsDashboardService
             ->where('site_id', $siteId)
             ->whereBetween('started_at', [$fromAt, $toAt]);
 
-        $visitors = AnalyticsVisitor::query()
+        $uniqueVisitors = AnalyticsVisitor::query()
             ->where('site_id', $siteId)
-            ->whereBetween('last_seen_at', [$fromAt, $toAt]);
+            ->whereBetween('last_seen_at', [$fromAt, $toAt])
+            ->count();
+
+        $newVisitors = AnalyticsVisitor::query()
+            ->where('site_id', $siteId)
+            ->whereBetween('first_seen_at', [$fromAt, $toAt])
+            ->count();
+
+        $returningVisitors = AnalyticsVisitor::query()
+            ->where('site_id', $siteId)
+            ->whereBetween('last_seen_at', [$fromAt, $toAt])
+            ->where('first_seen_at', '<', $fromAt)
+            ->count();
 
         $pageViews = AnalyticsEvent::query()
             ->where('site_id', $siteId)
             ->where('event_name', 'page_view')
             ->whereBetween('occurred_at', [$fromAt, $toAt])
+            ->where(function ($q) {
+                $q->whereNull('page_url')
+                    ->orWhere(function ($inner) {
+                        $inner->where('page_url', 'not like', '%/admin%')
+                            ->where('page_url', 'not like', '%/pos%')
+                            ->where('page_url', 'not like', '%/exception%');
+                    });
+            })
             ->count();
 
         $orders = $this->events->countByName($siteId, 'order_placed', $from, $to);
@@ -44,7 +64,10 @@ class AnalyticsDashboardService
         $sessionCount = (clone $sessions)->count();
 
         return [
-            'visitors' => $visitors->count(),
+            'visitors' => $uniqueVisitors,
+            'unique_visitors' => $uniqueVisitors,
+            'new_visitors' => $newVisitors,
+            'returning_visitors' => $returningVisitors,
             'sessions' => $sessionCount,
             'page_views' => $pageViews,
             'orders' => $orders,

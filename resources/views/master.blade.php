@@ -166,7 +166,13 @@
                 && !str_contains($analyticsPublicKey, '...');
         }
     @endphp
-    @if (config('analytics.enabled', true) && $pkOk)
+    @php
+        $bootAdminAppForAnalytics = request()->is('admin') || request()->is('admin/*')
+            || request()->is('pos') || request()->is('pos/*')
+            || request()->is('exception');
+    @endphp
+    {{-- Customer behaviour only — never load trackers on admin/POS pages --}}
+    @if (config('analytics.enabled', true) && $pkOk && ! $bootAdminAppForAnalytics)
         <script>
             window.__ANALYTICS__ = {
                 siteKey: @json($analyticsPublicKey),
