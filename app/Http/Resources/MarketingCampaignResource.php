@@ -79,6 +79,9 @@ class MarketingCampaignResource extends JsonResource
                         'external_ad_id' => $a->external_ad_id,
                         'status' => $a->status,
                         'meta_effective_status' => $a->meta_effective_status,
+                        'meta_ads' => $this->normalizeMetaAds($a->meta_ads ?? null),
+                        'ads_on_meta' => $this->countMetaAds($a->meta_ads ?? null),
+                        'ads_running' => $this->countMetaAds($a->meta_ads ?? null, true),
                         'daily_budget' => (float) $a->daily_budget,
                         'selling_price' => (float) $a->selling_price,
                         'discount_percent' => (float) $a->discount_percent,
@@ -131,6 +134,61 @@ class MarketingCampaignResource extends JsonResource
             'created_at' => optional($this->created_at)->toDateTimeString(),
             'updated_at' => optional($this->updated_at)->toDateTimeString(),
         ];
+    }
+
+    /**
+     * @param  mixed  $ads
+     * @return list<array<string, mixed>>
+     */
+    private function normalizeMetaAds($ads): array
+    {
+        if (! is_array($ads)) {
+            return [];
+        }
+        $out = [];
+        foreach ($ads as $ad) {
+            if (! is_array($ad) && ! is_object($ad)) {
+                continue;
+            }
+            $row = (array) $ad;
+            $id = trim((string) ($row['id'] ?? ''));
+            if ($id === '') {
+                continue;
+            }
+            $out[] = [
+                'id' => $id,
+                'name' => (string) ($row['name'] ?? ('Ad '.$id)),
+                'status' => strtoupper((string) ($row['status'] ?? '')),
+                'effective_status' => strtoupper((string) ($row['effective_status'] ?? $row['status'] ?? '')),
+                'creative_id' => isset($row['creative_id']) ? (string) $row['creative_id'] : null,
+                'on_meta' => (bool) ($row['on_meta'] ?? true),
+                'updated_time' => $row['updated_time'] ?? null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  mixed  $ads
+     */
+    private function countMetaAds($ads, bool $runningOnly = false): int
+    {
+        $n = 0;
+        foreach ($this->normalizeMetaAds($ads) as $ad) {
+            if (! ($ad['on_meta'] ?? true)) {
+                continue;
+            }
+            if ($runningOnly) {
+                $eff = (string) ($ad['effective_status'] ?: $ad['status']);
+                if ($eff !== 'ACTIVE') {
+                    continue;
+                }
+            }
+            $n++;
+        }
+
+        return $n;
     }
 
     /**

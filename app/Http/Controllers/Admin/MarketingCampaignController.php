@@ -593,6 +593,37 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
+    /**
+     * Enable / pause a single Meta ad inside an ad set (live Ads Manager parity).
+     */
+    public function setMetaAdStatus(
+        Request $request,
+        MarketingCampaign $campaign,
+        MarketingCampaignAdset $adset,
+        string $metaAdId
+    ) {
+        $data = $request->validate([
+            'status' => ['required', 'string', 'in:ACTIVE,PAUSED,active,paused'],
+        ]);
+
+        try {
+            $result = $this->campaigns->setMetaAdStatus(
+                $campaign,
+                $adset,
+                $metaAdId,
+                $data['status']
+            );
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
     public function syncMetaLive()
     {
         try {

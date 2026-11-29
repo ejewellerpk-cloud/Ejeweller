@@ -20,6 +20,7 @@ class MarketingCampaignAdset extends Model
         'status',
         'is_draft',
         'meta_effective_status',
+        'meta_ads',
         'daily_budget',
         'selling_price',
         'discount_percent',
@@ -49,6 +50,7 @@ class MarketingCampaignAdset extends Model
         'margin_share_pct' => 'integer',
         'sort_order' => 'integer',
         'targeting' => 'array',
+        'meta_ads' => 'array',
         'last_synced_at' => 'datetime',
     ];
 

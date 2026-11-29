@@ -455,6 +455,10 @@
                                             · CTA {{ ctaSummary(a) }}
                                             · {{ formatSummary(a) }}
                                             · Tracking UTM
+                                            <template v-if="a.external_adset_id">
+                                                · {{ (a.meta_ads || []).length }} Meta ad(s)
+                                                · {{ (a.meta_ads || []).filter((ad) => metaAdIsActive(ad)).length }} live
+                                            </template>
                                         </p>
                                     </div>
                                     <div class="ch-plan-card__actions">
@@ -462,6 +466,13 @@
                                             {{ plannerEditId === a.id ? 'Close edit' : 'Edit' }}
                                         </button>
                                         <template v-if="a.external_adset_id">
+                                            <button
+                                                type="button"
+                                                class="ch-btn ch-btn--ghost ch-btn--sm"
+                                                @click="toggleAdsetAdsExpand(plannerCampaign.id, a.id)"
+                                            >
+                                                {{ isAdsetAdsExpanded(plannerCampaign.id, a.id) ? 'Hide ads' : 'Ads' }}
+                                            </button>
                                             <button
                                                 v-if="!adsetIsConfiguredActive(a)"
                                                 type="button"
@@ -495,6 +506,44 @@
                                             Delete
                                         </button>
                                     </div>
+                                </div>
+
+                                <div
+                                    v-if="a.external_adset_id && isAdsetAdsExpanded(plannerCampaign.id, a.id)"
+                                    class="ch-campaign-ads ch-campaign-ads--planner"
+                                >
+                                    <div
+                                        v-for="ad in (a.meta_ads || [])"
+                                        :key="'pad-' + a.id + '-' + ad.id"
+                                        class="ch-campaign-ad"
+                                    >
+                                        <div class="ch-campaign-ad__info min-w-0">
+                                            <strong class="truncate">{{ ad.name || ('Ad ' + ad.id) }}</strong>
+                                            <span :class="metaAdLiveClass(ad)">
+                                                {{ metaAdLiveLabel(ad) }}
+                                                <template v-if="ad.id"> · #{{ shortMetaId(ad.id) }}</template>
+                                            </span>
+                                        </div>
+                                        <button
+                                            v-if="!metaAdIsActive(ad)"
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
+                                            @click="setMetaAdStatus(plannerCampaign, a, ad, 'ACTIVE')"
+                                        >
+                                            Enable
+                                        </button>
+                                        <button
+                                            v-else
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
+                                            @click="setMetaAdStatus(plannerCampaign, a, ad, 'PAUSED')"
+                                        >
+                                            Pause
+                                        </button>
+                                    </div>
+                                    <p v-if="!(a.meta_ads || []).length" class="ch-campaign-ads__empty">
+                                        No ads synced yet — use Refresh on the planner toolbar.
+                                    </p>
                                 </div>
 
                                 <div v-if="plannerEditId === a.id" class="ch-plan-edit">
@@ -872,6 +921,14 @@
                                 <strong>{{ pushedAdsetCount(c) }}</strong>
                             </div>
                             <div class="ch-campaign-stat">
+                                <span>Ads</span>
+                                <strong>{{ adsOnMetaCount(c) }}</strong>
+                            </div>
+                            <div class="ch-campaign-stat">
+                                <span>Ads live</span>
+                                <strong>{{ adsRunningCount(c) }}</strong>
+                            </div>
+                            <div class="ch-campaign-stat">
                                 <span>Drafts</span>
                                 <strong>{{ draftAdsetCount(c) }}</strong>
                             </div>
@@ -900,35 +957,87 @@
                             v-if="pushedAdsets(c).length"
                             class="ch-campaign-card__adsets"
                         >
-                            <p class="ch-campaign-card__adsets-label">Ad sets on Meta</p>
+                            <p class="ch-campaign-card__adsets-label">
+                                Ad sets &amp; ads on Meta
+                                <span class="ch-campaign-card__adsets-sub">
+                                    {{ adsOnMetaCount(c) }} ad(s) · {{ adsRunningCount(c) }} live
+                                </span>
+                            </p>
                             <div
                                 v-for="a in pushedAdsets(c)"
                                 :key="'cas-' + c.id + '-' + a.id"
-                                class="ch-campaign-adset"
+                                class="ch-campaign-adset-block"
                             >
-                                <div class="ch-campaign-adset__info min-w-0">
-                                    <strong class="truncate">{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
-                                    <span :class="adsetLiveClass(a)">
-                                        {{ adsetLiveLabel(a) }}
-                                        · {{ formatMoney(a.daily_budget) }}/day
-                                    </span>
+                                <div class="ch-campaign-adset">
+                                    <div class="ch-campaign-adset__info min-w-0">
+                                        <strong class="truncate">{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
+                                        <span :class="adsetLiveClass(a)">
+                                            {{ adsetLiveLabel(a) }}
+                                            · {{ formatMoney(a.daily_budget) }}/day
+                                            · {{ (a.meta_ads || []).length }} ad(s)
+                                        </span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        class="ch-btn ch-btn--ghost ch-btn--sm"
+                                        @click="toggleAdsetAdsExpand(c.id, a.id)"
+                                    >
+                                        {{ isAdsetAdsExpanded(c.id, a.id) ? 'Hide ads' : 'Ads' }}
+                                    </button>
+                                    <button
+                                        v-if="!adsetIsConfiguredActive(a)"
+                                        type="button"
+                                        class="ch-btn ch-btn--primary ch-btn--sm"
+                                        @click="setAdsetStatus(c, a, 'ACTIVE')"
+                                    >
+                                        Enable
+                                    </button>
+                                    <button
+                                        v-else
+                                        type="button"
+                                        class="ch-btn ch-btn--soft ch-btn--sm"
+                                        @click="setAdsetStatus(c, a, 'PAUSED')"
+                                    >
+                                        Pause
+                                    </button>
                                 </div>
-                                <button
-                                    v-if="!adsetIsConfiguredActive(a)"
-                                    type="button"
-                                    class="ch-btn ch-btn--primary ch-btn--sm"
-                                    @click="setAdsetStatus(c, a, 'ACTIVE')"
+                                <div
+                                    v-if="isAdsetAdsExpanded(c.id, a.id)"
+                                    class="ch-campaign-ads"
                                 >
-                                    Enable
-                                </button>
-                                <button
-                                    v-else
-                                    type="button"
-                                    class="ch-btn ch-btn--soft ch-btn--sm"
-                                    @click="setAdsetStatus(c, a, 'PAUSED')"
-                                >
-                                    Pause
-                                </button>
+                                    <div
+                                        v-for="ad in (a.meta_ads || [])"
+                                        :key="'cad-' + c.id + '-' + a.id + '-' + ad.id"
+                                        class="ch-campaign-ad"
+                                    >
+                                        <div class="ch-campaign-ad__info min-w-0">
+                                            <strong class="truncate">{{ ad.name || ('Ad ' + ad.id) }}</strong>
+                                            <span :class="metaAdLiveClass(ad)">
+                                                {{ metaAdLiveLabel(ad) }}
+                                                <template v-if="ad.id"> · #{{ shortMetaId(ad.id) }}</template>
+                                            </span>
+                                        </div>
+                                        <button
+                                            v-if="!metaAdIsActive(ad)"
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
+                                            @click="setMetaAdStatus(c, a, ad, 'ACTIVE')"
+                                        >
+                                            Enable
+                                        </button>
+                                        <button
+                                            v-else
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
+                                            @click="setMetaAdStatus(c, a, ad, 'PAUSED')"
+                                        >
+                                            Pause
+                                        </button>
+                                    </div>
+                                    <p v-if="!(a.meta_ads || []).length" class="ch-campaign-ads__empty">
+                                        No ads synced yet — click Refresh Meta.
+                                    </p>
+                                </div>
                             </div>
                         </div>
 
@@ -1877,6 +1986,7 @@ export default {
             liveSyncing: false,
             lastLiveSyncAt: null,
             liveSyncTick: 0,
+            expandedAdsetAds: {},
         };
     },
     computed: {
@@ -2076,6 +2186,9 @@ export default {
                             daily_budget: p.daily_budget ?? a.daily_budget,
                             name: p.name || a.name,
                             product_name: p.product_name || a.product_name,
+                            meta_ads: Array.isArray(p.meta_ads) ? p.meta_ads.map((ad) => ({ ...ad })) : (a.meta_ads || []),
+                            ads_on_meta: p.ads_on_meta ?? a.ads_on_meta,
+                            ads_running: p.ads_running ?? a.ads_running,
                         }
                         : { ...a };
                 });
@@ -3148,6 +3261,114 @@ export default {
         },
         pushedAdsets(c) {
             return (c.adsets || []).filter((a) => !!a.external_adset_id);
+        },
+        adsOnMetaCount(c) {
+            return (c.adsets || []).reduce((sum, a) => {
+                if (typeof a.ads_on_meta === 'number') return sum + a.ads_on_meta;
+                return sum + (a.meta_ads || []).filter((ad) => ad.on_meta !== false).length;
+            }, 0);
+        },
+        adsRunningCount(c) {
+            return (c.adsets || []).reduce((sum, a) => {
+                if (typeof a.ads_running === 'number') return sum + a.ads_running;
+                return sum + (a.meta_ads || []).filter((ad) => {
+                    if (ad.on_meta === false) return false;
+                    const eff = String(ad.effective_status || ad.status || '').toUpperCase();
+                    return eff === 'ACTIVE';
+                }).length;
+            }, 0);
+        },
+        shortMetaId(id) {
+            const s = String(id || '');
+            return s.length > 8 ? s.slice(-8) : s;
+        },
+        metaAdIsActive(ad) {
+            const configured = String(ad?.status || '').toUpperCase();
+            if (configured === 'ACTIVE') return true;
+            if (configured === 'PAUSED') return false;
+            return String(ad?.effective_status || '').toUpperCase() === 'ACTIVE';
+        },
+        metaAdLiveLabel(ad) {
+            if (ad?.on_meta === false) return 'Missing on Meta';
+            const eff = String(ad?.effective_status || ad?.status || '').toUpperCase();
+            if (eff === 'ACTIVE') return 'Live';
+            if (eff === 'PAUSED') return 'Paused';
+            if (eff === 'CAMPAIGN_PAUSED' || eff === 'ADSET_PAUSED') return 'Paused by parent';
+            if (eff === 'PENDING_REVIEW' || eff === 'IN_PROCESS') return 'In review';
+            if (eff === 'DISAPPROVED') return 'Disapproved';
+            if (eff === 'WITH_ISSUES') return 'With issues';
+            return eff || 'Unknown';
+        },
+        metaAdLiveClass(ad) {
+            const label = this.metaAdLiveLabel(ad).toLowerCase();
+            if (label.includes('live')) return 'is-live';
+            if (label.includes('missing') || label.includes('disapproved') || label.includes('issues')) return 'is-bad';
+            if (label.includes('review')) return 'is-warn';
+            return 'is-paused';
+        },
+        adsetAdsKey(campaignId, adsetId) {
+            return String(campaignId) + ':' + String(adsetId);
+        },
+        isAdsetAdsExpanded(campaignId, adsetId) {
+            return !!this.expandedAdsetAds[this.adsetAdsKey(campaignId, adsetId)];
+        },
+        toggleAdsetAdsExpand(campaignId, adsetId) {
+            const key = this.adsetAdsKey(campaignId, adsetId);
+            this.expandedAdsetAds = {
+                ...this.expandedAdsetAds,
+                [key]: !this.expandedAdsetAds[key],
+            };
+        },
+        async setMetaAdStatus(c, adset, ad, status) {
+            const next = String(status).toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
+            if (next === 'ACTIVE') {
+                const ok = await this.showConfirm(
+                    `Enable Meta ad “${ad.name || ad.id}”?\nIt will deliver only if the campaign + ad set are also Active.`,
+                    'Enable ad',
+                    { variant: 'meta', confirmLabel: 'Enable' }
+                );
+                if (!ok) return;
+                if (!(await this.ensureMetaBillingReady())) return;
+            }
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(
+                    `admin/campaigns/${c.id}/adsets/${adset.id}/ads/${ad.id}/status`,
+                    { status: next },
+                    { timeout: 60000 }
+                );
+                const d = res.data?.data || {};
+                if (d.ok) {
+                    if (d.summary) this.applyCampaignLiveSummaries([d.summary]);
+                    await this.loadCampaigns(true);
+                    if (d.summary) this.applyCampaignLiveSummaries([d.summary]);
+                    if (this.plannerOpen && this.plannerCampaign?.id === c.id) {
+                        this.plannerCampaign = (this.campaigns || []).find((x) => x.id === c.id) || this.plannerCampaign;
+                    }
+                    alertService.success(d.message || (next === 'ACTIVE' ? 'Ad enabled' : 'Ad paused'));
+                } else {
+                    await this.showNotice({
+                        type: 'error',
+                        variant: 'meta',
+                        title: d.billing_required ? 'Payment method required' : 'Ad update failed',
+                        message: d.message || res.data?.message || 'Could not update ad',
+                        primaryUrl: d.billing_required ? (d.billing_url || this.metaStatus.billingUrl || '') : '',
+                        primaryLabel: 'Open Billing',
+                    });
+                }
+            } catch (e) {
+                const d = e.response?.data?.data || {};
+                await this.showNotice({
+                    type: 'error',
+                    variant: 'meta',
+                    title: d.billing_required ? 'Payment method required' : 'Ad update failed',
+                    message: d.message || e.response?.data?.message || e.message,
+                    primaryUrl: d.billing_required ? (d.billing_url || this.metaStatus.billingUrl || '') : '',
+                    primaryLabel: 'Open Billing',
+                });
+            } finally {
+                this.loading.isActive = false;
+            }
         },
         async setCampaignStatus(c, status) {
             const next = String(status).toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
@@ -4447,6 +4668,60 @@ export default {
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: #94a3b8;
+}
+.ch-campaign-card__adsets-sub {
+    display: inline-block;
+    margin-left: 0.4rem;
+    font-weight: 600;
+    color: #64748b;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 0.72rem;
+}
+.ch-campaign-adset-block {
+    display: grid;
+    gap: 0.35rem;
+}
+.ch-campaign-ads {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0 0 0.35rem 0.55rem;
+    padding: 0.45rem 0.55rem;
+    border-left: 2px solid #dbeafe;
+    background: #f8fafc;
+    border-radius: 0 10px 10px 0;
+}
+.ch-campaign-ads--planner {
+    margin: 0.35rem 0 0.55rem;
+}
+.ch-campaign-ad {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+.ch-campaign-ad__info {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 0.1rem;
+}
+.ch-campaign-ad__info strong {
+    font-size: 0.78rem;
+    color: #0f172a;
+}
+.ch-campaign-ad__info span {
+    font-size: 0.68rem;
+    color: #64748b;
+}
+.ch-campaign-ad__info span.is-live { color: #15803d; font-weight: 700; }
+.ch-campaign-ad__info span.is-paused { color: #64748b; }
+.ch-campaign-ad__info span.is-warn { color: #b45309; font-weight: 700; }
+.ch-campaign-ad__info span.is-bad { color: #b91c1c; font-weight: 700; }
+.ch-campaign-ads__empty {
+    margin: 0;
+    font-size: 0.72rem;
+    color: #64748b;
 }
 .ch-campaign-adset {
     display: flex;
