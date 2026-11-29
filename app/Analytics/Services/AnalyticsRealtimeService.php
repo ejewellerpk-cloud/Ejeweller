@@ -3,6 +3,7 @@
 namespace App\Analytics\Services;
 
 use App\Analytics\Support\AnalyticsRedis;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Redis;
 
@@ -11,6 +12,11 @@ class AnalyticsRealtimeService
     private function prefix(int $siteId): string
     {
         return config('analytics.realtime.redis_prefix', 'analytics:rt') . ':' . $siteId;
+    }
+
+    private function todayKey(): string
+    {
+        return Carbon::now(config('app.timezone', 'UTC'))->toDateString();
     }
 
     private function cacheKey(int $siteId, string $suffix): string
@@ -38,52 +44,57 @@ class AnalyticsRealtimeService
 
     public function increment(int $siteId, string $metric, int $by = 1): void
     {
+        $day = $this->todayKey();
+
         if (!AnalyticsRedis::available()) {
-            $key = $this->cacheKey($siteId, 'counters');
+            $key = $this->cacheKey($siteId, 'counters:' . $day);
             $counters = Cache::get($key, []);
             $counters[$metric] = (int) ($counters[$metric] ?? 0) + $by;
-            Cache::put($key, $counters, now()->addDay());
+            Cache::put($key, $counters, now()->endOfDay()->addHour());
 
             return;
         }
 
-        $key = $this->prefix($siteId) . ':counters';
+        $key = $this->prefix($siteId) . ':counters:' . $day;
         Redis::hincrby($key, $metric, $by);
-        Redis::expire($key, 86400);
+        Redis::expire($key, 172800);
     }
 
     public function recordPage(int $siteId, string $path): void
     {
         $path = mb_substr($path, 0, 512);
+        $day = $this->todayKey();
 
         if (!AnalyticsRedis::available()) {
-            $key = $this->cacheKey($siteId, 'pages');
+            $key = $this->cacheKey($siteId, 'pages:' . $day);
             $pages = Cache::get($key, []);
             $pages[$path] = (int) ($pages[$path] ?? 0) + 1;
-            Cache::put($key, $pages, now()->addDay());
+            Cache::put($key, $pages, now()->endOfDay()->addHour());
 
             return;
         }
 
-        $key = $this->prefix($siteId) . ':pages';
+        $key = $this->prefix($siteId) . ':pages:' . $day;
         Redis::zincrby($key, 1, $path);
-        Redis::expire($key, 86400);
+        Redis::expire($key, 172800);
     }
 
     public function recordSource(int $siteId, string $source): void
     {
+        $day = $this->todayKey();
+
         if (!AnalyticsRedis::available()) {
-            $key = $this->cacheKey($siteId, 'sources');
+            $key = $this->cacheKey($siteId, 'sources:' . $day);
             $sources = Cache::get($key, []);
             $sources[$source] = (int) ($sources[$source] ?? 0) + 1;
-            Cache::put($key, $sources, now()->addDay());
+            Cache::put($key, $sources, now()->endOfDay()->addHour());
 
             return;
         }
 
-        $key = $this->prefix($siteId) . ':sources';
+        $key = $this->prefix($siteId) . ':sources:' . $day;
         Redis::zincrby($key, 1, $source);
-        Redis::expire($key, 86400);
+        Redis::expire($key, 172800);
     }
 
     public function snapshot(int $siteId): array
@@ -93,14 +104,15 @@ class AnalyticsRealtimeService
         }
 
         $prefix = $this->prefix($siteId);
+        $day = $this->todayKey();
         $window = config('analytics.realtime.active_window_seconds', 300);
         $activeKey = $prefix . ':active';
         Redis::zremrangebyscore($activeKey, 0, now()->subSeconds($window)->timestamp);
         $activeVisitors = (int) Redis::zcard($activeKey);
 
-        $counters = Redis::hgetall($prefix . ':counters') ?: [];
-        $pages = $this->zsetTop($prefix . ':pages', 5);
-        $sources = $this->zsetTop($prefix . ':sources', 5);
+        $counters = Redis::hgetall($prefix . ':counters:' . $day) ?: [];
+        $pages = $this->zsetTop($prefix . ':pages:' . $day, 5);
+        $sources = $this->zsetTop($prefix . ':sources:' . $day, 5);
 
         $data = [
             'active_visitors' => $activeVisitors,
@@ -119,14 +131,15 @@ class AnalyticsRealtimeService
 
     private function snapshotFromCache(int $siteId): array
     {
+        $day = $this->todayKey();
         $window = config('analytics.realtime.active_window_seconds', 300);
         $cutoff = now()->subSeconds($window)->timestamp;
         $active = Cache::get($this->cacheKey($siteId, 'active'), []);
         $activeVisitors = collect($active)->filter(fn ($ts) => $ts >= $cutoff)->count();
 
-        $counters = Cache::get($this->cacheKey($siteId, 'counters'), []);
-        $pages = $this->topFromAssoc(Cache::get($this->cacheKey($siteId, 'pages'), []), 5);
-        $sources = $this->topFromAssoc(Cache::get($this->cacheKey($siteId, 'sources'), []), 5);
+        $counters = Cache::get($this->cacheKey($siteId, 'counters:' . $day), []);
+        $pages = $this->topFromAssoc(Cache::get($this->cacheKey($siteId, 'pages:' . $day), []), 5);
+        $sources = $this->topFromAssoc(Cache::get($this->cacheKey($siteId, 'sources:' . $day), []), 5);
 
         return [
             'active_visitors' => $activeVisitors,

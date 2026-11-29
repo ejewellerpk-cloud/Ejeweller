@@ -83,6 +83,11 @@ class IntelligenceDashboardController extends AdminController
         $data['orders'] = $commerce['period_orders'];
         $data['all_time_revenue'] = $commerce['all_time_revenue'];
         $data['all_time_orders'] = $commerce['all_time_orders'];
+        // Match the Orders KPI (store orders table), not tracking-only order_placed events.
+        $sessions = (int) ($data['sessions'] ?? 0);
+        $data['conversion_rate'] = $sessions > 0
+            ? round(($commerce['period_orders'] / $sessions) * 100, 2)
+            : 0.0;
 
         return response()->json([
             'success' => true,
