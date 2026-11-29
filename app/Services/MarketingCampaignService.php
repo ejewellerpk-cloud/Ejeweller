@@ -757,6 +757,9 @@ class MarketingCampaignService
             if (isset($data['creative_media_ids']) && is_array($data['creative_media_ids'])) {
                 $incoming['creative_media_ids'] = $data['creative_media_ids'];
             }
+            if (isset($data['creative_video_ids']) && is_array($data['creative_video_ids'])) {
+                $incoming['creative_video_ids'] = $data['creative_video_ids'];
+            }
             $allowed = [
                 'creative_media_ids',
                 'creative_video_ids',
@@ -2429,34 +2432,28 @@ class MarketingCampaignService
             $targeting['age_max'] = $preferred;
         }
 
-        // Normalize creative picks: { "productId": [mediaId, ...] } — one Meta ad per media.
-        if (isset($targeting['creative_media_ids']) && is_array($targeting['creative_media_ids'])) {
+        // Normalize creative picks: { "productId": [mediaId, ...] } — keep explicit empty lists.
+        if (array_key_exists('creative_media_ids', $targeting)) {
             $clean = [];
-            foreach ($targeting['creative_media_ids'] as $productId => $ids) {
+            foreach ((array) ($targeting['creative_media_ids'] ?? []) as $productId => $ids) {
                 $pid = (string) (int) $productId;
                 if ($pid === '0' || !is_array($ids)) {
                     continue;
                 }
-                $mediaIds = array_values(array_unique(array_filter(array_map('intval', $ids))));
-                if ($mediaIds !== []) {
-                    $clean[$pid] = $mediaIds;
-                }
+                $clean[$pid] = array_values(array_unique(array_filter(array_map('intval', $ids))));
             }
             $targeting['creative_media_ids'] = $clean;
         }
 
         // Uploaded product videos selected for Meta: { "productId": [videoId, ...] }
-        if (isset($targeting['creative_video_ids']) && is_array($targeting['creative_video_ids'])) {
+        if (array_key_exists('creative_video_ids', $targeting)) {
             $cleanVideos = [];
-            foreach ($targeting['creative_video_ids'] as $productId => $ids) {
+            foreach ((array) ($targeting['creative_video_ids'] ?? []) as $productId => $ids) {
                 $pid = (string) (int) $productId;
                 if ($pid === '0' || !is_array($ids)) {
                     continue;
                 }
-                $videoIds = array_values(array_unique(array_filter(array_map('intval', $ids))));
-                if ($videoIds !== []) {
-                    $cleanVideos[$pid] = $videoIds;
-                }
+                $cleanVideos[$pid] = array_values(array_unique(array_filter(array_map('intval', $ids))));
             }
             $targeting['creative_video_ids'] = $cleanVideos;
         }

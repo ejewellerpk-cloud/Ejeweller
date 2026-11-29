@@ -134,7 +134,7 @@ class MarketingCampaignResource extends JsonResource
     }
 
     /**
-     * Ensure creative_media_ids keys/values are JSON-safe (string keys, int ids).
+     * Ensure creative_*_ids stay JSON objects (never numeric arrays), string keys, int ids.
      */
     private function normalizeAdsetTargeting($targeting): object|array
     {
@@ -142,34 +142,35 @@ class MarketingCampaignResource extends JsonResource
             return new \stdClass();
         }
 
-        if (isset($targeting['creative_media_ids']) && is_array($targeting['creative_media_ids'])) {
-            $clean = [];
-            foreach ($targeting['creative_media_ids'] as $productId => $ids) {
-                if (! is_array($ids)) {
-                    continue;
-                }
-                $nums = array_values(array_unique(array_filter(array_map('intval', $ids))));
-                if ($nums !== []) {
-                    $clean[(string) $productId] = $nums;
-                }
-            }
-            $targeting['creative_media_ids'] = $clean === [] ? new \stdClass() : $clean;
-        }
-
-        if (isset($targeting['creative_video_ids']) && is_array($targeting['creative_video_ids'])) {
-            $cleanVideos = [];
-            foreach ($targeting['creative_video_ids'] as $productId => $ids) {
-                if (! is_array($ids)) {
-                    continue;
-                }
-                $nums = array_values(array_unique(array_filter(array_map('intval', $ids))));
-                if ($nums !== []) {
-                    $cleanVideos[(string) $productId] = $nums;
-                }
-            }
-            $targeting['creative_video_ids'] = $cleanVideos === [] ? new \stdClass() : $cleanVideos;
-        }
+        $targeting['creative_media_ids'] = $this->normalizeCreativeIdMap(
+            $targeting['creative_media_ids'] ?? null
+        );
+        $targeting['creative_video_ids'] = $this->normalizeCreativeIdMap(
+            $targeting['creative_video_ids'] ?? null
+        );
 
         return $targeting;
+    }
+
+    /**
+     * @param  mixed  $map
+     */
+    private function normalizeCreativeIdMap($map): object
+    {
+        $clean = [];
+        if (is_array($map) || is_object($map)) {
+            foreach ((array) $map as $productId => $ids) {
+                $pid = (string) (int) $productId;
+                if ($pid === '0' || ! is_array($ids)) {
+                    continue;
+                }
+                $nums = array_values(array_unique(array_filter(array_map('intval', $ids))));
+                // Keep empty arrays too — means "explicitly no images/videos for this product".
+                $clean[$pid] = $nums;
+            }
+        }
+
+        // Always encode as JSON object so Vue can look up by product id.
+        return (object) $clean;
     }
 }
