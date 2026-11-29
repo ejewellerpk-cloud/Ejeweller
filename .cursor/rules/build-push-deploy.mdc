@@ -35,13 +35,25 @@ try {
       $rel = $_.FullName.Substring($dist.Length + 1).Replace("\", "/")
       if ($_.PSIsContainer) {
         if (-not $rel.EndsWith("/")) { $rel = "$rel/" }
-        [void]$zip.CreateEntry($rel)
+        $e = $zip.CreateEntry($rel)
+        # Unix dir 0755 — prevents 403 after extract on Linux/cPanel
+        $e.ExternalAttributes = ([Convert]::ToInt32("40755", 8) -shl 16)
       } else {
-        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+        $e = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
           $zip, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal)
+        # Unix file 0644
+        $e.ExternalAttributes = ([Convert]::ToInt32("100644", 8) -shl 16)
       }
     }
 } finally { $zip.Dispose() }
+```
+
+If the live site returns **403 on `/assets/*.js|css`**, fix server perms then re-upload this zip:
+
+```bash
+cd ~/analytics   # or your Analytics web root
+find . -type d -exec chmod 755 {} \;
+find . -type f -exec chmod 644 {} \;
 ```
 4. PHP-only shopperzz backend changes still push; skip frontend build only when no JS/CSS/Vue/React files changed.
 5. **Always** end the response with the server deploy command(s) / what to upload.
