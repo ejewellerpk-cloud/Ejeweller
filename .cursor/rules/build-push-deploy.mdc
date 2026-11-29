@@ -13,8 +13,36 @@ Whenever you finish work that touches frontend (Vue/React/JS/CSS), Analytics app
 2. **Shopperzz only:** Do not wait for the user to say "push" — commit relevant changes (including build output) and `git push origin main` in the same turn (unless they explicitly say not to push).
 3. **Analytics — NEVER git commit/push** for deploy. After `npm run build`, only create/refresh the zip at:
    - `d:\Data\Ecommerce\React Shoperz\Analytics\dist\dist.zip`
-   - Zip the **contents of `dist/`** (e.g. `index.html`, `assets/`, `.htaccess`, icons) — **exclude** `dist.zip` itself from the archive.
+   - Zip the **contents of `dist/`** (`index.html`, `assets/` folder, `.htaccess`, icons) — **exclude** `dist.zip` itself.
+   - **Preserve folders as folders** inside the zip (`assets/` must remain a directory with files under `assets/...`). Do **not** flatten files to the zip root. Prefer forward-slash entry paths (`assets/file.js`).
+   - Do **not** use naive `Compress-Archive` of loose file lists that flattens structure. Use .NET `ZipFile` (or equivalent) that:
+     1. Creates a directory entry for each folder (e.g. `assets/`)
+     2. Adds each file with a relative path under that folder
    - Overwrite the existing `dist.zip` each build.
+   - Example PowerShell (run after build):
+
+```powershell
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$dist = "d:\Data\Ecommerce\React Shoperz\Analytics\dist"
+$zipPath = Join-Path $dist "dist.zip"
+if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+$zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+  Get-ChildItem -Path $dist -Recurse -Force |
+    Where-Object { $_.FullName -ne $zipPath -and $_.Name -ne "dist.zip" } |
+    ForEach-Object {
+      $rel = $_.FullName.Substring($dist.Length + 1).Replace("\", "/")
+      if ($_.PSIsContainer) {
+        if (-not $rel.EndsWith("/")) { $rel = "$rel/" }
+        [void]$zip.CreateEntry($rel)
+      } else {
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+          $zip, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal)
+      }
+    }
+} finally { $zip.Dispose() }
+```
 4. PHP-only shopperzz backend changes still push; skip frontend build only when no JS/CSS/Vue/React files changed.
 5. **Always** end the response with the server deploy command(s) / what to upload.
 
