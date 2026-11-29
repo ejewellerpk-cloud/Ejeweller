@@ -2631,7 +2631,8 @@ class MarketingCampaignService
     }
 
     /**
-     * Enable or pause the Meta campaign shell (and mirror local status active/paused).
+     * Enable or pause the Meta campaign shell, then cascade the same status
+     * to every pushed ad set and every ad under those ad sets.
      */
     public function setCampaignMetaStatus(MarketingCampaign $campaign, string $status): array
     {
@@ -2679,12 +2680,134 @@ class MarketingCampaignService
         $local = $status === 'ACTIVE' ? 'active' : 'paused';
         $campaign->update(['status' => $local]);
 
+        $cascade = $this->cascadeCampaignChildrenStatus($campaign, $token, $status);
+
+        $parts = [
+            $status === 'ACTIVE' ? 'Campaign enabled on Meta' : 'Campaign paused on Meta',
+        ];
+        if (($cascade['adsets'] ?? 0) > 0) {
+            $parts[] = $cascade['adsets'] . ' ad set(s)';
+        }
+        if (($cascade['ads'] ?? 0) > 0) {
+            $parts[] = $cascade['ads'] . ' ad(s)';
+        }
+        $message = $parts[0];
+        if (count($parts) > 1) {
+            $message .= ' + ' . implode(' + ', array_slice($parts, 1)) . ' set to ' . $status . '.';
+        } else {
+            $message .= '.';
+        }
+        if (!empty($cascade['errors'])) {
+            $message .= ' Some children failed: ' . implode('; ', array_slice($cascade['errors'], 0, 3));
+        }
+
         return [
             'ok' => true,
             'status' => $local,
             'meta_status' => $status,
-            'message' => $status === 'ACTIVE' ? 'Campaign enabled on Meta.' : 'Campaign paused on Meta.',
-            'campaign' => $this->show($campaign->fresh()),
+            'adsets_updated' => (int) ($cascade['adsets'] ?? 0),
+            'ads_updated' => (int) ($cascade['ads'] ?? 0),
+            'cascade_errors' => $cascade['errors'] ?? [],
+            'message' => $message,
+            'campaign' => $this->show($campaign->fresh(['adsets.product', 'products:id'])),
+        ];
+    }
+
+    /**
+     * Apply ACTIVE/PAUSED to every Meta-linked ad set (+ ads) under a campaign.
+     *
+     * @return array{adsets:int,ads:int,errors:list<string>}
+     */
+    private function cascadeCampaignChildrenStatus(MarketingCampaign $campaign, string $token, string $status): array
+    {
+        $status = strtoupper($status) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
+        $adsetsUpdated = 0;
+        $adsUpdated = 0;
+        $errors = [];
+
+        $adsets = MarketingCampaignAdset::query()
+            ->where('marketing_campaign_id', $campaign->id)
+            ->whereNotNull('external_adset_id')
+            ->where('external_adset_id', '!=', '')
+            ->get();
+
+        foreach ($adsets as $adset) {
+            $adsetId = trim((string) $adset->external_adset_id);
+            if ($adsetId === '') {
+                continue;
+            }
+
+            $adsetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$adsetId}", [
+                'access_token' => $token,
+                'status' => $status,
+            ]);
+            if (!$adsetRes->successful()) {
+                $errors[] = 'Ad set ' . ($adset->name ?: $adsetId) . ': ' . $this->formatMetaError($adsetRes);
+                continue;
+            }
+
+            $adIds = [];
+            $primaryAd = trim((string) ($adset->external_ad_id ?? ''));
+            if ($primaryAd !== '') {
+                $adIds[$primaryAd] = true;
+            }
+            foreach ((array) ($adset->meta_ads ?? []) as $snap) {
+                $id = trim((string) ($snap['id'] ?? ''));
+                if ($id !== '') {
+                    $adIds[$id] = true;
+                }
+            }
+            $liveAds = $this->fetchMetaAdsForAdset($token, $adsetId);
+            if (is_array($liveAds)) {
+                foreach ($liveAds as $live) {
+                    $id = trim((string) ($live['id'] ?? ''));
+                    if ($id !== '') {
+                        $adIds[$id] = true;
+                    }
+                }
+            }
+
+            $updatedAdsSnapshot = is_array($liveAds) ? $liveAds : (array) ($adset->meta_ads ?? []);
+            foreach (array_keys($adIds) as $adId) {
+                $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$adId}", [
+                    'access_token' => $token,
+                    'status' => $status,
+                ]);
+                if (!$adRes->successful()) {
+                    $errors[] = 'Ad ' . $adId . ': ' . $this->formatMetaError($adRes);
+                    continue;
+                }
+                $adsUpdated++;
+                foreach ($updatedAdsSnapshot as &$snapAd) {
+                    if ((string) ($snapAd['id'] ?? '') === (string) $adId) {
+                        $snapAd['status'] = $status;
+                        if (in_array(strtoupper((string) ($snapAd['effective_status'] ?? '')), ['ACTIVE', 'PAUSED', ''], true)) {
+                            $snapAd['effective_status'] = $status;
+                        }
+                    }
+                }
+                unset($snapAd);
+            }
+
+            // Refresh snapshot from Meta when possible so UI matches Ads Manager.
+            $freshAds = $this->fetchMetaAdsForAdset($token, $adsetId);
+            $patch = [
+                'status' => $status,
+                'meta_effective_status' => $status,
+                'last_error' => null,
+                'last_synced_at' => now(),
+            ];
+            if (Schema::hasColumn('marketing_campaign_adsets', 'meta_ads')) {
+                $patch['meta_ads'] = $freshAds !== null ? $freshAds : $updatedAdsSnapshot;
+            }
+            $adset->update($patch);
+            $adsetsUpdated++;
+        }
+
+        return [
+            'adsets' => $adsetsUpdated,
+            'ads' => $adsUpdated,
+            'errors' => $errors,
         ];
     }
 

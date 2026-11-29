@@ -810,7 +810,7 @@
                                 class="ch-btn ch-btn--primary ch-btn--sm"
                                 @click="setCampaignStatus(c, 'ACTIVE')"
                             >
-                                Enable campaign
+                                Enable all
                             </button>
                             <button
                                 v-else
@@ -818,10 +818,10 @@
                                 class="ch-btn ch-btn--soft ch-btn--sm"
                                 @click="setCampaignStatus(c, 'PAUSED')"
                             >
-                                Pause campaign
+                                Pause all
                             </button>
                             <span class="ch-campaign-card__status-hint">
-                                Campaign shell on Meta · ad sets below still need their own on/off
+                                Turns campaign + all ad sets + all ads On/Off on Meta
                             </span>
                         </div>
 
@@ -3401,17 +3401,17 @@ export default {
             const next = String(status).toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
             if (next === 'ACTIVE') {
                 const ok = await this.showConfirm(
-                    `Enable campaign “${c.name}” on Meta?\nAd sets stay paused until you Enable each one below.`,
+                    `Enable campaign “${c.name}” on Meta?\nThis turns On the campaign, all ad sets, and all ads under it.`,
                     'Enable campaign',
-                    { variant: 'meta', confirmLabel: 'Enable' }
+                    { variant: 'meta', confirmLabel: 'Enable all' }
                 );
                 if (!ok) return;
                 if (!(await this.ensureMetaBillingReady())) return;
             } else {
                 const ok = await this.showConfirm(
-                    `Pause campaign “${c.name}” on Meta?\nDelivery stops at campaign level (ad sets keep their own status).`,
+                    `Pause campaign “${c.name}” on Meta?\nThis turns Off the campaign, all ad sets, and all ads under it.`,
                     'Pause campaign',
-                    { variant: 'meta', confirmLabel: 'Pause' }
+                    { variant: 'meta', confirmLabel: 'Pause all' }
                 );
                 if (!ok) return;
             }
@@ -3420,7 +3420,7 @@ export default {
                 const res = await axios.post(
                     `admin/campaigns/${c.id}/status`,
                     { status: next },
-                    { timeout: 60000 }
+                    { timeout: 180000 }
                 );
                 const d = res.data?.data || {};
                 if (d.ok) {
