@@ -145,6 +145,7 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         ]);
 
         // Always take creative picks from raw input (validated nested maps are unreliable).
+        // Keep string keys via foreach assignment — array_merge reindexes numeric keys.
         $rawCreative = $request->input('creative_media_ids');
         if (! is_array($rawCreative)) {
             $rawCreative = $request->input('targeting.creative_media_ids');
@@ -156,14 +157,12 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
                 if ($pid === '0' || ! is_array($ids)) {
                     continue;
                 }
-                $mediaIds = array_values(array_unique(array_filter(array_map('intval', $ids))));
-                if ($mediaIds !== []) {
-                    $clean[$pid] = $mediaIds;
-                }
+                $clean[$pid] = array_values(array_unique(array_filter(array_map('intval', $ids))));
             }
-            $data['targeting'] = array_merge($data['targeting'] ?? [], [
+            $data['targeting'] = array_replace($data['targeting'] ?? [], [
                 'creative_media_ids' => $clean,
             ]);
+            $data['creative_media_ids'] = $clean;
         }
 
         $rawVideos = $request->input('creative_video_ids');
@@ -177,14 +176,12 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
                 if ($pid === '0' || ! is_array($ids)) {
                     continue;
                 }
-                $videoIds = array_values(array_unique(array_filter(array_map('intval', $ids))));
-                if ($videoIds !== []) {
-                    $cleanVideos[$pid] = $videoIds;
-                }
+                $cleanVideos[$pid] = array_values(array_unique(array_filter(array_map('intval', $ids))));
             }
-            $data['targeting'] = array_merge($data['targeting'] ?? [], [
+            $data['targeting'] = array_replace($data['targeting'] ?? [], [
                 'creative_video_ids' => $cleanVideos,
             ]);
+            $data['creative_video_ids'] = $cleanVideos;
         }
 
         try {

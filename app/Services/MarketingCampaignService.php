@@ -780,8 +780,9 @@ class MarketingCampaignService
                     'message' => 'Already on Meta — you can still change images / format / placements here, then use Update creatives. Or copy to a new draft.',
                 ];
             }
+            // array_replace keeps string/numeric product-id keys; array_merge reindexes them.
             $adset->targeting = $this->normalizeTargetingForStorage(
-                array_merge($adset->targeting ?? [], $patch)
+                array_replace($adset->targeting ?? [], $patch)
             );
             $adset->save();
             $fresh = $adset->fresh(['products.media', 'products.videos', 'product']);
@@ -792,7 +793,7 @@ class MarketingCampaignService
                 'adset' => [
                     'id' => $fresh->id,
                     'name' => $fresh->name,
-                    'targeting' => $fresh->targeting,
+                    'targeting' => $fresh->targeting ?: new \stdClass(),
                     'daily_budget' => (float) $fresh->daily_budget,
                     'is_draft' => (bool) ($fresh->is_draft ?? empty($fresh->external_adset_id)),
                     'external_adset_id' => $fresh->external_adset_id,
@@ -806,7 +807,7 @@ class MarketingCampaignService
         }
         if (array_key_exists('targeting', $data) && is_array($data['targeting'])) {
             $adset->targeting = $this->normalizeTargetingForStorage(
-                array_merge($adset->targeting ?? [], $data['targeting'])
+                array_replace($adset->targeting ?? [], $data['targeting'])
             );
         }
         if (isset($data['daily_budget'])) {

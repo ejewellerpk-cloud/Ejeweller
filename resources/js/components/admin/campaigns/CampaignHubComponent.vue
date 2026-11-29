@@ -3102,15 +3102,41 @@ export default {
                 : (fromCampaign?.videos || []);
             return (list || []).filter((v) => v && (v.uploadable || Number(v.video_provider) === 20));
         },
+        /** Force { "productId": [id, ...] } object map for API/DB (never a bare array). */
+        creativeIdMap(raw) {
+            const out = {};
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+            Object.keys(raw).forEach((k) => {
+                const pid = String(Number(k) || k);
+                if (!pid || pid === '0' || pid === 'NaN') return;
+                const list = raw[k];
+                out[pid] = Array.isArray(list)
+                    ? list.map(Number).filter((n) => n > 0)
+                    : [];
+            });
+            return out;
+        },
         selectedCreativeIds(adset, productId) {
-            const map = adset?.targeting?.creative_media_ids || {};
-            const list = map[String(productId)] || map[productId] || [];
+            const map = this.creativeIdMap(adset?.targeting?.creative_media_ids);
+            const list = map[String(productId)] || map[String(Number(productId))] || [];
             return Array.isArray(list) ? list.map(Number).filter(Boolean) : [];
         },
         selectedCreativeVideoIds(adset, productId) {
-            const map = adset?.targeting?.creative_video_ids || {};
-            const list = map[String(productId)] || map[productId] || [];
+            const map = this.creativeIdMap(adset?.targeting?.creative_video_ids);
+            const list = map[String(productId)] || map[String(Number(productId))] || [];
             return Array.isArray(list) ? list.map(Number).filter(Boolean) : [];
+        },
+        /** Saved ids, or implied first gallery image when nothing saved yet for this product. */
+        effectiveImageIds(adset, productId) {
+            const saved = this.selectedCreativeIds(adset, productId);
+            if (saved.length) return saved;
+            // Only imply first image when no videos are selected either (default cover creative).
+            if (this.selectedCreativeVideoIds(adset, productId).length) return [];
+            const items = this.productImageItems(
+                (adset.products || []).find((p) => p.id === productId) || { id: productId }
+            );
+            const firstId = Number(items[0]?.id) || 0;
+            return firstId ? [firstId] : [];
         },
         isCreativeVideoSelected(adset, productId, videoId) {
             return this.selectedCreativeVideoIds(adset, productId).includes(Number(videoId));
@@ -3120,12 +3146,7 @@ export default {
         },
         /** Effective selected image count for a product (default first image if none saved). */
         effectiveCreativeCount(adset, productId) {
-            const saved = this.selectedCreativeCount(adset, productId);
-            if (saved > 0) return saved;
-            const items = this.productImageItems(
-                (adset.products || []).find((p) => p.id === productId) || { id: productId }
-            );
-            return items.length ? 1 : 0;
+            return this.effectiveImageIds(adset, productId).length;
         },
         totalSelectedCreativeCount(adset, overrideProductId = null, overrideIds = null) {
             const products = adset?.products || [];
@@ -3139,44 +3160,75 @@ export default {
             }
             return total;
         },
+        productHasAnyCreative(adset, productId, imageIds, videoIds) {
+            const imgs = Array.isArray(imageIds) ? imageIds : this.effectiveImageIds(adset, productId);
+            const vids = Array.isArray(videoIds) ? videoIds : this.selectedCreativeVideoIds(adset, productId);
+            return imgs.length > 0 || vids.length > 0;
+        },
         isCreativeImageSelected(adset, productId, mediaId) {
             if (typeof mediaId === 'string' && String(mediaId).startsWith('url-')) return false;
-            const selected = this.selectedCreativeIds(adset, productId);
-            if (!selected.length) {
-                // Default: first gallery image is implied when nothing saved yet
-                const items = this.productImageItems(
-                    (adset.products || []).find((p) => p.id === productId) || { id: productId }
-                );
-                return items[0] && Number(items[0].id) === Number(mediaId);
+            return this.effectiveImageIds(adset, productId).includes(Number(mediaId));
+        },
+        applyTargetingToPlannerAdset(adsetId, targeting) {
+            if (!this.plannerCampaign?.adsets || !adsetId || !targeting) return;
+            const media = this.creativeIdMap(targeting.creative_media_ids);
+            const videos = this.creativeIdMap(targeting.creative_video_ids);
+            const patch = {
+                ...targeting,
+                creative_media_ids: media,
+                creative_video_ids: videos,
+            };
+            const idx = this.plannerCampaign.adsets.findIndex((x) => Number(x.id) === Number(adsetId));
+            if (idx >= 0) {
+                const current = this.plannerCampaign.adsets[idx];
+                this.plannerCampaign.adsets.splice(idx, 1, {
+                    ...current,
+                    targeting: { ...(current.targeting || {}), ...patch },
+                });
             }
-            return selected.includes(Number(mediaId));
         },
         async persistAdsetCreatives(adset, targeting, extra = {}) {
-            adset.targeting = { ...targeting };
+            const adsetId = adset.id;
+            const mediaMap = this.creativeIdMap(targeting.creative_media_ids);
+            const videoMap = this.creativeIdMap(targeting.creative_video_ids);
+            const payloadTargeting = {
+                ...targeting,
+                creative_media_ids: mediaMap,
+                creative_video_ids: videoMap,
+            };
+            // Optimistic UI — keep picks visible during save.
+            this.applyTargetingToPlannerAdset(adsetId, payloadTargeting);
             try {
-                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${adset.id}`, {
-                    targeting,
-                    creative_media_ids: targeting.creative_media_ids || {},
-                    creative_video_ids: targeting.creative_video_ids || {},
-                    ...extra,
-                });
+                const res = await axios.post(
+                    'admin/campaigns/' + this.plannerCampaign.id + '/adsets/' + adsetId,
+                    {
+                        targeting: payloadTargeting,
+                        creative_media_ids: mediaMap,
+                        creative_video_ids: videoMap,
+                        ...extra,
+                    }
+                );
                 const d = res.data?.data || {};
                 if (!d.ok) {
                     alertService.error(d.message || 'Could not save creative selection');
                     await this.rebuildPlanner(false);
                     return false;
                 }
-                if (d.adset?.targeting) {
-                    adset.targeting = { ...d.adset.targeting };
-                }
                 if (d.needs_meta_creative_refresh && adset.external_adset_id) {
                     alertService.success('Saved — click Update creatives on Meta to apply.');
                 }
-                await this.loadCampaigns();
+                // Silent reload so campaigns list stays fresh without wiping selection UX.
+                await this.loadCampaigns(true);
                 const fresh = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
                 if (fresh) {
                     this.plannerCampaign = fresh;
                 }
+                // Local save maps win — list/API can briefly omit nested product-id keys.
+                this.applyTargetingToPlannerAdset(adsetId, {
+                    ...(d.adset?.targeting || payloadTargeting),
+                    creative_media_ids: mediaMap,
+                    creative_video_ids: videoMap,
+                });
                 return true;
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
@@ -3187,19 +3239,32 @@ export default {
         async toggleCreativeVideo(adset, productId, videoId) {
             const id = Number(videoId);
             if (!id) return;
-            let current = this.selectedCreativeVideoIds(adset, productId);
+            const current = this.selectedCreativeVideoIds(adset, productId);
             const next = current.includes(id)
                 ? current.filter((x) => x !== id)
                 : [...current, id];
+            const imageIds = this.effectiveImageIds(adset, productId);
+            if (!this.productHasAnyCreative(adset, productId, imageIds, next)) {
+                alertService.error('Kam az kam 1 picture YA 1 video selected honi chahiye.');
+                return;
+            }
             const videoMap = {
-                ...((adset.targeting && adset.targeting.creative_video_ids) || {}),
+                ...this.creativeIdMap(adset.targeting && adset.targeting.creative_video_ids),
                 [String(productId)]: next,
             };
             if (!next.length) {
                 delete videoMap[String(productId)];
             }
+            // Materialize implied first image so reload does not drop the only creative.
+            const mediaMap = {
+                ...this.creativeIdMap(adset.targeting && adset.targeting.creative_media_ids),
+            };
+            if (imageIds.length && !this.selectedCreativeIds(adset, productId).length) {
+                mediaMap[String(productId)] = imageIds;
+            }
             const targeting = {
                 ...(adset.targeting || {}),
+                creative_media_ids: mediaMap,
                 creative_video_ids: videoMap,
             };
             // Video selected → prefer Feed+Reels placements unless user locked them.
@@ -3222,29 +3287,25 @@ export default {
             const id = Number(mediaId);
             if (!id) return;
 
-            const items = this.productImageItems(
-                (adset.products || []).find((p) => p.id === productId) || { id: productId }
-            );
-            let current = this.selectedCreativeIds(adset, productId);
-            if (!current.length) {
-                const firstId = Number(items[0]?.id) || 0;
-                current = firstId ? [firstId] : [];
-            }
-
+            let current = this.effectiveImageIds(adset, productId);
             const isAdding = !current.includes(id);
             let next = isAdding
                 ? [...current, id]
                 : current.filter((x) => x !== id);
 
-            if (!next.length) {
-                alertService.error('Keep at least one image selected for Meta.');
+            const videoIds = this.selectedCreativeVideoIds(adset, productId);
+            if (!this.productHasAnyCreative(adset, productId, next, videoIds)) {
+                alertService.error('Kam az kam 1 picture YA 1 video selected honi chahiye.');
                 return;
             }
 
             const creativeMap = {
-                ...((adset.targeting && adset.targeting.creative_media_ids) || {}),
+                ...this.creativeIdMap(adset.targeting && adset.targeting.creative_media_ids),
                 [String(productId)]: next,
             };
+            if (!next.length) {
+                delete creativeMap[String(productId)];
+            }
             const targeting = {
                 ...(adset.targeting || {}),
                 creative_media_ids: creativeMap,
@@ -3279,7 +3340,10 @@ export default {
             // Auto placements from media type unless user locked them / Advantage+.
             const currentPlacements = Array.isArray(targeting.placements) ? targeting.placements : [];
             if (!targeting.placements_manual && !currentPlacements.includes('automatic')) {
-                targeting.placements = this.suggestedPlacementsForAdset(adset);
+                targeting.placements = this.suggestedPlacementsForAdset({
+                    ...adset,
+                    targeting,
+                });
                 if (this.plannerEditId === adset.id && !this.plannerEditForm.placement_automatic) {
                     this.plannerEditForm.placements = [...targeting.placements];
                 }
