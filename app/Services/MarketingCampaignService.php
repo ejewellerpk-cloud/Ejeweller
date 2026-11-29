@@ -971,12 +971,15 @@ class MarketingCampaignService
 
         $listed = $this->listMetaCampaigns(10);
         $ready = (bool) ($billing['ready'] ?? false);
+        $state = (string) ($billing['state'] ?? '');
 
         return [
             'ok' => true,
-            'message' => $ready
-                ? 'Meta Marketing API connected — billing ready.'
-                : 'Meta Marketing API connected — add a payment method before Push Ads.',
+            'message' => $state === 'access_blocked'
+                ? 'Meta connected, but billing/status API access is blocked for this ad account.'
+                : ($ready
+                    ? 'Meta Marketing API connected — billing ready.'
+                    : 'Meta Marketing API connected — add a payment method before Push Ads.'),
             'ad_account_id' => $billing['ad_account_id'] ?? $accountId,
             'name' => $billing['name'] ?? null,
             'currency' => $billing['currency'] ?? null,
@@ -1015,6 +1018,18 @@ class MarketingCampaignService
         ]);
 
         if (!$response->successful()) {
+            if ($this->isMetaApiAccessBlocked($response)) {
+                return [
+                    'account_ok' => true,
+                    'ready' => true,
+                    'state' => 'access_blocked',
+                    'message' => 'Meta blocked billing/status API access for this ad account. Payment method may already be fine, but this token/app cannot inspect it.',
+                    'ad_account_id' => $accountId,
+                    'billing_url' => $this->metaBillingUrl($accountId),
+                    'funding_checked' => false,
+                    'has_funding_source' => false,
+                ];
+            }
             return [
                 'account_ok' => false,
                 'ready' => false,
@@ -1661,6 +1676,20 @@ class MarketingCampaignService
             || str_contains($blob, 'payment method')
             || str_contains($blob, 'billing and payment')
             || str_contains($blob, 'no payment method');
+    }
+
+    private function isMetaApiAccessBlocked($response): bool
+    {
+        $sub = (string) ($response->json('error.error_subcode') ?? '');
+        $blob = strtolower(implode(' ', array_filter([
+            (string) ($response->json('error.error_user_msg') ?? ''),
+            (string) ($response->json('error.error_user_title') ?? ''),
+            (string) ($response->json('error.message') ?? ''),
+            $sub,
+        ])));
+
+        return $sub === '5258005'
+            || str_contains($blob, 'api access blocked');
     }
 
     private function isMetaBudgetTooLowError($response): bool

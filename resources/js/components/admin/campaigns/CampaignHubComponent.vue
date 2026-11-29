@@ -1477,6 +1477,7 @@ export default {
             if (state === 'payment_required') return 'Payment method required';
             if (state === 'unsettled') return 'Account unsettled';
             if (state === 'account_blocked') return 'Ad account blocked';
+            if (state === 'access_blocked') return 'API access blocked';
             if (state === 'not_configured') return 'Meta not configured';
             if (state === 'error') return 'Could not check billing';
             if (state === 'unknown') return 'Billing not verified';
@@ -1733,6 +1734,26 @@ export default {
             const blockStates = ['payment_required', 'unsettled', 'account_blocked', 'not_configured', 'error'];
             if (this.metaStatus.ok && this.metaStatus.billingReady) return true;
             if (!blockStates.includes(this.metaStatus.billingState) && this.metaStatus.ok) return true;
+
+            if (this.metaStatus.billingState === 'access_blocked') {
+                const go = await this.showNotice({
+                    type: 'confirm',
+                    variant: 'meta',
+                    title: this.billingTitle,
+                    message: (this.metaStatus.billingMessage || 'Meta blocked billing/status API access for this ad account.')
+                        + '\nPayment method may already be added in Billing & payments.'
+                        + '\nYou can continue, but some Meta checks may stay limited until token/account access is fixed.',
+                    detail: [
+                        this.metaStatus.accountName ? `Account: ${this.metaStatus.accountName}` : '',
+                        this.metaStatus.adAccountId ? `Ad account: ${this.metaStatus.adAccountId}` : '',
+                    ].filter(Boolean).join('\n'),
+                    primaryUrl: this.metaStatus.billingUrl || 'https://business.facebook.com/billing_hub',
+                    primaryLabel: 'Open Billing',
+                    confirmLabel: 'Continue anyway',
+                    cancelLabel: 'Cancel',
+                });
+                return !!go;
+            }
 
             const openBilling = await this.showNotice({
                 type: 'error',
