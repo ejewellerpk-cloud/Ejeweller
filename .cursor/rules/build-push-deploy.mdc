@@ -1,17 +1,31 @@
 ---
-description: After every build and push, always give the server deploy command
+description: After every npm build for finished work, auto commit/push and give deploy commands
 alwaysApply: true
 ---
 
-# Build + Push Deploy Reminder
+# Build → Push → Deploy Commands
 
-Whenever the user asks to **build and push** (or you complete a build + git push for them):
+Whenever you finish work that touches frontend (Vue/React/JS/CSS), Analytics app UI, or the user asks to build — **always build in the same turn**, do not wait to be asked:
 
-1. Run `npm run build`, commit if needed, and push as usual.
-2. **Always** end the response with this server deploy command so they can run it on SSH:
+1. Run `npm run build` in the project you changed:
+   - Shop storefront/admin: `d:\Data\Ecommerce\React Shoperz\shopperzz` → includes `public/build`
+   - Analytics dashboard: `d:\Data\Ecommerce\React Shoperz\Analytics` → includes `dist`
+2. **Do not wait** for the user to say "push" — commit relevant changes (including build output) and `git push origin main` in the same turn (unless they explicitly say not to push).
+3. PHP-only backend changes still push; skip frontend build only when no JS/CSS/Vue/React files changed.
+4. **Always** end the response with the server deploy command(s) they should run on SSH.
+
+Default deploy after a successful **shopperzz** push:
 
 ```bash
 cd public_html && git pull origin main && php artisan optimize:clear
 ```
+
+Default deploy after a successful **Analytics** push (adjust path if different on server):
+
+```bash
+cd analytics && git pull origin main
+```
+
+If migrations or permission cache are also required for that change, append them (e.g. `php artisan migrate --force`, `php artisan permission:cache-reset`).
 
 Do not skip the deploy command after a successful push.
