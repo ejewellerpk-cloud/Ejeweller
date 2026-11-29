@@ -113,6 +113,23 @@
                         </div>
                     </div>
 
+                    <div class="form-col-12" v-if="metaTokenInfo">
+                        <div class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-800 space-y-1">
+                            <p class="font-semibold mb-1">Connected Meta token identity</p>
+                            <p>User: {{ metaTokenInfo.name || '—' }}</p>
+                            <p>User ID: {{ metaTokenInfo.id || '—' }}</p>
+                            <p>Token source: {{ metaTokenSource || '—' }}</p>
+                            <p>Granted: {{ (metaTokenInfo.permissions || []).join(', ') || 'none / unavailable' }}</p>
+                            <p v-if="(metaTokenInfo.missing_recommended || []).length" class="text-amber-700">
+                                Missing for ads: {{ metaTokenInfo.missing_recommended.join(', ') }}
+                            </p>
+                            <p class="text-slate-500 text-xs mt-1">
+                                Compare User ID with Business Settings → System users
+                                (Conversions API System User = 61596780191305, Zubair Majid = 61596923225161).
+                            </p>
+                        </div>
+                    </div>
+
                     <div class="form-col-12 flex flex-wrap items-center gap-3">
                         <button type="submit" class="text-white db-btn bg-primary">
                             <i class="lab lab-fill-save"></i>
@@ -178,6 +195,8 @@ export default {
             },
             metaStatusOk: false,
             metaStatusMessage: "",
+            metaTokenInfo: null,
+            metaTokenSource: "",
             metaPages: [],
             metaPagesHint: "",
         }
@@ -248,8 +267,14 @@ export default {
                 const res = await axios.get("admin/campaigns/meta/status");
                 const data = res.data?.data || {};
                 this.metaStatusOk = !!data.ok;
+                this.metaTokenInfo = data.token || null;
+                this.metaTokenSource = data.token_source || '';
+                const who = data.token?.name
+                    ? `${data.token.name} (${data.token.id || 'no-id'})`
+                    : (data.token?.id || '');
+                const scopes = (data.token?.permissions || []).join(', ') || 'n/a';
                 this.metaStatusMessage = data.ok
-                    ? `Connected: ${data.name || data.ad_account_id} (${data.currency || "n/a"})`
+                    ? `Connected: ${data.name || data.ad_account_id} (${data.currency || 'n/a'}) · Token: ${who || 'unknown'} · Scopes: ${scopes}`
                     : (data.message || res.data?.message || "Connection failed");
                 if (data.ok) {
                     alertService.success(this.metaStatusMessage);
@@ -258,6 +283,8 @@ export default {
                 }
             } catch (err) {
                 this.metaStatusOk = false;
+                this.metaTokenInfo = err.response?.data?.data?.token || null;
+                this.metaTokenSource = err.response?.data?.data?.token_source || '';
                 this.metaStatusMessage = err.response?.data?.data?.message
                     || err.response?.data?.message
                     || err.message

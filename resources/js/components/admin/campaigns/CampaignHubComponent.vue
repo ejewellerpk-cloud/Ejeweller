@@ -1399,6 +1399,11 @@ export default {
                 statusLabel: '',
                 currency: '',
                 accountName: '',
+                tokenName: '',
+                tokenId: '',
+                tokenSource: '',
+                tokenPermissions: [],
+                tokenMissing: [],
             },
             notice: {
                 open: false,
@@ -1698,6 +1703,11 @@ export default {
                     statusLabel: billing.status_label || '',
                     currency: data.currency || billing.currency || '',
                     accountName: data.name || billing.name || '',
+                    tokenName: data.token?.name || '',
+                    tokenId: data.token?.id || '',
+                    tokenSource: data.token_source || '',
+                    tokenPermissions: data.token?.permissions || [],
+                    tokenMissing: data.token?.missing_recommended || [],
                 };
                 if (!silent) {
                     if (data.ok && this.metaStatus.billingReady) {
@@ -1709,20 +1719,26 @@ export default {
                     }
                 }
             } catch (e) {
+                const d = e.response?.data?.data || {};
                 this.metaStatus = {
                     checked: true,
                     ok: false,
-                    message: e.response?.data?.data?.message || e.response?.data?.message || e.message,
-                    adAccountId: '',
+                    message: d.message || e.response?.data?.message || e.message,
+                    adAccountId: d.ad_account_id || '',
                     recentCampaigns: [],
                     adsManagerUrl: '',
                     billingReady: false,
                     billingState: 'error',
-                    billingMessage: e.response?.data?.data?.message || e.response?.data?.message || e.message,
+                    billingMessage: d.message || e.response?.data?.message || e.message,
                     billingUrl: 'https://business.facebook.com/billing_hub',
                     statusLabel: '',
                     currency: '',
                     accountName: '',
+                    tokenName: d.token?.name || '',
+                    tokenId: d.token?.id || '',
+                    tokenSource: d.token_source || '',
+                    tokenPermissions: d.token?.permissions || [],
+                    tokenMissing: d.token?.missing_recommended || [],
                 };
                 if (!silent) alertService.error(this.metaStatus.message);
             }
@@ -1746,6 +1762,15 @@ export default {
                     detail: [
                         this.metaStatus.accountName ? `Account: ${this.metaStatus.accountName}` : '',
                         this.metaStatus.adAccountId ? `Ad account: ${this.metaStatus.adAccountId}` : '',
+                        this.metaStatus.tokenName || this.metaStatus.tokenId
+                            ? `Token user: ${this.metaStatus.tokenName || 'unknown'} (${this.metaStatus.tokenId || 'no-id'})`
+                            : '',
+                        (this.metaStatus.tokenPermissions || []).length
+                            ? `Scopes: ${this.metaStatus.tokenPermissions.join(', ')}`
+                            : '',
+                        (this.metaStatus.tokenMissing || []).length
+                            ? `Missing: ${this.metaStatus.tokenMissing.join(', ')}`
+                            : '',
                     ].filter(Boolean).join('\n'),
                     primaryUrl: this.metaStatus.billingUrl || 'https://business.facebook.com/billing_hub',
                     primaryLabel: 'Open Billing',
@@ -1767,6 +1792,15 @@ export default {
                     this.metaStatus.adAccountId ? `Ad account: ${this.metaStatus.adAccountId}` : '',
                     this.metaStatus.statusLabel ? `Status: ${this.metaStatus.statusLabel}` : '',
                     this.metaStatus.currency ? `Currency: ${this.metaStatus.currency}` : '',
+                    this.metaStatus.tokenName || this.metaStatus.tokenId
+                        ? `Token user: ${this.metaStatus.tokenName || 'unknown'} (${this.metaStatus.tokenId || 'no-id'})`
+                        : '',
+                    (this.metaStatus.tokenPermissions || []).length
+                        ? `Scopes: ${this.metaStatus.tokenPermissions.join(', ')}`
+                        : '',
+                    (this.metaStatus.tokenMissing || []).length
+                        ? `Missing: ${this.metaStatus.tokenMissing.join(', ')}`
+                        : '',
                 ].filter(Boolean).join('\n'),
                 primaryUrl: this.metaStatus.billingUrl || 'https://business.facebook.com/billing_hub',
                 primaryLabel: 'Open Billing',

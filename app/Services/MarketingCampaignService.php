@@ -957,6 +957,11 @@ class MarketingCampaignService
             ];
         }
 
+        $tokenInfo = $this->inspectMetaTokenIdentity($token);
+        $tokenSource = Settings::group('site')->get('site_meta_marketing_token')
+            ? 'site_meta_marketing_token'
+            : 'site_facebook_capi_token';
+
         $billing = $this->inspectMetaBilling($token, $accountId);
         if (!($billing['account_ok'] ?? false)) {
             return [
@@ -964,6 +969,8 @@ class MarketingCampaignService
                 'message' => $billing['message'] ?? 'Could not reach Meta ad account.',
                 'ad_account_id' => $accountId,
                 'billing' => $billing,
+                'token' => $tokenInfo,
+                'token_source' => $tokenSource,
                 'ads_manager_url' => $this->adsManagerCampaignUrl($accountId),
                 'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
             ];
@@ -972,14 +979,15 @@ class MarketingCampaignService
         $listed = $this->listMetaCampaigns(10);
         $ready = (bool) ($billing['ready'] ?? false);
         $state = (string) ($billing['state'] ?? '');
+        $who = trim((string) (($tokenInfo['name'] ?? '') ?: ($tokenInfo['id'] ?? '')));
 
         return [
             'ok' => true,
             'message' => $state === 'access_blocked'
-                ? 'Meta connected, but billing/status API access is blocked for this ad account.'
+                ? ('Meta connected as ' . ($who !== '' ? $who : 'unknown token user') . ', but billing/status API access is blocked for this ad account.')
                 : ($ready
-                    ? 'Meta Marketing API connected — billing ready.'
-                    : 'Meta Marketing API connected — add a payment method before Push Ads.'),
+                    ? ('Meta Marketing API connected as ' . ($who !== '' ? $who : 'token user') . ' — billing ready.')
+                    : ('Meta Marketing API connected as ' . ($who !== '' ? $who : 'token user') . ' — add a payment method before Push Ads.')),
             'ad_account_id' => $billing['ad_account_id'] ?? $accountId,
             'name' => $billing['name'] ?? null,
             'currency' => $billing['currency'] ?? null,
@@ -988,9 +996,70 @@ class MarketingCampaignService
             'billing' => $billing,
             'billing_ready' => $ready,
             'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
+            'token' => $tokenInfo,
+            'token_source' => $tokenSource,
             'recent_campaigns' => $listed['campaigns'] ?? [],
             'recent_campaigns_message' => $listed['message'] ?? null,
             'ads_manager_url' => $this->adsManagerCampaignUrl($accountId),
+        ];
+    }
+
+    /**
+     * Resolve which Meta user/system-user the saved token belongs to, plus granted scopes.
+     *
+     * @return array{
+     *   ok:bool,id?:string,name?:string,permissions?:list<string>,missing_recommended?:list<string>,
+     *   message?:string,raw_permissions?:list<array>
+     * }
+     */
+    public function inspectMetaTokenIdentity(string $token): array
+    {
+        $me = $this->metaHttp()->get('https://graph.facebook.com/v21.0/me', [
+            'access_token' => $token,
+            'fields' => 'id,name',
+        ]);
+
+        if (!$me->successful()) {
+            return [
+                'ok' => false,
+                'message' => $this->formatMetaError($me),
+                'permissions' => [],
+                'missing_recommended' => ['ads_management', 'ads_read'],
+            ];
+        }
+
+        $meData = $me->json() ?: [];
+        $permsRes = $this->metaHttp()->get('https://graph.facebook.com/v21.0/me/permissions', [
+            'access_token' => $token,
+        ]);
+
+        $granted = [];
+        $raw = [];
+        if ($permsRes->successful()) {
+            foreach ($permsRes->json('data') ?? [] as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $raw[] = $row;
+                if (($row['status'] ?? '') === 'granted' && !empty($row['permission'])) {
+                    $granted[] = (string) $row['permission'];
+                }
+            }
+        }
+
+        $recommended = ['ads_management', 'ads_read'];
+        $missing = array_values(array_filter($recommended, fn ($p) => !in_array($p, $granted, true)));
+
+        return [
+            'ok' => true,
+            'id' => isset($meData['id']) ? (string) $meData['id'] : null,
+            'name' => isset($meData['name']) ? (string) $meData['name'] : null,
+            'permissions' => $granted,
+            'missing_recommended' => $missing,
+            'raw_permissions' => $raw,
+            'message' => !empty($meData['name'])
+                ? ('Connected as ' . $meData['name'] . ' (' . ($meData['id'] ?? 'no-id') . ')')
+                : ('Connected as ID ' . ($meData['id'] ?? 'unknown')),
         ];
     }
 
