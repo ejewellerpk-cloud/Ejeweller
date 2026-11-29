@@ -208,20 +208,20 @@
     "file": "assets/ProductListComponent-DtAHYmP6.css",
     "src": "_ProductListComponent-DtAHYmP6.css"
   },
-  "_ProductModalComponent-4rVXtpr4.js": {
-    "file": "assets/ProductModalComponent-4rVXtpr4.js",
+  "_ProductModalComponent-BeHz-f3n.css": {
+    "file": "assets/ProductModalComponent-BeHz-f3n.css",
+    "src": "_ProductModalComponent-BeHz-f3n.css"
+  },
+  "_ProductModalComponent-CAF4aON2.js": {
+    "file": "assets/ProductModalComponent-CAF4aON2.js",
     "name": "ProductModalComponent",
     "imports": [
       "_appZone-CLfmuMtR.js",
       "_vendor-vuex-CleJmO-I.js"
     ],
     "css": [
-      "assets/ProductModalComponent-C4WMkeAg.css"
+      "assets/ProductModalComponent-BeHz-f3n.css"
     ]
-  },
-  "_ProductModalComponent-C4WMkeAg.css": {
-    "file": "assets/ProductModalComponent-C4WMkeAg.css",
-    "src": "_ProductModalComponent-C4WMkeAg.css"
   },
   "_SmDeleteComponent-Dr7y44r4.js": {
     "file": "assets/SmDeleteComponent-Dr7y44r4.js",
@@ -726,12 +726,12 @@
     "src": "public/themes/default/fonts/urbanist/Urbanist-SemiBold.ttf"
   },
   "resources/css/app.css": {
-    "file": "assets/app-BYA51xiD.css",
+    "file": "assets/app-BVTZs25Z.css",
     "src": "resources/css/app.css",
     "isEntry": true
   },
   "resources/js/admin.js": {
-    "file": "assets/admin-DOpFY8d1.js",
+    "file": "assets/admin-DUo58MNc.js",
     "name": "admin",
     "src": "resources/js/admin.js",
     "isEntry": true,
@@ -1244,7 +1244,7 @@
     ]
   },
   "resources/js/components/admin/damages/DamageCreateAndEditComponent.vue": {
-    "file": "assets/DamageCreateAndEditComponent-CDb83UCX.js",
+    "file": "assets/DamageCreateAndEditComponent-C3ksozAj.js",
     "name": "DamageCreateAndEditComponent",
     "src": "resources/js/components/admin/damages/DamageCreateAndEditComponent.vue",
     "isDynamicEntry": true,
@@ -1253,7 +1253,7 @@
       "_vue-datepicker-DetWnXN9.js",
       "_index-DwkbgTUC.js",
       "_appZone-CLfmuMtR.js",
-      "_ProductModalComponent-4rVXtpr4.js",
+      "_ProductModalComponent-CAF4aON2.js",
       "_SmIconDeleteComponent-DioKb80s.js",
       "_SmIconSidebarModalEditComponent-BXpyMJrt.js",
       "_vendor-vuex-CleJmO-I.js",
@@ -2082,7 +2082,7 @@
     ]
   },
   "resources/js/components/admin/purchase/PurchaseCreateAndEditComponent.vue": {
-    "file": "assets/PurchaseCreateAndEditComponent-CdQ2PDCM.js",
+    "file": "assets/PurchaseCreateAndEditComponent-cyZdjEgU.js",
     "name": "PurchaseCreateAndEditComponent",
     "src": "resources/js/components/admin/purchase/PurchaseCreateAndEditComponent.vue",
     "isDynamicEntry": true,
@@ -2091,7 +2091,7 @@
       "_vue-datepicker-DetWnXN9.js",
       "_index-DwkbgTUC.js",
       "_LoadingComponent-CV4N8cO0.js",
-      "_ProductModalComponent-4rVXtpr4.js",
+      "_ProductModalComponent-CAF4aON2.js",
       "_SmIconDeleteComponent-DioKb80s.js",
       "_SmIconSidebarModalEditComponent-BXpyMJrt.js",
       "_vendor-vuex-CleJmO-I.js",
@@ -2313,7 +2313,7 @@
     ]
   },
   "resources/js/components/admin/returnOrders/ReturnOrderCreateAndEditComponent.vue": {
-    "file": "assets/ReturnOrderCreateAndEditComponent-C5LOo6mX.js",
+    "file": "assets/ReturnOrderCreateAndEditComponent-Dat1WK6B.js",
     "name": "ReturnOrderCreateAndEditComponent",
     "src": "resources/js/components/admin/returnOrders/ReturnOrderCreateAndEditComponent.vue",
     "isDynamicEntry": true,
@@ -2322,7 +2322,7 @@
       "_vue-datepicker-DetWnXN9.js",
       "_index-DwkbgTUC.js",
       "_appZone-CLfmuMtR.js",
-      "_ProductModalComponent-4rVXtpr4.js",
+      "_ProductModalComponent-CAF4aON2.js",
       "_SmIconDeleteComponent-DioKb80s.js",
       "_SmIconSidebarModalEditComponent-BXpyMJrt.js",
       "_vendor-vuex-CleJmO-I.js",
