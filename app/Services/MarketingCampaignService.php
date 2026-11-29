@@ -2369,7 +2369,7 @@ class MarketingCampaignService
                 'last_synced_at' => now(),
             ];
             if (Schema::hasColumn('marketing_campaign_adsets', 'meta_ads')) {
-                $draftPatch['meta_ads'] = $this->fetchMetaAdsForAdset($token, $adSetId);
+                $draftPatch['meta_ads'] = $this->fetchMetaAdsForAdset($token, $adSetId) ?? [];
             }
             $draft->update($draftPatch);
             $adsetRows[] = $draft->id;
@@ -2883,7 +2883,7 @@ class MarketingCampaignService
     {
         $adsets = ($campaign->relationLoaded('adsets') ? $campaign->adsets : $campaign->adsets()->get())
             ->map(function ($a) {
-                $metaAds = is_array($a->meta_ads) ? array_values($a->meta_ads) : [];
+                $metaAds = $this->presentMetaAds(is_array($a->meta_ads) ? array_values($a->meta_ads) : []);
 
                 return [
                     'id' => (int) $a->id,
@@ -2895,11 +2895,8 @@ class MarketingCampaignService
                     'name' => $a->name,
                     'product_name' => $a->product?->name,
                     'meta_ads' => $metaAds,
-                    'ads_on_meta' => count(array_filter($metaAds, fn ($ad) => ! empty($ad['on_meta'] ?? true))),
+                    'ads_on_meta' => count($metaAds),
                     'ads_running' => count(array_filter($metaAds, function ($ad) {
-                        if (empty($ad['on_meta'] ?? true)) {
-                            return false;
-                        }
                         $eff = strtoupper((string) ($ad['effective_status'] ?? $ad['status'] ?? ''));
 
                         return $eff === 'ACTIVE';
@@ -2958,35 +2955,55 @@ class MarketingCampaignService
             return ['ok' => false, 'message' => $this->formatMetaError($res)];
         }
 
+        $remoteById = [];
+        foreach ($res->json('data') ?? [] as $remote) {
+            $rid = trim((string) ($remote['id'] ?? ''));
+            if ($rid !== '') {
+                $remoteById[$rid] = $remote;
+            }
+        }
+
+        // Refresh every local Meta-linked ad set (not only ones returned this page),
+        // so deleted ads disappear even when the campaign/adsets edge is partial.
+        $localRows = MarketingCampaignAdset::query()
+            ->where('marketing_campaign_id', $campaign->id)
+            ->whereNotNull('external_adset_id')
+            ->where('external_adset_id', '!=', '')
+            ->get();
+
         $updated = 0;
         $adsSynced = 0;
-        foreach ($res->json('data') ?? [] as $remote) {
-            $row = MarketingCampaignAdset::query()
-                ->where('marketing_campaign_id', $campaign->id)
-                ->where('external_adset_id', (string) ($remote['id'] ?? ''))
-                ->first();
-            if (!$row) {
-                continue;
+        $hasMetaAdsCol = Schema::hasColumn('marketing_campaign_adsets', 'meta_ads');
+
+        foreach ($localRows as $row) {
+            $externalId = (string) $row->external_adset_id;
+            $remote = $remoteById[$externalId] ?? null;
+            $patch = ['last_synced_at' => now()];
+
+            if ($remote) {
+                $status = strtoupper((string) ($remote['status'] ?? $row->status));
+                $effective = strtoupper((string) ($remote['effective_status'] ?? $status));
+                $patch['status'] = in_array($status, ['ACTIVE', 'PAUSED'], true) ? $status : $row->status;
+                $patch['meta_effective_status'] = $effective !== '' ? $effective : ($remote['effective_status'] ?? $status);
+                if (isset($remote['daily_budget'])) {
+                    $patch['daily_budget'] = round(((float) $remote['daily_budget']) / 100, 2);
+                }
             }
-            $status = strtoupper((string) ($remote['status'] ?? $row->status));
-            $effective = strtoupper((string) ($remote['effective_status'] ?? $status));
-            $metaAds = $this->fetchMetaAdsForAdset($token, (string) $row->external_adset_id);
-            $adsSynced += count($metaAds);
-            $patch = [
-                'status' => in_array($status, ['ACTIVE', 'PAUSED'], true) ? $status : $row->status,
-                'meta_effective_status' => $effective !== '' ? $effective : ($remote['effective_status'] ?? $status),
-                'daily_budget' => isset($remote['daily_budget'])
-                    ? round(((float) $remote['daily_budget']) / 100, 2)
-                    : $row->daily_budget,
-                'last_synced_at' => now(),
-            ];
-            if (Schema::hasColumn('marketing_campaign_adsets', 'meta_ads')) {
+
+            $metaAds = $this->fetchMetaAdsForAdset($token, $externalId);
+            if ($metaAds !== null && $hasMetaAdsCol) {
+                // Successful fetch (including empty) always replaces the snapshot.
                 $patch['meta_ads'] = $metaAds;
-                // Keep primary external_ad_id pointing at first live Meta ad when possible.
-                if ($metaAds !== [] && empty($row->external_ad_id)) {
+                $adsSynced += count($metaAds);
+                $currentExternalAd = trim((string) ($row->external_ad_id ?? ''));
+                $liveIds = array_column($metaAds, 'id');
+                if ($metaAds === []) {
+                    $patch['external_ad_id'] = null;
+                } elseif ($currentExternalAd === '' || ! in_array($currentExternalAd, $liveIds, true)) {
                     $patch['external_ad_id'] = $metaAds[0]['id'];
                 }
             }
+
             $row->update($patch);
             $updated++;
         }
@@ -3001,36 +3018,92 @@ class MarketingCampaignService
     }
 
     /**
-     * Live ads inside a Meta ad set.
+     * Drop deleted/archived/missing ads from a stored snapshot for API/UI payloads.
      *
-     * @return list<array{id:string,name:string,status:string,effective_status:string,creative_id:?string,on_meta:bool,updated_time:?string}>
+     * @param  list<array<string, mixed>>  $ads
+     * @return list<array<string, mixed>>
      */
-    private function fetchMetaAdsForAdset(string $token, string $adSetId): array
+    private function presentMetaAds(array $ads): array
+    {
+        $dead = ['DELETED', 'ARCHIVED'];
+        $out = [];
+        foreach ($ads as $ad) {
+            if (! is_array($ad)) {
+                continue;
+            }
+            if (($ad['on_meta'] ?? true) === false) {
+                continue;
+            }
+            $status = strtoupper((string) ($ad['status'] ?? ''));
+            $effective = strtoupper((string) ($ad['effective_status'] ?? $status));
+            if (in_array($status, $dead, true) || in_array($effective, $dead, true)) {
+                continue;
+            }
+            $out[] = $ad;
+        }
+
+        return array_values($out);
+    }
+
+    /**
+     * Live ads inside a Meta ad set.
+     * Returns null when the Meta request fails (keep previous snapshot).
+     * Returns [] when the request succeeds but no present ads remain (clear snapshot).
+     *
+     * @return list<array{id:string,name:string,status:string,effective_status:string,creative_id:?string,on_meta:bool,updated_time:?string}>|null
+     */
+    private function fetchMetaAdsForAdset(string $token, string $adSetId): ?array
     {
         if ($adSetId === '') {
             return [];
         }
 
+        $presentStatuses = [
+            'ACTIVE',
+            'PAUSED',
+            'PENDING_REVIEW',
+            'DISAPPROVED',
+            'PREAPPROVED',
+            'PENDING_BILLING_INFO',
+            'CAMPAIGN_PAUSED',
+            'ADSET_PAUSED',
+            'IN_PROCESS',
+            'WITH_ISSUES',
+        ];
+
         $res = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$adSetId}/ads", [
             'access_token' => $token,
-            'fields' => 'id,name,status,effective_status,updated_time,creative{id}',
+            'fields' => 'id,name,status,effective_status,configured_status,updated_time,creative{id}',
+            'filtering' => json_encode([
+                [
+                    'field' => 'effective_status',
+                    'operator' => 'IN',
+                    'value' => $presentStatuses,
+                ],
+            ]),
             'limit' => 50,
         ]);
         if (!$res->successful()) {
-            return [];
+            return null;
         }
 
+        $dead = ['DELETED', 'ARCHIVED'];
         $out = [];
         foreach ($res->json('data') ?? [] as $remote) {
             $id = trim((string) ($remote['id'] ?? ''));
             if ($id === '') {
                 continue;
             }
+            $status = strtoupper((string) ($remote['configured_status'] ?? $remote['status'] ?? ''));
+            $effective = strtoupper((string) ($remote['effective_status'] ?? $remote['status'] ?? ''));
+            if (in_array($status, $dead, true) || in_array($effective, $dead, true)) {
+                continue;
+            }
             $out[] = [
                 'id' => $id,
                 'name' => (string) ($remote['name'] ?? ('Ad '.$id)),
-                'status' => strtoupper((string) ($remote['status'] ?? '')),
-                'effective_status' => strtoupper((string) ($remote['effective_status'] ?? $remote['status'] ?? '')),
+                'status' => $status,
+                'effective_status' => $effective,
                 'creative_id' => isset($remote['creative']['id']) ? (string) $remote['creative']['id'] : null,
                 'on_meta' => true,
                 'updated_time' => $remote['updated_time'] ?? null,
@@ -3072,7 +3145,7 @@ class MarketingCampaignService
         // Confirm the ad currently belongs to this ad set on Meta (or last sync snapshot).
         $known = collect($adset->meta_ads ?? [])->pluck('id')->map(fn ($id) => (string) $id)->all();
         $live = $this->fetchMetaAdsForAdset($token, (string) $adset->external_adset_id);
-        $liveIds = collect($live)->pluck('id')->all();
+        $liveIds = collect($live ?? [])->pluck('id')->all();
         if (!in_array($metaAdId, $liveIds, true) && !in_array($metaAdId, $known, true)) {
             return ['ok' => false, 'message' => 'That ad is not in this ad set on Meta.'];
         }
@@ -3095,23 +3168,33 @@ class MarketingCampaignService
             return ['ok' => false, 'message' => $msg];
         }
 
-        // Refresh snapshot after status change.
-        $metaAds = $live !== [] ? $live : $this->fetchMetaAdsForAdset($token, (string) $adset->external_adset_id);
-        foreach ($metaAds as &$ad) {
-            if ((string) $ad['id'] === $metaAdId) {
-                $ad['status'] = $next;
-                if (($ad['effective_status'] ?? '') === 'ACTIVE' || ($ad['effective_status'] ?? '') === 'PAUSED') {
-                    $ad['effective_status'] = $next;
-                }
-            }
-        }
-        unset($ad);
-
         $patch = ['last_synced_at' => now()];
         if (Schema::hasColumn('marketing_campaign_adsets', 'meta_ads')) {
-            // Re-fetch once more for accurate effective_status from Meta.
+            // Successful empty list must clear deleted ads — never fall back to the old snapshot.
             $freshAds = $this->fetchMetaAdsForAdset($token, (string) $adset->external_adset_id);
-            $patch['meta_ads'] = $freshAds !== [] ? $freshAds : $metaAds;
+            if ($freshAds !== null) {
+                foreach ($freshAds as &$ad) {
+                    if ((string) $ad['id'] === $metaAdId) {
+                        $ad['status'] = $next;
+                        if (in_array(($ad['effective_status'] ?? ''), ['ACTIVE', 'PAUSED'], true)) {
+                            $ad['effective_status'] = $next;
+                        }
+                    }
+                }
+                unset($ad);
+                $patch['meta_ads'] = $freshAds;
+            } elseif (is_array($live)) {
+                foreach ($live as &$ad) {
+                    if ((string) $ad['id'] === $metaAdId) {
+                        $ad['status'] = $next;
+                        if (in_array(($ad['effective_status'] ?? ''), ['ACTIVE', 'PAUSED'], true)) {
+                            $ad['effective_status'] = $next;
+                        }
+                    }
+                }
+                unset($ad);
+                $patch['meta_ads'] = $live;
+            }
         }
         $adset->update($patch);
 
@@ -3646,7 +3729,10 @@ class MarketingCampaignService
             'last_synced_at' => now(),
         ];
         if (Schema::hasColumn('marketing_campaign_adsets', 'meta_ads')) {
-            $patch['meta_ads'] = $this->fetchMetaAdsForAdset($token, $adSetId);
+            $freshAds = $this->fetchMetaAdsForAdset($token, $adSetId);
+            if ($freshAds !== null) {
+                $patch['meta_ads'] = $freshAds;
+            }
         }
         $adset->update($patch);
 

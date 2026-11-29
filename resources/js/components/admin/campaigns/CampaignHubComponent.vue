@@ -457,8 +457,8 @@
                                             · {{ formatSummary(a) }}
                                             · Tracking UTM
                                             <template v-if="a.external_adset_id">
-                                                · {{ (a.meta_ads || []).length }} Meta ad(s)
-                                                · {{ (a.meta_ads || []).filter((ad) => metaAdIsActive(ad)).length }} live
+                                                · {{ visibleMetaAds(a.meta_ads).length }} Meta ad(s)
+                                                · {{ visibleMetaAds(a.meta_ads).filter((ad) => metaAdIsActive(ad)).length }} live
                                             </template>
                                         </p>
                                     </div>
@@ -514,7 +514,7 @@
                                     class="ch-campaign-ads ch-campaign-ads--planner"
                                 >
                                     <div
-                                        v-for="ad in (a.meta_ads || [])"
+                                        v-for="ad in visibleMetaAds(a.meta_ads)"
                                         :key="'pad-' + a.id + '-' + ad.id"
                                         class="ch-campaign-ad"
                                     >
@@ -542,8 +542,8 @@
                                             Pause
                                         </button>
                                     </div>
-                                    <p v-if="!(a.meta_ads || []).length" class="ch-campaign-ads__empty">
-                                        No ads synced yet — use Refresh on the planner toolbar.
+                                    <p v-if="!visibleMetaAds(a.meta_ads).length" class="ch-campaign-ads__empty">
+                                        No ads on Meta — deleted ads are cleared after Refresh.
                                     </p>
                                 </div>
 
@@ -975,7 +975,7 @@
                                         <span :class="adsetLiveClass(a)">
                                             {{ adsetLiveLabel(a) }}
                                             · {{ formatMoney(a.daily_budget) }}/day
-                                            · {{ (a.meta_ads || []).length }} ad(s)
+                                            · {{ visibleMetaAds(a.meta_ads).length }} ad(s)
                                         </span>
                                     </div>
                                     <button
@@ -1007,7 +1007,7 @@
                                     class="ch-campaign-ads"
                                 >
                                     <div
-                                        v-for="ad in (a.meta_ads || [])"
+                                        v-for="ad in visibleMetaAds(a.meta_ads)"
                                         :key="'cad-' + c.id + '-' + a.id + '-' + ad.id"
                                         class="ch-campaign-ad"
                                     >
@@ -1035,8 +1035,8 @@
                                             Pause
                                         </button>
                                     </div>
-                                    <p v-if="!(a.meta_ads || []).length" class="ch-campaign-ads__empty">
-                                        No ads synced yet — click Refresh Meta.
+                                    <p v-if="!visibleMetaAds(a.meta_ads).length" class="ch-campaign-ads__empty">
+                                        No ads on Meta — deleted ads are cleared after Refresh.
                                     </p>
                                 </div>
                             </div>
@@ -3260,17 +3260,24 @@ export default {
         pushedAdsets(c) {
             return (c.adsets || []).filter((a) => !!a.external_adset_id);
         },
+        visibleMetaAds(ads) {
+            const dead = ['DELETED', 'ARCHIVED'];
+            return (ads || []).filter((ad) => {
+                if (!ad || ad.on_meta === false) return false;
+                const status = String(ad.status || '').toUpperCase();
+                const eff = String(ad.effective_status || status).toUpperCase();
+                return !dead.includes(status) && !dead.includes(eff);
+            });
+        },
         adsOnMetaCount(c) {
             return (c.adsets || []).reduce((sum, a) => {
-                if (typeof a.ads_on_meta === 'number') return sum + a.ads_on_meta;
-                return sum + (a.meta_ads || []).filter((ad) => ad.on_meta !== false).length;
+                // Prefer live filtered list so stale deleted snapshots don't inflate the count.
+                return sum + this.visibleMetaAds(a.meta_ads).length;
             }, 0);
         },
         adsRunningCount(c) {
             return (c.adsets || []).reduce((sum, a) => {
-                if (typeof a.ads_running === 'number') return sum + a.ads_running;
-                return sum + (a.meta_ads || []).filter((ad) => {
-                    if (ad.on_meta === false) return false;
+                return sum + this.visibleMetaAds(a.meta_ads).filter((ad) => {
                     const eff = String(ad.effective_status || ad.status || '').toUpperCase();
                     return eff === 'ACTIVE';
                 }).length;
@@ -3289,6 +3296,7 @@ export default {
         metaAdLiveLabel(ad) {
             if (ad?.on_meta === false) return 'Missing on Meta';
             const eff = String(ad?.effective_status || ad?.status || '').toUpperCase();
+            if (eff === 'DELETED' || eff === 'ARCHIVED') return 'Deleted on Meta';
             if (eff === 'ACTIVE') return 'Live';
             if (eff === 'PAUSED') return 'Paused';
             if (eff === 'CAMPAIGN_PAUSED' || eff === 'ADSET_PAUSED') return 'Paused by parent';

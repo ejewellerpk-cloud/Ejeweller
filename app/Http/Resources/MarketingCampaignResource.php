@@ -155,13 +155,20 @@ class MarketingCampaignResource extends JsonResource
             if ($id === '') {
                 continue;
             }
+            $status = strtoupper((string) ($row['status'] ?? ''));
+            $effective = strtoupper((string) ($row['effective_status'] ?? $row['status'] ?? ''));
+            $onMeta = (bool) ($row['on_meta'] ?? true);
+            // Ads Manager deletions should not keep counting as "On Meta".
+            if (! $onMeta || in_array($status, ['DELETED', 'ARCHIVED'], true) || in_array($effective, ['DELETED', 'ARCHIVED'], true)) {
+                continue;
+            }
             $out[] = [
                 'id' => $id,
                 'name' => (string) ($row['name'] ?? ('Ad '.$id)),
-                'status' => strtoupper((string) ($row['status'] ?? '')),
-                'effective_status' => strtoupper((string) ($row['effective_status'] ?? $row['status'] ?? '')),
+                'status' => $status,
+                'effective_status' => $effective,
                 'creative_id' => isset($row['creative_id']) ? (string) $row['creative_id'] : null,
-                'on_meta' => (bool) ($row['on_meta'] ?? true),
+                'on_meta' => true,
                 'updated_time' => $row['updated_time'] ?? null,
             ];
         }
