@@ -2800,15 +2800,17 @@ class MarketingCampaignService
         }
 
         $adsets = $this->syncCampaignAdsets($campaign, $token);
+        $fresh = $campaign->fresh(['adsets.product', 'products:id']);
 
         return [
             'ok' => (bool) ($adsets['ok'] ?? false),
             'message' => $adsets['message'] ?? 'Synced from Meta.',
-            'campaign_status' => $campaign->fresh()->status,
+            'campaign_status' => $fresh?->status,
             'meta_campaign_status' => $metaCampaignStatus,
             'meta_campaign_effective_status' => $metaCampaignEffective,
             'updated' => (int) ($adsets['updated'] ?? 0),
             'adsets' => $adsets['adsets'] ?? [],
+            'summary' => $fresh ? $this->campaignLiveSummary($fresh) : null,
         ];
     }
 
@@ -2838,6 +2840,7 @@ class MarketingCampaignService
         $synced = 0;
         $updatedAdsets = 0;
         $errors = [];
+        $summaries = [];
         foreach ($rows as $campaign) {
             $result = $this->syncCampaignLiveFromMeta($campaign);
             if ($result['ok'] ?? false) {
@@ -2846,6 +2849,10 @@ class MarketingCampaignService
             } else {
                 $errors[] = ($campaign->name ?: '#' . $campaign->id) . ': ' . ($result['message'] ?? 'sync failed');
             }
+            $fresh = $campaign->fresh(['adsets.product', 'products:id']);
+            if ($fresh) {
+                $summaries[] = $this->campaignLiveSummary($fresh);
+            }
         }
 
         return [
@@ -2853,10 +2860,59 @@ class MarketingCampaignService
             'synced' => $synced,
             'updated_adsets' => $updatedAdsets,
             'errors' => array_slice($errors, 0, 5),
+            'campaigns' => $summaries,
             'message' => $synced > 0
                 ? "Live-synced {$synced} campaign(s) · {$updatedAdsets} ad set(s) from Meta."
                 : ($errors[0] ?? 'No Meta-linked campaigns to sync.'),
             'synced_at' => now()->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Compact card stats payload for live Refresh Meta / poll UI.
+     *
+     * @return array<string, mixed>
+     */
+    private function campaignLiveSummary(MarketingCampaign $campaign): array
+    {
+        $adsets = ($campaign->relationLoaded('adsets') ? $campaign->adsets : $campaign->adsets()->get())
+            ->map(function ($a) {
+                return [
+                    'id' => (int) $a->id,
+                    'status' => $a->status,
+                    'meta_effective_status' => $a->meta_effective_status,
+                    'external_adset_id' => $a->external_adset_id,
+                    'is_draft' => (bool) ($a->is_draft ?? empty($a->external_adset_id)),
+                    'daily_budget' => (float) $a->daily_budget,
+                    'name' => $a->name,
+                    'product_name' => $a->product?->name,
+                ];
+            })
+            ->values()
+            ->all();
+
+        $onMeta = count(array_filter($adsets, fn ($a) => ! empty($a['external_adset_id'])));
+        $drafts = count(array_filter($adsets, fn ($a) => ! empty($a['is_draft']) || empty($a['external_adset_id'])));
+        $running = count(array_filter($adsets, function ($a) {
+            if (empty($a['external_adset_id'])) {
+                return false;
+            }
+            $eff = strtoupper((string) ($a['meta_effective_status'] ?: $a['status'] ?: ''));
+
+            return $eff === 'ACTIVE';
+        }));
+
+        return [
+            'id' => (int) $campaign->id,
+            'status' => $campaign->status,
+            'product_count' => $campaign->relationLoaded('products')
+                ? $campaign->products->count()
+                : (int) $campaign->products()->count(),
+            'adset_count' => count($adsets),
+            'on_meta' => $onMeta,
+            'drafts' => $drafts,
+            'running' => $running,
+            'adsets' => $adsets,
         ];
     }
 

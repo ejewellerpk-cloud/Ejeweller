@@ -810,7 +810,7 @@
                 <div v-if="campaigns.length" class="ch-campaign-grid">
                     <article
                         v-for="c in campaigns"
-                        :key="'cg-' + c.id"
+                        :key="'cg-' + c.id + '-' + pushedAdsetCount(c) + '-' + activeAdsetCount(c) + '-' + draftAdsetCount(c) + '-' + liveSyncTick"
                         class="ch-campaign-card"
                         :class="{ 'is-linked': !!c.external_campaign_id }"
                     >
@@ -1813,6 +1813,44 @@ export default {
                 this.liveSyncTimer = null;
             }
         },
+        /** Merge Meta live summary into campaign cards (Products / Ad sets / On Meta / Drafts / Running). */
+        applyCampaignLiveSummaries(summaries) {
+            if (!Array.isArray(summaries) || !summaries.length) return;
+            const byId = new Map(summaries.map((s) => [Number(s.id), s]));
+            this.campaigns = (this.campaigns || []).map((c) => {
+                const patch = byId.get(Number(c.id));
+                if (!patch) return { ...c };
+                const adsetById = new Map((patch.adsets || []).map((a) => [Number(a.id), a]));
+                const adsets = (c.adsets || []).map((a) => {
+                    const p = adsetById.get(Number(a.id));
+                    return p
+                        ? {
+                            ...a,
+                            status: p.status ?? a.status,
+                            meta_effective_status: p.meta_effective_status ?? a.meta_effective_status,
+                            external_adset_id: p.external_adset_id ?? a.external_adset_id,
+                            is_draft: p.is_draft ?? a.is_draft,
+                            daily_budget: p.daily_budget ?? a.daily_budget,
+                            name: p.name || a.name,
+                            product_name: p.product_name || a.product_name,
+                        }
+                        : { ...a };
+                });
+                // Include any adsets returned by sync that local list was missing.
+                for (const p of (patch.adsets || [])) {
+                    if (!adsets.some((a) => Number(a.id) === Number(p.id))) {
+                        adsets.push({ ...p });
+                    }
+                }
+                return {
+                    ...c,
+                    status: patch.status || c.status,
+                    adsets,
+                    products: Array.isArray(c.products) ? [...c.products] : c.products,
+                };
+            });
+            this.liveSyncTick += 1;
+        },
         async syncMetaLive(silent = true) {
             if (this.liveSyncing) return;
             // Skip only when list is loaded and nothing is Meta-linked
@@ -1825,11 +1863,16 @@ export default {
                 const res = await axios.post('admin/campaigns/sync-meta-live', null, { timeout: 90000 });
                 const d = res.data?.data || {};
                 if (d.ok || res.data?.status) {
+                    // Immediate card-stat patch from sync payload, then full reload.
+                    this.applyCampaignLiveSummaries(d.campaigns || []);
                     await this.loadCampaigns(true);
+                    this.applyCampaignLiveSummaries(d.campaigns || []);
                     if (this.plannerOpen && this.plannerCampaign?.id) {
-                        this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id) || this.plannerCampaign;
+                        const fresh = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+                        if (fresh) this.plannerCampaign = fresh;
                     }
                     this.lastLiveSyncAt = Date.now();
+                    this.liveSyncTick += 1;
                     if (!silent) {
                         alertService.success(d.message || 'Synced live status from Meta');
                     }
@@ -2168,8 +2211,18 @@ export default {
         async loadCampaigns(silent = false) {
             if (!silent) this.loading.isActive = true;
             try {
-                const res = await axios.get('admin/campaigns', { params: { paginate: 0, order_column: 'id', order_type: 'desc' } });
-                this.campaigns = res.data?.data || res.data || [];
+                const res = await axios.get('admin/campaigns', {
+                    params: { paginate: 0, order_column: 'id', order_type: 'desc' },
+                    headers: { 'Cache-Control': 'no-cache' },
+                });
+                const rows = res.data?.data || res.data || [];
+                // New array + shallow clones so card stats (On Meta / Running) always re-render.
+                this.campaigns = (Array.isArray(rows) ? rows : []).map((c) => ({
+                    ...c,
+                    products: Array.isArray(c.products) ? [...c.products] : c.products,
+                    adsets: Array.isArray(c.adsets) ? c.adsets.map((a) => ({ ...a })) : [],
+                }));
+                this.liveSyncTick += 1;
             } catch (e) {
                 if (!silent) alertService.error(e.response?.data?.message || e.message);
             } finally {
@@ -2930,7 +2983,13 @@ export default {
                 const res = await axios.post(`admin/campaigns/${c.id}/sync-adsets`, null, { timeout: 60000 });
                 const d = res.data?.data || {};
                 if (d.ok) {
-                    await this.loadCampaigns();
+                    if (d.summary) {
+                        this.applyCampaignLiveSummaries([d.summary]);
+                    }
+                    await this.loadCampaigns(true);
+                    if (d.summary) {
+                        this.applyCampaignLiveSummaries([d.summary]);
+                    }
                     if (this.plannerOpen && this.plannerCampaign?.id === c.id) {
                         this.plannerCampaign = (this.campaigns || []).find((x) => x.id === c.id) || this.plannerCampaign;
                     }
