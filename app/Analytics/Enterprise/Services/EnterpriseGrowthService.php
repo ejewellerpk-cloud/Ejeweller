@@ -737,22 +737,18 @@ class EnterpriseGrowthService
             });
         }
 
+        // Group by base columns (ONLY_FULL_GROUP_BY safe). COALESCE labels applied in PHP.
         $ads = (clone $sessionQuery)
             ->leftJoin('analytics_events as e', function ($join) use ($siteId) {
                 $join->on('e.session_id', '=', 's.id')
                     ->where('e.site_id', '=', $siteId);
             })
-            ->groupBy(
-                DB::raw("COALESCE(NULLIF(s.source, ''), '(direct)')"),
-                DB::raw("COALESCE(NULLIF(s.medium, ''), '(none)')"),
-                DB::raw("COALESCE(NULLIF(s.campaign, ''), '(none)')"),
-                DB::raw("COALESCE(NULLIF(s.content, ''), '(default ad)')")
-            )
+            ->groupBy('s.source', 's.medium', 's.campaign', 's.content')
             ->selectRaw("
-                COALESCE(NULLIF(s.source, ''), '(direct)') as source,
-                COALESCE(NULLIF(s.medium, ''), '(none)') as medium,
-                COALESCE(NULLIF(s.campaign, ''), '(none)') as campaign,
-                COALESCE(NULLIF(s.content, ''), '(default ad)') as content,
+                s.source as source_raw,
+                s.medium as medium_raw,
+                s.campaign as campaign_raw,
+                s.content as content_raw,
                 COUNT(DISTINCT s.id) as landed,
                 COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($viewEvents).") THEN s.id END) as viewed,
                 COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($cartEvents).") THEN s.id END) as carted,
@@ -767,7 +763,7 @@ class EnterpriseGrowthService
 
         $campaignNames = [];
         if (AnalyticsSchema::hasTable('marketing_campaigns') && $ads->isNotEmpty()) {
-            $slugs = $ads->pluck('campaign')->filter(fn ($c) => $c && $c !== '(none)')->unique()->values()->all();
+            $slugs = $ads->pluck('campaign_raw')->filter(fn ($c) => filled($c))->unique()->values()->all();
             if ($slugs !== []) {
                 $campaignNames = DB::table('marketing_campaigns')
                     ->whereIn('utm_campaign', $slugs)
@@ -777,6 +773,10 @@ class EnterpriseGrowthService
         }
 
         $adRows = $ads->map(function ($row) use ($campaignNames) {
+            $source = filled($row->source_raw) ? (string) $row->source_raw : '(direct)';
+            $medium = filled($row->medium_raw) ? (string) $row->medium_raw : '(none)';
+            $campaign = filled($row->campaign_raw) ? (string) $row->campaign_raw : '(none)';
+            $content = filled($row->content_raw) ? (string) $row->content_raw : '(default ad)';
             $landed = (int) $row->landed;
             $viewed = (int) $row->viewed;
             $carted = (int) $row->carted;
@@ -788,12 +788,12 @@ class EnterpriseGrowthService
             $abandoned = max($abandonedExplicit, $abandonedInferred);
 
             return [
-                'source' => (string) $row->source,
-                'medium' => (string) $row->medium,
-                'campaign' => (string) $row->campaign,
-                'campaign_name' => $campaignNames[$row->campaign] ?? null,
-                'content' => (string) $row->content,
-                'ad_label' => $this->adFunnelLabel($row->campaign, $row->content, $campaignNames[$row->campaign] ?? null),
+                'source' => $source,
+                'medium' => $medium,
+                'campaign' => $campaign,
+                'campaign_name' => $campaignNames[$campaign] ?? null,
+                'content' => $content,
+                'ad_label' => $this->adFunnelLabel($campaign, $content, $campaignNames[$campaign] ?? null),
                 'landed' => $landed,
                 'viewed' => $viewed,
                 'carted' => $carted,
@@ -807,7 +807,38 @@ class EnterpriseGrowthService
                     ? round(($abandoned / max(1, max($carted, $checkout))) * 100, 1)
                     : 0.0,
             ];
-        })->values()->all();
+        })
+            // Merge null/empty variants that share the same display labels.
+            ->groupBy(fn ($r) => implode("\0", [$r['source'], $r['medium'], $r['campaign'], $r['content']]))
+            ->map(function ($group) {
+                $first = $group->first();
+                $landed = (int) $group->sum('landed');
+                $viewed = (int) $group->sum('viewed');
+                $carted = (int) $group->sum('carted');
+                $checkout = (int) $group->sum('checkout');
+                $abandoned = (int) $group->sum('abandoned');
+                $ordered = (int) $group->sum('ordered');
+                $revenue = round((float) $group->sum('revenue'), 2);
+
+                return [
+                    ...$first,
+                    'landed' => $landed,
+                    'viewed' => $viewed,
+                    'carted' => $carted,
+                    'checkout' => $checkout,
+                    'abandoned' => $abandoned,
+                    'ordered' => $ordered,
+                    'revenue' => $revenue,
+                    'conv_land_to_order' => $landed > 0 ? round(($ordered / $landed) * 100, 1) : 0.0,
+                    'conv_cart_to_order' => $carted > 0 ? round(($ordered / $carted) * 100, 1) : 0.0,
+                    'abandon_rate' => max($carted, $checkout) > 0
+                        ? round(($abandoned / max(1, max($carted, $checkout))) * 100, 1)
+                        : 0.0,
+                ];
+            })
+            ->sortByDesc('landed')
+            ->values()
+            ->all();
 
         $totals = [
             'landed' => array_sum(array_column($adRows, 'landed')),
