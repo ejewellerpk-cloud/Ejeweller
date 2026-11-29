@@ -969,36 +969,41 @@
                             >
                                 <div class="ch-campaign-adset">
                                     <div class="ch-campaign-adset__info min-w-0">
-                                        <strong class="truncate">{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
+                                        <strong
+                                            class="truncate"
+                                            :title="a.name || a.product_name || ('Ad set #' + a.id)"
+                                        >{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
                                         <span :class="adsetLiveClass(a)">
                                             {{ adsetLiveLabel(a) }}
                                             · {{ formatMoney(a.daily_budget) }}/day
                                             · {{ visibleMetaAds(a.meta_ads).length }} ad(s)
                                         </span>
                                     </div>
-                                    <button
-                                        type="button"
-                                        class="ch-btn ch-btn--ghost ch-btn--sm"
-                                        @click="toggleAdsetAdsExpand(c.id, a.id)"
-                                    >
-                                        {{ isAdsetAdsExpanded(c.id, a.id) ? 'Hide ads' : 'Ads' }}
-                                    </button>
-                                    <button
-                                        v-if="!adsetIsConfiguredActive(a)"
-                                        type="button"
-                                        class="ch-btn ch-btn--primary ch-btn--sm"
-                                        @click="setAdsetStatus(c, a, 'ACTIVE')"
-                                    >
-                                        Enable
-                                    </button>
-                                    <button
-                                        v-else
-                                        type="button"
-                                        class="ch-btn ch-btn--soft ch-btn--sm"
-                                        @click="setAdsetStatus(c, a, 'PAUSED')"
-                                    >
-                                        Pause
-                                    </button>
+                                    <div class="ch-campaign-adset__actions">
+                                        <button
+                                            type="button"
+                                            class="ch-btn ch-btn--ghost ch-btn--sm"
+                                            @click="toggleAdsetAdsExpand(c.id, a.id)"
+                                        >
+                                            {{ isAdsetAdsExpanded(c.id, a.id) ? 'Hide' : 'Ads' }}
+                                        </button>
+                                        <button
+                                            v-if="!adsetIsConfiguredActive(a)"
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
+                                            @click="setAdsetStatus(c, a, 'ACTIVE')"
+                                        >
+                                            Enable
+                                        </button>
+                                        <button
+                                            v-else
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
+                                            @click="setAdsetStatus(c, a, 'PAUSED')"
+                                        >
+                                            Pause
+                                        </button>
+                                    </div>
                                 </div>
                                 <div
                                     v-if="isAdsetAdsExpanded(c.id, a.id)"
@@ -4476,6 +4481,10 @@ export default {
     --ch-radius: 16px;
     --ch-shadow: 0 10px 30px rgba(28, 25, 23, 0.06);
     color: var(--ch-ink);
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: clip;
 }
 
 .ch-hero {
@@ -4584,8 +4593,11 @@ export default {
 
 .ch-campaign-grid {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
 }
 @media (min-width: 900px) {
     .ch-campaign-grid {
@@ -4604,6 +4616,11 @@ export default {
         #fff;
     box-shadow: 0 1px 0 rgba(15, 23, 42, 0.03);
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    box-sizing: border-box;
 }
 .ch-campaign-card.is-linked {
     border-color: #c7dbff;
@@ -4631,6 +4648,16 @@ export default {
     letter-spacing: -0.02em;
     line-height: 1.25;
     color: var(--ch-ink, #0f172a);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+}
+.ch-campaign-card__top > .min-w-0 {
+    min-width: 0;
+    flex: 1 1 auto;
 }
 .ch-campaign-card__meta {
     margin: 0.3rem 0 0;
@@ -4658,8 +4685,10 @@ export default {
 }
 .ch-campaign-card__stats {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr));
     gap: 0.4rem;
+    min-width: 0;
+    width: 100%;
 }
 @media (max-width: 520px) {
     .ch-campaign-card__stats {
@@ -4724,6 +4753,9 @@ export default {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
 }
 .ch-campaign-card__adsets-label {
     margin: 0;
@@ -4745,15 +4777,20 @@ export default {
 .ch-campaign-adset-block {
     display: grid;
     gap: 0.35rem;
+    min-width: 0;
+    max-width: 100%;
 }
 .ch-campaign-ads {
     display: grid;
     gap: 0.35rem;
-    margin: 0 0 0.35rem 0.55rem;
-    padding: 0.45rem 0.55rem;
+    margin: 0 0 0.35rem 0.35rem;
+    padding: 0.45rem 0.5rem;
     border-left: 2px solid #dbeafe;
     background: #f8fafc;
     border-radius: 0 10px 10px 0;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 .ch-campaign-ads--planner {
     margin: 0.35rem 0 0.55rem;
@@ -4763,9 +4800,11 @@ export default {
     align-items: center;
     gap: 0.45rem;
     flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
 }
 .ch-campaign-ad__info {
-    flex: 1;
+    flex: 1 1 8rem;
     min-width: 0;
     display: grid;
     gap: 0.1rem;
@@ -4773,6 +4812,10 @@ export default {
 .ch-campaign-ad__info strong {
     font-size: 0.78rem;
     color: #0f172a;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
 }
 .ch-campaign-ad__info span {
     font-size: 0.68rem;
@@ -4790,27 +4833,40 @@ export default {
 .ch-campaign-adset {
     display: flex;
     align-items: center;
-    gap: 0.55rem;
-    padding: 0.5rem 0.6rem;
+    gap: 0.45rem;
+    padding: 0.5rem 0.55rem;
     border-radius: 10px;
     border: 1px solid #e2e8f0;
     background: #f8fafc;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    flex-wrap: wrap;
 }
 .ch-campaign-adset__info {
-    flex: 1;
+    flex: 1 1 10rem;
     min-width: 0;
+    max-width: 100%;
 }
 .ch-campaign-adset__info strong {
     display: block;
     font-size: 0.85rem;
     font-weight: 700;
     color: #0f172a;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
 }
 .ch-campaign-adset__info span {
     display: block;
     margin-top: 0.1rem;
     font-size: 0.72rem;
     color: #64748b;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .ch-campaign-adset__info span.is-on {
     color: #047857;
@@ -4824,6 +4880,13 @@ export default {
     color: #c2410c;
     font-weight: 700;
 }
+.ch-campaign-adset__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    flex: 0 0 auto;
+}
 .ch-campaign-card__foot {
     display: flex;
     flex-direction: column;
@@ -4831,6 +4894,7 @@ export default {
     margin-top: auto;
     padding-top: 0.75rem;
     border-top: 1px solid #f1f5f9;
+    min-width: 0;
 }
 .ch-campaign-card__primary {
     display: flex;
