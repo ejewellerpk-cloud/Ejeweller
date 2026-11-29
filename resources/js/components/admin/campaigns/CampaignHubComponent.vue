@@ -453,6 +453,7 @@
                                             · Max CPA {{ formatMoney(a.max_cpa) }}
                                             · {{ placementSummary(a) }}
                                             · CTA {{ ctaSummary(a) }}
+                                            · {{ formatSummary(a) }}
                                         </p>
                                     </div>
                                     <div class="ch-plan-card__actions">
@@ -533,6 +534,13 @@
                                                 </option>
                                             </select>
                                         </div>
+                                        <div class="ch-field">
+                                            <label>Ad format</label>
+                                            <select v-model="plannerEditForm.creative_format">
+                                                <option value="single">Single images (1 pic = 1 ad)</option>
+                                                <option value="carousel">Carousel (many pics in 1 ad)</option>
+                                            </select>
+                                        </div>
                                         <div class="ch-field ch-field--full">
                                             <label>Placements</label>
                                             <label class="ch-placement-auto">
@@ -587,7 +595,7 @@
                                                     <template v-if="a.effective_price">
                                                         · offer {{ formatMoney(a.effective_price) }}
                                                     </template>
-                                                    · {{ selectedCreativeCount(a, p.id) || 1 }} Meta ad{{ selectedCreativeCount(a, p.id) === 1 ? '' : 's' }} (1 per image)
+                                                    · {{ creativeCountHint(a, p.id) }}
                                                 </span>
                                             </div>
                                             <div class="ch-plan-prod__ops" v-if="!a.external_adset_id">
@@ -616,7 +624,9 @@
                                             class="ch-plan-prod-images"
                                         >
                                             <p class="ch-plan-prod-images__label">
-                                                Ad images — select 1+ (each becomes a separate ad in this ad set)
+                                                {{ isCarouselFormat(a)
+                                                    ? 'Ad images — select 2+ across products (become carousel cards in 1 ad)'
+                                                    : 'Ad images — select 1+ (each becomes a separate ad in this ad set)' }}
                                             </p>
                                             <div class="ch-plan-prod-images__grid">
                                                 <button
@@ -1503,6 +1513,7 @@ export default {
                 placement_automatic: false,
                 placements: [...DEFAULT_PLACEMENTS],
                 call_to_action: 'BUY_NOW',
+                creative_format: 'single',
             },
             placementOptions: PLACEMENT_OPTIONS,
             ctaOptions: CTA_OPTIONS,
@@ -2924,6 +2935,19 @@ export default {
             const opt = CTA_OPTIONS.find((x) => x.key === key);
             return opt ? opt.label : key.replace(/_/g, ' ');
         },
+        isCarouselFormat(a) {
+            return String(a?.targeting?.creative_format || 'single').toLowerCase() === 'carousel';
+        },
+        formatSummary(a) {
+            return this.isCarouselFormat(a) ? 'Format: Carousel' : 'Format: Single';
+        },
+        creativeCountHint(a, productId) {
+            const n = this.selectedCreativeCount(a, productId) || 1;
+            if (this.isCarouselFormat(a)) {
+                return `${n} carousel card${n === 1 ? '' : 's'}`;
+            }
+            return `${n} Meta ad${n === 1 ? '' : 's'} (1 per image)`;
+        },
         setPlacementAutomatic(on) {
             this.plannerEditForm.placement_automatic = !!on;
             if (on) {
@@ -2942,6 +2966,9 @@ export default {
             const raw = Array.isArray(t.placements) ? t.placements : [...DEFAULT_PLACEMENTS];
             const automatic = raw.includes('automatic');
             const cta = String(t.call_to_action || 'BUY_NOW').toUpperCase();
+            const format = String(t.creative_format || 'single').toLowerCase() === 'carousel'
+                ? 'carousel'
+                : 'single';
             this.plannerEditForm = {
                 name: a.name || '',
                 daily_budget: Math.max(300, Number(a.daily_budget) || 300),
@@ -2954,6 +2981,7 @@ export default {
                     ? [...DEFAULT_PLACEMENTS]
                     : raw.filter((k) => k !== 'automatic'),
                 call_to_action: CTA_OPTIONS.some((x) => x.key === cta) ? cta : 'BUY_NOW',
+                creative_format: format,
             };
             this.plannerEditId = a.id;
         },
@@ -3074,6 +3102,7 @@ export default {
                 targeting_automation: { advantage_audience: 1 },
                 placements,
                 call_to_action: this.plannerEditForm.call_to_action || 'BUY_NOW',
+                creative_format: this.plannerEditForm.creative_format === 'carousel' ? 'carousel' : 'single',
                 creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
             };
             if (this.plannerEditForm.gender !== 'all') {

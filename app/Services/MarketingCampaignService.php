@@ -476,6 +476,8 @@ class MarketingCampaignService
                 'instagram_reels',
             ],
             'call_to_action' => 'BUY_NOW',
+            // single = 1 image → 1 ad; carousel = selected images → 1 swipeable ad (2–10 cards)
+            'creative_format' => 'single',
             'auto_note' => 'Advantage+ audience — Meta requires max age 65; preferred lean '
                 . $ageMin . '–' . $preferredAgeMax . ' is stored as a suggestion only.',
         ];
@@ -571,6 +573,13 @@ class MarketingCampaignService
         $allowed = array_fill_keys($this->allowedCallToActionTypes(), true);
 
         return isset($allowed[$cta]) ? $cta : 'BUY_NOW';
+    }
+
+    public function normalizeCreativeFormat($format): string
+    {
+        $f = strtolower(trim((string) $format));
+
+        return $f === 'carousel' ? 'carousel' : 'single';
     }
 
     /**
@@ -2201,101 +2210,97 @@ class MarketingCampaignService
             $firstAdId = null;
             $firstCreativeId = null;
             $productAds = 0;
+            $ctaType = $this->normalizeCallToActionType(
+                data_get($draft->targeting, 'call_to_action', 'BUY_NOW')
+            );
+            $creativeFormat = $this->normalizeCreativeFormat(
+                data_get($draft->targeting, 'creative_format', 'single')
+            );
 
-            foreach ($products as $product) {
-                $link = $base . '/product/' . ltrim((string) $product->slug, '/');
-                if ($campaign->utm_query) {
-                    $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
+            if ($creativeFormat === 'carousel') {
+                $carouselResult = $this->pushCarouselAdsForDraft(
+                    $draft,
+                    $products,
+                    $campaign,
+                    $token,
+                    $accountId,
+                    $pageId,
+                    $base,
+                    $captionUrl,
+                    $host,
+                    $adSetId,
+                    $ctaType,
+                    $errors,
+                    $billingBlocked
+                );
+                $firstAdId = $carouselResult['first_ad_id'];
+                $firstCreativeId = $carouselResult['first_creative_id'];
+                $productAds = $carouselResult['ads_created'];
+                $adsCreated += $productAds;
+                if ($billingBlocked) {
+                    break;
                 }
-
-                $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
-                $title = $this->sanitizeMetaAdText((string) $product->name, 100);
-                $message = $this->sanitizeMetaAdText(
-                    strip_tags((string) ($product->description ?: $product->name)),
-                    200
-                ) ?: $title;
-
-                foreach ($mediaIds as $mediaIndex => $mediaId) {
-                    $imagePayload = $this->resolveMetaCreativeImage(
-                        $token,
-                        $accountId,
-                        $product,
-                        $mediaId
-                    );
-                    if (!($imagePayload['ok'] ?? false)) {
-                        $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
-                        continue;
+            } else {
+                foreach ($products as $product) {
+                    $link = $base . '/product/' . ltrim((string) $product->slug, '/');
+                    if ($campaign->utm_query) {
+                        $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
                     }
 
-                    $creativeLabel = count($mediaIds) > 1
-                        ? ($product->name . ' · img ' . ($mediaIndex + 1))
-                        : $product->name;
-                    $creativeId = null;
-                    $creativeErrors = [];
-                    $ctaType = $this->normalizeCallToActionType(
-                        data_get($draft->targeting, 'call_to_action', 'BUY_NOW')
-                    );
-                    foreach ($this->metaCreativeLinkDataAttempts(
-                        $pageId,
-                        $link,
-                        $captionUrl,
-                        $host,
-                        $title,
-                        $message,
-                        $imagePayload,
-                        $ctaType
-                    ) as $storySpec) {
-                        $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
-                            'access_token' => $token,
-                            'name' => $this->sanitizeMetaAdText($draft->name . ' - ' . $creativeLabel, 100),
-                            'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
-                        ]);
-                        if ($creativeRes->successful()) {
-                            $creativeId = (string) ($creativeRes->json('id') ?? '');
-                            if ($creativeId !== '') {
-                                break;
-                            }
-                            $creativeErrors[] = 'empty creative id';
+                    $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
+                    $title = $this->sanitizeMetaAdText((string) $product->name, 100);
+                    $message = $this->sanitizeMetaAdText(
+                        strip_tags((string) ($product->description ?: $product->name)),
+                        200
+                    ) ?: $title;
+
+                    foreach ($mediaIds as $mediaIndex => $mediaId) {
+                        $imagePayload = $this->resolveMetaCreativeImage(
+                            $token,
+                            $accountId,
+                            $product,
+                            $mediaId
+                        );
+                        if (!($imagePayload['ok'] ?? false)) {
+                            $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
                             continue;
                         }
-                        $creativeErrors[] = $this->formatMetaError($creativeRes);
-                        if ($this->isMetaBillingError($creativeRes)) {
-                            $billingBlocked = true;
-                            break;
-                        }
-                    }
 
-                    if ($billingBlocked) {
-                        $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'billing required');
-                        break 3;
-                    }
-                    if (!$creativeId) {
-                        $errors[] = $product->name . ': ' . ($creativeErrors[0] ?? 'creative failed');
-                        continue;
-                    }
-
-                    $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
-                        'access_token' => $token,
-                        'name' => $this->sanitizeMetaAdText($creativeLabel, 100),
-                        'adset_id' => $adSetId,
-                        'creative' => json_encode(['creative_id' => $creativeId]),
-                        'status' => 'PAUSED',
-                    ]);
-
-                    if (!$adRes->successful()) {
-                        $errors[] = $product->name . ': ad — ' . $this->formatMetaError($adRes);
-                        if ($this->isMetaBillingError($adRes)) {
-                            $billingBlocked = true;
+                        $creativeLabel = count($mediaIds) > 1
+                            ? ($product->name . ' · img ' . ($mediaIndex + 1))
+                            : $product->name;
+                        $createdAd = $this->createMetaLinkAd(
+                            $token,
+                            $accountId,
+                            $pageId,
+                            $adSetId,
+                            $draft->name . ' - ' . $creativeLabel,
+                            $creativeLabel,
+                            $this->metaCreativeLinkDataAttempts(
+                                $pageId,
+                                $link,
+                                $captionUrl,
+                                $host,
+                                $title,
+                                $message,
+                                $imagePayload,
+                                $ctaType
+                            ),
+                            $errors,
+                            $billingBlocked,
+                            $product->name
+                        );
+                        if ($billingBlocked) {
                             break 3;
                         }
-                        continue;
+                        if (!$createdAd) {
+                            continue;
+                        }
+                        $firstAdId = $firstAdId ?: $createdAd['ad_id'];
+                        $firstCreativeId = $firstCreativeId ?: $createdAd['creative_id'];
+                        $productAds++;
+                        $adsCreated++;
                     }
-
-                    $adId = (string) ($adRes->json('id') ?? '');
-                    $firstAdId = $firstAdId ?: $adId;
-                    $firstCreativeId = $firstCreativeId ?: $creativeId;
-                    $productAds++;
-                    $adsCreated++;
                 }
             }
 
@@ -2423,6 +2428,9 @@ class MarketingCampaignService
         $targeting['call_to_action'] = $this->normalizeCallToActionType(
             $targeting['call_to_action'] ?? 'BUY_NOW'
         );
+        $targeting['creative_format'] = $this->normalizeCreativeFormat(
+            $targeting['creative_format'] ?? 'single'
+        );
 
         return $targeting;
     }
@@ -2453,13 +2461,14 @@ class MarketingCampaignService
             $out[$key] = $value;
         }
 
-        // Strip UI-only keys if any leaked in (CTA is creative-level, not ad set targeting).
+        // Strip UI-only keys if any leaked in (CTA/format are creative-level, not ad set targeting).
         unset(
             $out['auto_note'],
             $out['preferred_age_max'],
             $out['placements'],
             $out['creative_media_ids'],
-            $out['call_to_action']
+            $out['call_to_action'],
+            $out['creative_format']
         );
 
         return $out;
@@ -2880,6 +2889,277 @@ class MarketingCampaignService
 
         // One Meta ad per selected media id (same ad set).
         return $ids !== [] ? $ids : [null];
+    }
+
+    /**
+     * Build carousel ads (2–10 cards each) from selected product images in the ad set.
+     *
+     * @param  \Illuminate\Support\Collection|array  $products
+     * @param  list<string>  $errors
+     * @return array{first_ad_id:?string,first_creative_id:?string,ads_created:int}
+     */
+    private function pushCarouselAdsForDraft(
+        MarketingCampaignAdset $draft,
+        $products,
+        MarketingCampaign $campaign,
+        string $token,
+        string $accountId,
+        string $pageId,
+        string $base,
+        string $captionUrl,
+        string $host,
+        string $adSetId,
+        string $ctaType,
+        array &$errors,
+        bool &$billingBlocked
+    ): array {
+        unset($host);
+        $cards = [];
+        foreach ($products as $product) {
+            $link = $base . '/product/' . ltrim((string) $product->slug, '/');
+            if ($campaign->utm_query) {
+                $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
+            }
+            $title = $this->sanitizeMetaAdText((string) $product->name, 40);
+            $description = $this->sanitizeMetaAdText(
+                strip_tags((string) ($product->description ?: $product->name)),
+                25
+            );
+            $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
+
+            foreach ($mediaIds as $mediaId) {
+                $imagePayload = $this->resolveMetaCreativeImage(
+                    $token,
+                    $accountId,
+                    $product,
+                    $mediaId
+                );
+                if (!($imagePayload['ok'] ?? false)) {
+                    $errors[] = $product->name . ': ' . ($imagePayload['message'] ?? 'missing product image');
+                    continue;
+                }
+
+                $card = [
+                    'link' => $link,
+                    'name' => $title,
+                    'description' => $description !== '' ? $description : $title,
+                    'call_to_action' => [
+                        'type' => $ctaType,
+                        'value' => ['link' => $link],
+                    ],
+                ];
+                if (!empty($imagePayload['image_hash'])) {
+                    $card['image_hash'] = trim((string) $imagePayload['image_hash']);
+                } elseif (!empty($imagePayload['picture'])) {
+                    $card['picture'] = (string) $imagePayload['picture'];
+                } else {
+                    continue;
+                }
+                $cards[] = $card;
+            }
+        }
+
+        if (count($cards) < 2) {
+            $errors[] = $draft->name . ': carousel needs at least 2 images (select more images or switch to Single images)';
+            return ['first_ad_id' => null, 'first_creative_id' => null, 'ads_created' => 0];
+        }
+
+        // Meta allows max 10 cards per carousel — split extras into more carousel ads.
+        $chunks = array_chunk($cards, 10);
+        $firstAdId = null;
+        $firstCreativeId = null;
+        $adsCreated = 0;
+        $primaryMessage = $this->sanitizeMetaAdText(
+            (string) ($draft->name ?: 'Shop our collection'),
+            200
+        );
+        $seeMoreLink = $base !== '' ? $base : ($cards[0]['link'] ?? '');
+
+        foreach ($chunks as $chunkIndex => $chunk) {
+            if (count($chunk) < 2) {
+                // leftover single card — skip rather than invalid carousel
+                continue;
+            }
+            $label = count($chunks) > 1
+                ? ($draft->name . ' · carousel ' . ($chunkIndex + 1))
+                : ($draft->name . ' · carousel');
+            $createdAd = $this->createMetaLinkAd(
+                $token,
+                $accountId,
+                $pageId,
+                $adSetId,
+                $label,
+                $label,
+                $this->metaCarouselCreativeAttempts(
+                    $pageId,
+                    $seeMoreLink,
+                    $captionUrl,
+                    $primaryMessage,
+                    $chunk,
+                    $ctaType
+                ),
+                $errors,
+                $billingBlocked,
+                $draft->name
+            );
+            if ($billingBlocked) {
+                break;
+            }
+            if (!$createdAd) {
+                continue;
+            }
+            $firstAdId = $firstAdId ?: $createdAd['ad_id'];
+            $firstCreativeId = $firstCreativeId ?: $createdAd['creative_id'];
+            $adsCreated++;
+        }
+
+        return [
+            'first_ad_id' => $firstAdId,
+            'first_creative_id' => $firstCreativeId,
+            'ads_created' => $adsCreated,
+        ];
+    }
+
+    /**
+     * Create a Meta adcreative + ad from object_story_spec attempts.
+     *
+     * @param  list<array<string, mixed>>  $storySpecs
+     * @param  list<string>  $errors
+     * @return array{ad_id:string,creative_id:string}|null
+     */
+    private function createMetaLinkAd(
+        string $token,
+        string $accountId,
+        string $pageId,
+        string $adSetId,
+        string $creativeName,
+        string $adName,
+        array $storySpecs,
+        array &$errors,
+        bool &$billingBlocked,
+        string $errorPrefix
+    ): ?array {
+        unset($pageId);
+        $creativeId = null;
+        $creativeErrors = [];
+        foreach ($storySpecs as $storySpec) {
+            $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
+                'access_token' => $token,
+                'name' => $this->sanitizeMetaAdText($creativeName, 100),
+                'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
+            ]);
+            if ($creativeRes->successful()) {
+                $creativeId = (string) ($creativeRes->json('id') ?? '');
+                if ($creativeId !== '') {
+                    break;
+                }
+                $creativeErrors[] = 'empty creative id';
+                continue;
+            }
+            $creativeErrors[] = $this->formatMetaError($creativeRes);
+            if ($this->isMetaBillingError($creativeRes)) {
+                $billingBlocked = true;
+                break;
+            }
+        }
+
+        if ($billingBlocked) {
+            $errors[] = $errorPrefix . ': ' . ($creativeErrors[0] ?? 'billing required');
+            return null;
+        }
+        if (!$creativeId) {
+            $errors[] = $errorPrefix . ': ' . ($creativeErrors[0] ?? 'creative failed');
+            return null;
+        }
+
+        $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
+            'access_token' => $token,
+            'name' => $this->sanitizeMetaAdText($adName, 100),
+            'adset_id' => $adSetId,
+            'creative' => json_encode(['creative_id' => $creativeId]),
+            'status' => 'PAUSED',
+        ]);
+
+        if (!$adRes->successful()) {
+            $errors[] = $errorPrefix . ': ad — ' . $this->formatMetaError($adRes);
+            if ($this->isMetaBillingError($adRes)) {
+                $billingBlocked = true;
+            }
+            return null;
+        }
+
+        $adId = (string) ($adRes->json('id') ?? '');
+        if ($adId === '') {
+            $errors[] = $errorPrefix . ': Meta returned no ad id';
+            return null;
+        }
+
+        return ['ad_id' => $adId, 'creative_id' => $creativeId];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $childAttachments
+     * @return list<array<string, mixed>>
+     */
+    private function metaCarouselCreativeAttempts(
+        string $pageId,
+        string $seeMoreLink,
+        string $captionUrl,
+        string $message,
+        array $childAttachments,
+        string $ctaType = 'BUY_NOW'
+    ): array {
+        $ctaType = $this->normalizeCallToActionType($ctaType);
+        $attachments = [];
+        foreach ($childAttachments as $card) {
+            $cardCta = $ctaType;
+            if (!empty($card['call_to_action']['type'])) {
+                $cardCta = $this->normalizeCallToActionType($card['call_to_action']['type']);
+            }
+            $link = (string) ($card['link'] ?? $seeMoreLink);
+            $row = [
+                'link' => $link,
+                'name' => (string) ($card['name'] ?? ''),
+                'description' => (string) ($card['description'] ?? ''),
+                'call_to_action' => [
+                    'type' => $cardCta,
+                    'value' => ['link' => $link],
+                ],
+            ];
+            if (!empty($card['image_hash'])) {
+                $row['image_hash'] = (string) $card['image_hash'];
+            } elseif (!empty($card['picture'])) {
+                $row['picture'] = (string) $card['picture'];
+            }
+            $attachments[] = $row;
+        }
+
+        return [
+            [
+                'page_id' => $pageId,
+                'link_data' => [
+                    'message' => $message,
+                    'link' => $seeMoreLink !== '' ? $seeMoreLink : ($attachments[0]['link'] ?? ''),
+                    'caption' => $captionUrl,
+                    'child_attachments' => $attachments,
+                    'multi_share_optimized' => true,
+                    'call_to_action' => [
+                        'type' => $ctaType,
+                        'value' => ['link' => $seeMoreLink !== '' ? $seeMoreLink : ($attachments[0]['link'] ?? '')],
+                    ],
+                ],
+            ],
+            // Minimal fallback without caption / parent CTA
+            [
+                'page_id' => $pageId,
+                'link_data' => [
+                    'message' => $message,
+                    'link' => $seeMoreLink !== '' ? $seeMoreLink : ($attachments[0]['link'] ?? ''),
+                    'child_attachments' => $attachments,
+                    'multi_share_optimized' => true,
+                ],
+            ],
+        ];
     }
 
     /**
