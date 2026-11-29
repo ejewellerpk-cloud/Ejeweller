@@ -21,7 +21,7 @@
                             class="db-sidebar-nav-group-toggle"
                             @click="toggleGroup(menuKey(menu, menuIndex))"
                         >
-                            <i v-if="menu.icon" class="text-sm" :class="[menu.icon, iconToneClass(menu.icon)]"></i>
+                            <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
                             <span class="db-sidebar-nav-group-label">{{ menuTitle(menu) }}</span>
                             <i class="fa-solid fa-chevron-right db-sidebar-nav-group-chevron"></i>
                         </button>
@@ -36,7 +36,7 @@
                                     class="db-sidebar-nav-menu"
                                     @click="onNavClick"
                                 >
-                                    <i class="text-sm" :class="[menu.icon, iconToneClass(menu.icon)]"></i>
+                                    <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
                                     <span class="text-base flex-auto">{{ menuTitle(menu) }}</span>
                                 </router-link>
                             </li>
@@ -50,7 +50,7 @@
                                     class="db-sidebar-nav-menu"
                                     @click="onNavClick"
                                 >
-                                    <i class="text-sm" :class="[child.icon, iconToneClass(child.icon)]"></i>
+                                    <i class="text-sm" :class="[resolveMenuIcon(child), iconToneClass(resolveMenuIcon(child))]"></i>
                                     <span class="text-base flex-auto">{{ menuTitle(child) }}</span>
                                 </router-link>
                             </li>
@@ -67,7 +67,7 @@
                             class="db-sidebar-nav-menu"
                             @click="onNavClick"
                         >
-                            <i class="text-sm" :class="[menu.icon, iconToneClass(menu.icon)]"></i>
+                            <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
                             <span class="text-base flex-auto">{{ menuTitle(menu) }}</span>
                         </router-link>
                     </li>
@@ -93,6 +93,87 @@
 
 <script>
 import appService from "../../../services/appService";
+
+const MENU_ICON_FALLBACKS = {
+    dashboard: 'lab lab-line-dashboard',
+    products: 'lab lab-line-items',
+    online_orders: 'lab lab-line-online-orders',
+    postex_shipments: 'lab lab-line-truck-check',
+    campaigns: 'fa-brands fa-meta',
+    catalog: 'lab lab-line-item-categories',
+    product_categories: 'lab lab-line-item-categories',
+    product_attributes: 'lab lab-line-item-attributes',
+    product_brands: 'lab lab-line-brand',
+    product_sections: 'lab lab-line-product-section',
+    reviews: 'lab lab-line-rating-star',
+    units: 'lab lab-line-unit',
+    taxes: 'lab lab-line-taxes',
+    stock: 'lab lab-line-stock',
+    purchase: 'lab lab-line-add-purchase',
+    damages: 'lab lab-line-addons',
+    pos_and_orders: 'lab lab-pos',
+    pos: 'lab lab-line-pos',
+    pos_orders: 'lab lab-line-push-notification',
+    whatsapp_order: 'lab lab-whatsapp',
+    whatsapp_orders: 'lab lab-line-push-notification',
+    return_orders: 'lab lab-line-order-setup',
+    return_and_refunds: 'lab lab-line-3d-rotate',
+    promo: 'lab lab-line-promotion',
+    coupons: 'lab lab-line-coupon',
+    promotions: 'lab lab-line-promotion',
+    communications: 'lab lab-line-notification',
+    push_notifications: 'lab lab-line-notification-alert',
+    subscribers: 'lab lab-line-social',
+    users: 'lab lab-line-users',
+    administrators: 'lab lab-line-administrator',
+    customers: 'lab lab-line-cunstomers',
+    employees: 'lab lab-line-users',
+    accounts: 'lab lab-line-transactions',
+    transactions: 'lab lab-line-transactions',
+    reports: 'lab lab-line-report',
+    sales_report: 'lab lab-line-sales-report',
+    products_report: 'lab lab-line-items-report',
+    credit_balance_report: 'lab lab-line-report',
+    setup: 'lab lab-line-settings',
+    settings: 'lab lab-line-settings',
+};
+
+const URL_ICON_FALLBACKS = {
+    dashboard: 'lab lab-line-dashboard',
+    products: 'lab lab-line-items',
+    'online-orders': 'lab lab-line-online-orders',
+    'postex-shipments': 'lab lab-line-truck-check',
+    campaigns: 'fa-brands fa-meta',
+    'product-categories': 'lab lab-line-item-categories',
+    'product-attributes': 'lab lab-line-item-attributes',
+    'product-brands': 'lab lab-line-brand',
+    'product-sections': 'lab lab-line-product-section',
+    reviews: 'lab lab-line-rating-star',
+    units: 'lab lab-line-unit',
+    taxes: 'lab lab-line-taxes',
+    stock: 'lab lab-line-stock',
+    purchase: 'lab lab-line-add-purchase',
+    damages: 'lab lab-line-addons',
+    pos: 'lab lab-line-pos',
+    'pos-orders': 'lab lab-line-push-notification',
+    'whatsapp-order': 'lab lab-whatsapp',
+    'whatsapp-orders': 'lab lab-line-push-notification',
+    'return-orders': 'lab lab-line-order-setup',
+    'return-and-refunds': 'lab lab-line-3d-rotate',
+    coupons: 'lab lab-line-coupon',
+    promotions: 'lab lab-line-promotion',
+    'push-notifications': 'lab lab-line-notification-alert',
+    subscribers: 'lab lab-line-social',
+    administrators: 'lab lab-line-administrator',
+    customers: 'lab lab-line-cunstomers',
+    employees: 'lab lab-line-users',
+    transactions: 'lab lab-line-transactions',
+    'sales-report': 'lab lab-line-sales-report',
+    'products-report': 'lab lab-line-items-report',
+    'credit-balance-report': 'lab lab-line-report',
+    settings: 'lab lab-line-settings',
+    media: 'fa-solid fa-photo-film',
+};
 
 export default {
     name: "BackendMenuComponent",
@@ -184,6 +265,28 @@ export default {
                 return this.$t(key);
             }
             return item.name || item.language || '';
+        },
+        isValidIcon(icon) {
+            if (!icon || typeof icon !== 'string') {
+                return false;
+            }
+            const trimmed = icon.trim();
+            if (!trimmed || trimmed === 'lab') {
+                return false;
+            }
+            return trimmed.split(/\s+/).length >= 2 || trimmed.startsWith('fa-');
+        },
+        resolveMenuIcon(item) {
+            if (this.isValidIcon(item?.icon)) {
+                return item.icon.trim();
+            }
+            if (item?.language && MENU_ICON_FALLBACKS[item.language]) {
+                return MENU_ICON_FALLBACKS[item.language];
+            }
+            if (item?.url && item.url !== '#' && URL_ICON_FALLBACKS[item.url]) {
+                return URL_ICON_FALLBACKS[item.url];
+            }
+            return 'fa-solid fa-circle';
         },
         iconToneClass(icon) {
             if (!icon || typeof icon !== 'string') {
