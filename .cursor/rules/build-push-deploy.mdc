@@ -1,5 +1,5 @@
 ---
-description: After every npm build for finished work, auto commit/push and give deploy commands
+description: After every npm build for finished work, auto commit/push shopperzz; Analytics gets dist.zip only (no push)
 alwaysApply: true
 ---
 
@@ -10,9 +10,13 @@ Whenever you finish work that touches frontend (Vue/React/JS/CSS), Analytics app
 1. Run `npm run build` in the project you changed:
    - Shop storefront/admin: `d:\Data\Ecommerce\React Shoperz\shopperzz` → includes `public/build`
    - Analytics dashboard: `d:\Data\Ecommerce\React Shoperz\Analytics` → includes `dist`
-2. **Do not wait** for the user to say "push" — commit relevant changes (including build output) and `git push origin main` in the same turn (unless they explicitly say not to push).
-3. PHP-only backend changes still push; skip frontend build only when no JS/CSS/Vue/React files changed.
-4. **Always** end the response with the server deploy command(s) they should run on SSH.
+2. **Shopperzz only:** Do not wait for the user to say "push" — commit relevant changes (including build output) and `git push origin main` in the same turn (unless they explicitly say not to push).
+3. **Analytics — NEVER git commit/push** for deploy. After `npm run build`, only create/refresh the zip at:
+   - `d:\Data\Ecommerce\React Shoperz\Analytics\dist\dist.zip`
+   - Zip the **contents of `dist/`** (e.g. `index.html`, `assets/`, `.htaccess`, icons) — **exclude** `dist.zip` itself from the archive.
+   - Overwrite the existing `dist.zip` each build.
+4. PHP-only shopperzz backend changes still push; skip frontend build only when no JS/CSS/Vue/React files changed.
+5. **Always** end the response with the server deploy command(s) / what to upload.
 
 Default deploy after a successful **shopperzz** push:
 
@@ -20,12 +24,11 @@ Default deploy after a successful **shopperzz** push:
 cd public_html && git pull origin main && php artisan optimize:clear
 ```
 
-Default deploy after a successful **Analytics** push (adjust path if different on server):
+Default deploy after **Analytics** build (no git pull — upload zip):
 
-```bash
-cd analytics && git pull origin main
-```
+- Local file ready: `Analytics/dist/dist.zip`
+- On server: upload/extract that zip into the Analytics web root (overwrite previous `dist` assets).
 
-If migrations or permission cache are also required for that change, append them (e.g. `php artisan migrate --force`, `php artisan permission:cache-reset`).
+If migrations or permission cache are also required for a shopperzz change, append them (e.g. `php artisan migrate --force`, `php artisan permission:cache-reset`).
 
-Do not skip the deploy command after a successful push.
+Do not skip the deploy note after a successful shopperzz push or Analytics zip.
