@@ -86,7 +86,7 @@
                             {{ $t('button.copy') || 'Copy' }}
                         </button>
                         <router-link
-                            :to="{ name: 'frontend.trackOrder' }"
+                            :to="{ name: 'frontend.trackOrder', query: { order: (order.postex_tracking_number || order.order_serial_no) } }"
                             class="inline-flex items-center gap-1.5 rounded-full bg-[#175CD3] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 transition"
                         >
                             <i class="fa-solid fa-location-dot"></i>

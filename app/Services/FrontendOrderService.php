@@ -93,7 +93,10 @@ class FrontendOrderService
                         }
                     }
                 }
-            })->orderBy($frontendOrderColumn, $frontendOrderType)->$method(
+            })->with([
+                'orderProducts.product:id,name,slug',
+                'orderProducts.product.userReview:id,product_id,user_id',
+            ])->orderBy($frontendOrderColumn, $frontendOrderType)->$method(
                 $methodValue
             );
         } catch (Exception $exception) {

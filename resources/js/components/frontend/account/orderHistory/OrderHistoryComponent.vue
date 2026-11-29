@@ -51,7 +51,7 @@
                         </span>
                     </div>
 
-                    <div class="grid grid-cols-3 gap-2">
+                    <div class="grid gap-2" :class="reviewActionForOrder(order) ? 'grid-cols-2' : 'grid-cols-3'">
                         <router-link
                             :to="{ name: 'frontend.account.orderDetails', params: { id: order.id } }"
                             class="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-2 py-2.5 text-sm font-semibold text-white transition active:scale-[0.98]">
@@ -59,7 +59,7 @@
                             {{ $t('label.view') }}
                         </router-link>
                         <router-link
-                            :to="{ name: 'frontend.trackOrder', query: { order: order.order_serial_no } }"
+                            :to="{ name: 'frontend.trackOrder', query: { order: trackRefForOrder(order) } }"
                             class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-2 py-2.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 active:scale-[0.98]">
                             <i class="fa-solid fa-location-dot text-xs"></i>
                             {{ $t('label.track_order') || 'Track' }}
@@ -71,6 +71,13 @@
                             <i class="lab lab-fill-printer text-sm"></i>
                             {{ $t('label.download') }}
                         </button>
+                        <router-link
+                            v-if="reviewActionForOrder(order)"
+                            :to="reviewActionForOrder(order).to"
+                            class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-orange-200 bg-[#FFF4F1] px-2 py-2.5 text-sm font-semibold text-primary transition hover:bg-primary hover:text-white active:scale-[0.98]">
+                            <i class="fa-regular fa-star text-xs"></i>
+                            {{ reviewActionForOrder(order).label }}
+                        </router-link>
                     </div>
                 </article>
             </div>
@@ -123,7 +130,7 @@
                                             {{ $t('label.view') }}
                                         </router-link>
                                         <router-link
-                                            :to="{ name: 'frontend.trackOrder', query: { order: order.order_serial_no } }"
+                                            :to="{ name: 'frontend.trackOrder', query: { order: trackRefForOrder(order) } }"
                                             class="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition">
                                             <i class="fa-solid fa-location-dot text-[10px]"></i>
                                             {{ $t('label.track_order') || 'Track' }}
@@ -134,6 +141,13 @@
                                             class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 transition">
                                             {{ $t('label.download') }}
                                         </button>
+                                        <router-link
+                                            v-if="reviewActionForOrder(order)"
+                                            :to="reviewActionForOrder(order).to"
+                                            class="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-[#FFF4F1] px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-white transition">
+                                            <i class="fa-regular fa-star text-[10px]"></i>
+                                            {{ reviewActionForOrder(order).label }}
+                                        </router-link>
                                     </div>
                                 </td>
                             </tr>
@@ -250,6 +264,36 @@ export default {
     methods: {
         orderStatusClass: function (status) {
             return appService.orderStatusClass(status);
+        },
+        trackRefForOrder(order) {
+            return String(order?.postex_tracking_number || order?.order_serial_no || '').trim();
+        },
+        reviewActionForOrder(order) {
+            if (!order || Number(order.status) !== this.enums.orderStatusEnum.DELIVERED) {
+                return null;
+            }
+            const products = Array.isArray(order.review_products) ? order.review_products : [];
+            if (!products.length) {
+                return null;
+            }
+            const pending = products.find((p) => p.product_slug && !p.product_user_review);
+            if (pending) {
+                return {
+                    label: this.$t('button.write_review') || 'Write Review',
+                    to: { name: 'frontend.account.productReview', params: { slug: pending.product_slug } },
+                };
+            }
+            const reviewed = products.find((p) => p.product_slug && p.product_user_review && p.product_user_review_id);
+            if (reviewed) {
+                return {
+                    label: this.$t('button.edit_review') || 'Edit Review',
+                    to: {
+                        name: 'frontend.account.productReview.edit',
+                        params: { slug: reviewed.product_slug, id: reviewed.product_user_review_id },
+                    },
+                };
+            }
+            return null;
         },
         handleOrderReceiptModal: function (order) {
             this.orderId = order.id;

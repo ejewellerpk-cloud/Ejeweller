@@ -10,31 +10,18 @@
 
             <div class="bg-white rounded-3xl border border-gray-100 p-6 md:p-10 mb-8" v-if="!orderDetails">
                 <form @submit.prevent="submitTracking">
-                    <div class="max-w-md mx-auto mb-8 space-y-4">
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700 mb-2">
-                                Order ID / Tracking No <span class="text-red-500">*</span>
-                            </label>
-                            <input
-                                v-model="form.order_serial_no"
-                                type="text"
-                                class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-                                placeholder="e.g. ORD-12345 or PostEx tracking #"
-                                required
-                            >
-                        </div>
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700 mb-2">
-                                Phone number <span class="text-red-500">*</span>
-                            </label>
-                            <input
-                                v-model="form.phone"
-                                type="tel"
-                                class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-                                placeholder="Order phone number"
-                                required
-                            >
-                        </div>
+                    <div class="max-w-md mx-auto mb-8">
+                        <label class="block text-sm font-bold text-gray-700 mb-2">
+                            Order ID / Tracking No <span class="text-red-500">*</span>
+                        </label>
+                        <input
+                            v-model="form.order_serial_no"
+                            type="text"
+                            class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                            placeholder="e.g. ORD-12345 or PostEx tracking #"
+                            required
+                            autocomplete="off"
+                        >
                     </div>
 
                     <div class="flex justify-center">
@@ -76,7 +63,6 @@
                     </div>
                 </div>
 
-                <!-- PostEx courier live tracking -->
                 <div v-if="postexTracking" class="mb-10 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-5 sm:p-6">
                     <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
                         <div>
@@ -197,10 +183,10 @@ export default {
             loading: false,
             form: {
                 order_serial_no: "",
-                phone: "",
             },
             orderDetails: null,
             placeholderImage: '/images/default/product/thumb.png',
+            autoTrackedKey: '',
         }
     },
     computed: {
@@ -225,32 +211,43 @@ export default {
             return Array.isArray(history) ? history : [];
         },
     },
+    watch: {
+        '$route.query': {
+            deep: true,
+            handler() {
+                this.applyRoutePrefill(true);
+            },
+        },
+    },
     mounted() {
-        const prefill = String(this.$route.query.order || this.$route.query.order_serial_no || '').trim();
-        if (prefill) {
-            this.form.order_serial_no = prefill;
-        }
-        const phonePrefill = String(this.$route.query.phone || '').trim();
-        if (phonePrefill) {
-            this.form.phone = phonePrefill;
-        }
+        this.applyRoutePrefill(true);
     },
     methods: {
-        submitTracking() {
-            const orderId = (this.form.order_serial_no || '').trim();
-            const phone = (this.form.phone || '').trim();
-            if (!orderId) {
-                alertService.error('Please enter your Order ID or tracking number.');
+        applyRoutePrefill(autoSubmit = false) {
+            const prefill = String(
+                this.$route.query.order
+                || this.$route.query.order_serial_no
+                || this.$route.query.tracking
+                || ''
+            ).trim();
+            if (!prefill) {
                 return;
             }
-            if (!phone) {
-                alertService.error('Please enter the phone number used on the order.');
+            this.form.order_serial_no = prefill;
+            if (autoSubmit && this.autoTrackedKey !== prefill) {
+                this.autoTrackedKey = prefill;
+                this.$nextTick(() => this.submitTracking());
+            }
+        },
+        submitTracking() {
+            const orderId = (this.form.order_serial_no || '').trim();
+            if (!orderId) {
+                alertService.error('Please enter your Order ID or tracking number.');
                 return;
             }
             this.loading = true;
             axios.post('/frontend/order/track-order', {
                 order_serial_no: orderId,
-                phone,
             }).then((res) => {
                 this.orderDetails = res.data?.data || res.data;
                 this.loading = false;
@@ -262,7 +259,10 @@ export default {
         resetForm() {
             this.orderDetails = null;
             this.form.order_serial_no = "";
-            this.form.phone = "";
+            this.autoTrackedKey = '';
+            if (this.$route.query.order || this.$route.query.order_serial_no || this.$route.query.tracking) {
+                this.$router.replace({ name: 'frontend.trackOrder', query: {} }).catch(() => {});
+            }
         },
         getStatusColor(status) {
             const statusMap = {

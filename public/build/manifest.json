@@ -182,8 +182,8 @@
       "_vendor-vuex-CleJmO-I.js"
     ]
   },
-  "_ProductListComponent-BsodEd6x.js": {
-    "file": "assets/ProductListComponent-BsodEd6x.js",
+  "_ProductListComponent-CUezhX7n.js": {
+    "file": "assets/ProductListComponent-CUezhX7n.js",
     "name": "ProductListComponent",
     "imports": [
       "_appZone-CLfmuMtR.js",
@@ -311,8 +311,8 @@
       "_vendor-vuex-CleJmO-I.js"
     ]
   },
-  "_SummeryComponent-C_H4gctf.js": {
-    "file": "assets/SummeryComponent-C_H4gctf.js",
+  "_SummeryComponent-DnasDmRp.js": {
+    "file": "assets/SummeryComponent-DnasDmRp.js",
     "name": "SummeryComponent",
     "imports": [
       "_appZone-CLfmuMtR.js",
@@ -726,7 +726,7 @@
     "src": "public/themes/default/fonts/urbanist/Urbanist-SemiBold.ttf"
   },
   "resources/css/app.css": {
-    "file": "assets/app-kEVlA1Nn.css",
+    "file": "assets/app-DKDv5CJR.css",
     "src": "resources/css/app.css",
     "isEntry": true
   },
@@ -4112,7 +4112,7 @@
     ]
   },
   "resources/js/components/frontend/account/accountInfo/AccountInfoComponent.vue": {
-    "file": "assets/AccountInfoComponent-HssSPUEn.js",
+    "file": "assets/AccountInfoComponent-D6TyCqDq.js",
     "name": "AccountInfoComponent",
     "src": "resources/js/components/frontend/account/accountInfo/AccountInfoComponent.vue",
     "isDynamicEntry": true,
@@ -4132,7 +4132,7 @@
     ]
   },
   "resources/js/components/frontend/account/address/AddressComponent.vue": {
-    "file": "assets/AddressComponent-BZYRJv9F.js",
+    "file": "assets/AddressComponent-BShRRLK1.js",
     "name": "AddressComponent",
     "src": "resources/js/components/frontend/account/address/AddressComponent.vue",
     "isDynamicEntry": true,
@@ -4152,7 +4152,7 @@
     ]
   },
   "resources/js/components/frontend/account/changePassword/ChangePasswordComponent.vue": {
-    "file": "assets/ChangePasswordComponent-D38KSLmy.js",
+    "file": "assets/ChangePasswordComponent-BCX_qiOD.js",
     "name": "ChangePasswordComponent",
     "src": "resources/js/components/frontend/account/changePassword/ChangePasswordComponent.vue",
     "isDynamicEntry": true,
@@ -4172,7 +4172,7 @@
     ]
   },
   "resources/js/components/frontend/account/orderDetails/OrderDetailsComponent.vue": {
-    "file": "assets/OrderDetailsComponent-BgmZlzUU.js",
+    "file": "assets/OrderDetailsComponent-BU4lnC0m.js",
     "name": "OrderDetailsComponent",
     "src": "resources/js/components/frontend/account/orderDetails/OrderDetailsComponent.vue",
     "isDynamicEntry": true,
@@ -4196,7 +4196,7 @@
     ]
   },
   "resources/js/components/frontend/account/orderHistory/OrderHistoryComponent.vue": {
-    "file": "assets/OrderHistoryComponent-CFIR9PLj.js",
+    "file": "assets/OrderHistoryComponent-DM_6FkUa.js",
     "name": "OrderHistoryComponent",
     "src": "resources/js/components/frontend/account/orderHistory/OrderHistoryComponent.vue",
     "isDynamicEntry": true,
@@ -4220,11 +4220,11 @@
       "_vendor-i18n-Ca7tI5Ew.js"
     ],
     "css": [
-      "assets/OrderHistoryComponent-DGRq0UPg.css"
+      "assets/OrderHistoryComponent-k1UbSfoa.css"
     ]
   },
   "resources/js/components/frontend/account/overview/OverviewComponent.vue": {
-    "file": "assets/OverviewComponent-3hyy4zeC.js",
+    "file": "assets/OverviewComponent-53ty-3HS.js",
     "name": "OverviewComponent",
     "src": "resources/js/components/frontend/account/overview/OverviewComponent.vue",
     "isDynamicEntry": true,
@@ -4250,7 +4250,7 @@
     ]
   },
   "resources/js/components/frontend/account/returnOrders/ReturnOrderDetailsComponent.vue": {
-    "file": "assets/ReturnOrderDetailsComponent-D9WrIULc.js",
+    "file": "assets/ReturnOrderDetailsComponent-l0oQC-h2.js",
     "name": "ReturnOrderDetailsComponent",
     "src": "resources/js/components/frontend/account/returnOrders/ReturnOrderDetailsComponent.vue",
     "isDynamicEntry": true,
@@ -4270,7 +4270,7 @@
     ]
   },
   "resources/js/components/frontend/account/returnOrders/ReturnOrderRequestComponent.vue": {
-    "file": "assets/ReturnOrderRequestComponent-CY2f0CA-.js",
+    "file": "assets/ReturnOrderRequestComponent-C9MsS-4x.js",
     "name": "ReturnOrderRequestComponent",
     "src": "resources/js/components/frontend/account/returnOrders/ReturnOrderRequestComponent.vue",
     "isDynamicEntry": true,
@@ -4290,7 +4290,7 @@
     ]
   },
   "resources/js/components/frontend/account/returnOrders/ReturnOrdersComponent.vue": {
-    "file": "assets/ReturnOrdersComponent-b7WWYUiE.js",
+    "file": "assets/ReturnOrdersComponent-tyiFdZ0g.js",
     "name": "ReturnOrdersComponent",
     "src": "resources/js/components/frontend/account/returnOrders/ReturnOrdersComponent.vue",
     "isDynamicEntry": true,
@@ -4312,7 +4312,7 @@
     ]
   },
   "resources/js/components/frontend/account/review/ProductReviewComponent.vue": {
-    "file": "assets/ProductReviewComponent-D_P30Q7Y.js",
+    "file": "assets/ProductReviewComponent-UICyS3h2.js",
     "name": "ProductReviewComponent",
     "src": "resources/js/components/frontend/account/review/ProductReviewComponent.vue",
     "isDynamicEntry": true,
@@ -4332,7 +4332,7 @@
     ]
   },
   "resources/js/components/frontend/auth/ForgotPasswordComponent.vue": {
-    "file": "assets/ForgotPasswordComponent-DH_d0j8B.js",
+    "file": "assets/ForgotPasswordComponent-Dk-_1vsl.js",
     "name": "ForgotPasswordComponent",
     "src": "resources/js/components/frontend/auth/ForgotPasswordComponent.vue",
     "isDynamicEntry": true,
@@ -4352,7 +4352,7 @@
     ]
   },
   "resources/js/components/frontend/auth/ForgotPasswordVerifyComponent.vue": {
-    "file": "assets/ForgotPasswordVerifyComponent-KbRf59Ji.js",
+    "file": "assets/ForgotPasswordVerifyComponent-We8qUMuX.js",
     "name": "ForgotPasswordVerifyComponent",
     "src": "resources/js/components/frontend/auth/ForgotPasswordVerifyComponent.vue",
     "isDynamicEntry": true,
@@ -4389,7 +4389,7 @@
     ]
   },
   "resources/js/components/frontend/auth/ResetPasswordComponent.vue": {
-    "file": "assets/ResetPasswordComponent-Dz6ghDlq.js",
+    "file": "assets/ResetPasswordComponent-B6MQxC_y.js",
     "name": "ResetPasswordComponent",
     "src": "resources/js/components/frontend/auth/ResetPasswordComponent.vue",
     "isDynamicEntry": true,
@@ -4426,7 +4426,7 @@
     ]
   },
   "resources/js/components/frontend/auth/SignupVerifyComponent.vue": {
-    "file": "assets/SignupVerifyComponent-D4lR27h-.js",
+    "file": "assets/SignupVerifyComponent-BJxfi8vi.js",
     "name": "SignupVerifyComponent",
     "src": "resources/js/components/frontend/auth/SignupVerifyComponent.vue",
     "isDynamicEntry": true,
@@ -4462,7 +4462,7 @@
     ]
   },
   "resources/js/components/frontend/checkout/CheckoutComponent.vue": {
-    "file": "assets/CheckoutComponent-BZ0HE8N9.js",
+    "file": "assets/CheckoutComponent-BVMo5woA.js",
     "name": "CheckoutComponent",
     "src": "resources/js/components/frontend/checkout/CheckoutComponent.vue",
     "isDynamicEntry": true,
@@ -4482,13 +4482,13 @@
     ]
   },
   "resources/js/components/frontend/checkout/cartList/CartListComponent.vue": {
-    "file": "assets/CartListComponent-CQAy5yQm.js",
+    "file": "assets/CartListComponent-Bnm_XDVj.js",
     "name": "CartListComponent",
     "src": "resources/js/components/frontend/checkout/cartList/CartListComponent.vue",
     "isDynamicEntry": true,
     "imports": [
       "_appZone-CLfmuMtR.js",
-      "_SummeryComponent-C_H4gctf.js",
+      "_SummeryComponent-DnasDmRp.js",
       "resources/js/storefront.js",
       "_vendor-vuex-CleJmO-I.js",
       "_vendor-axios-BuNY4Ty6.js",
@@ -4519,7 +4519,7 @@
     ]
   },
   "resources/js/components/frontend/checkout/checkout/CheckoutComponent.vue": {
-    "file": "assets/CheckoutComponent-f-mIXsK8.js",
+    "file": "assets/CheckoutComponent-YoZpsATa.js",
     "name": "CheckoutComponent",
     "src": "resources/js/components/frontend/checkout/checkout/CheckoutComponent.vue",
     "isDynamicEntry": true,
@@ -4527,7 +4527,7 @@
       "_appZone-CLfmuMtR.js",
       "_phoneNationalLength-DaafRPdF.js",
       "_vendor-vuex-CleJmO-I.js",
-      "_SummeryComponent-C_H4gctf.js",
+      "_SummeryComponent-DnasDmRp.js",
       "resources/js/storefront.js",
       "_sourceEnum-CHkwoYQz.js",
       "_vendor-axios-BuNY4Ty6.js",
@@ -4577,7 +4577,7 @@
     ]
   },
   "resources/js/components/frontend/home/BenefitComponent.vue": {
-    "file": "assets/BenefitComponent-fPLW-iVh.js",
+    "file": "assets/BenefitComponent-BZWatc0l.js",
     "name": "BenefitComponent",
     "src": "resources/js/components/frontend/home/BenefitComponent.vue",
     "isDynamicEntry": true,
@@ -4598,12 +4598,12 @@
     ]
   },
   "resources/js/components/frontend/home/FlashSaleComponent.vue": {
-    "file": "assets/FlashSaleComponent-ByTAJCvr.js",
+    "file": "assets/FlashSaleComponent-BKTVmOGI.js",
     "name": "FlashSaleComponent",
     "src": "resources/js/components/frontend/home/FlashSaleComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "resources/js/storefront.js",
       "_frontendSectionFetch-D9R-4VuT.js",
       "_appZone-CLfmuMtR.js",
@@ -4629,7 +4629,7 @@
     ]
   },
   "resources/js/components/frontend/home/HomeComponent.vue": {
-    "file": "assets/HomeComponent-BifWDcDw.js",
+    "file": "assets/HomeComponent-D849auCi.js",
     "name": "HomeComponent",
     "src": "resources/js/components/frontend/home/HomeComponent.vue",
     "isDynamicEntry": true,
@@ -4693,12 +4693,12 @@
     ]
   },
   "resources/js/components/frontend/home/MostPopularComponent.vue": {
-    "file": "assets/MostPopularComponent-C4rnmJsZ.js",
+    "file": "assets/MostPopularComponent-xMxbg9km.js",
     "name": "MostPopularComponent",
     "src": "resources/js/components/frontend/home/MostPopularComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "resources/js/storefront.js",
       "_frontendSectionFetch-D9R-4VuT.js",
       "_appZone-CLfmuMtR.js",
@@ -4724,7 +4724,7 @@
     ]
   },
   "resources/js/components/frontend/home/OutletComponent.vue": {
-    "file": "assets/OutletComponent-BNUnwZlJ.js",
+    "file": "assets/OutletComponent-CmXsXPfF.js",
     "name": "OutletComponent",
     "src": "resources/js/components/frontend/home/OutletComponent.vue",
     "isDynamicEntry": true,
@@ -4753,7 +4753,7 @@
     ]
   },
   "resources/js/components/frontend/home/ProductBrandComponent.vue": {
-    "file": "assets/ProductBrandComponent-CuVS58Ae.js",
+    "file": "assets/ProductBrandComponent-DhDsc8pG.js",
     "name": "ProductBrandComponent",
     "src": "resources/js/components/frontend/home/ProductBrandComponent.vue",
     "isDynamicEntry": true,
@@ -4782,7 +4782,7 @@
     ]
   },
   "resources/js/components/frontend/home/ProductSectionComponent.vue": {
-    "file": "assets/ProductSectionComponent-As6A2_6m.js",
+    "file": "assets/ProductSectionComponent-K6LuI5Ak.js",
     "name": "ProductSectionComponent",
     "src": "resources/js/components/frontend/home/ProductSectionComponent.vue",
     "isDynamicEntry": true,
@@ -4790,7 +4790,7 @@
       "resources/js/storefront.js",
       "_promotionTypeEnum-D6wkJl2h.js",
       "_appZone-CLfmuMtR.js",
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "_frontendSectionFetch-D9R-4VuT.js",
       "_vendor-vuex-CleJmO-I.js",
       "_roleEnum-nXYftg-L.js",
@@ -4814,7 +4814,7 @@
     ]
   },
   "resources/js/components/frontend/home/PromotionComponent.vue": {
-    "file": "assets/PromotionComponent-CQZVIGvL.js",
+    "file": "assets/PromotionComponent-Dyu9r10a.js",
     "name": "PromotionComponent",
     "src": "resources/js/components/frontend/home/PromotionComponent.vue",
     "isDynamicEntry": true,
@@ -4856,12 +4856,12 @@
     ]
   },
   "resources/js/components/frontend/product/FlashSaleProductComponent.vue": {
-    "file": "assets/FlashSaleProductComponent-CpBHWeAz.js",
+    "file": "assets/FlashSaleProductComponent-BEocQelI.js",
     "name": "FlashSaleProductComponent",
     "src": "resources/js/components/frontend/product/FlashSaleProductComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "resources/js/storefront.js",
       "_LoadingContentComponent-uORlqNJC.js",
       "_PaginationComponent-CHpB8iyL.js",
@@ -4888,12 +4888,12 @@
     ]
   },
   "resources/js/components/frontend/product/MostPopularProductComponent.vue": {
-    "file": "assets/MostPopularProductComponent-DdNk5uaa.js",
+    "file": "assets/MostPopularProductComponent-Dk5iS3gm.js",
     "name": "MostPopularProductComponent",
     "src": "resources/js/components/frontend/product/MostPopularProductComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "resources/js/storefront.js",
       "_LoadingContentComponent-uORlqNJC.js",
       "_PaginationComponent-CHpB8iyL.js",
@@ -4920,12 +4920,12 @@
     ]
   },
   "resources/js/components/frontend/product/OfferProductComponent.vue": {
-    "file": "assets/OfferProductComponent-BIEtAkh7.js",
+    "file": "assets/OfferProductComponent-Bi3r19LZ.js",
     "name": "OfferProductComponent",
     "src": "resources/js/components/frontend/product/OfferProductComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "_LoadingContentComponent-uORlqNJC.js",
       "resources/js/storefront.js",
       "_PaginationComponent-CHpB8iyL.js",
@@ -4952,13 +4952,13 @@
     ]
   },
   "resources/js/components/frontend/product/ProductComponent.vue": {
-    "file": "assets/ProductComponent-DJxIYOsE.js",
+    "file": "assets/ProductComponent-kiKgIjLq.js",
     "name": "ProductComponent",
     "src": "resources/js/components/frontend/product/ProductComponent.vue",
     "isDynamicEntry": true,
     "imports": [
       "_appZone-CLfmuMtR.js",
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "_vendor-vuex-CleJmO-I.js",
       "resources/js/storefront.js",
       "_LoadingContentComponent-uORlqNJC.js",
@@ -4984,7 +4984,7 @@
     ]
   },
   "resources/js/components/frontend/product/ProductDetailsComponent.vue": {
-    "file": "assets/ProductDetailsComponent-tQ_KV_sh.js",
+    "file": "assets/ProductDetailsComponent-u1Nijf5O.js",
     "name": "ProductDetailsComponent",
     "src": "resources/js/components/frontend/product/ProductDetailsComponent.vue",
     "isDynamicEntry": true,
@@ -5020,12 +5020,12 @@
     ]
   },
   "resources/js/components/frontend/product/ProductSectionProductComponent.vue": {
-    "file": "assets/ProductSectionProductComponent-CMNqGsja.js",
+    "file": "assets/ProductSectionProductComponent-CfpXi8W1.js",
     "name": "ProductSectionProductComponent",
     "src": "resources/js/components/frontend/product/ProductSectionProductComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "_LoadingContentComponent-uORlqNJC.js",
       "resources/js/storefront.js",
       "_PaginationComponent-CHpB8iyL.js",
@@ -5052,12 +5052,12 @@
     ]
   },
   "resources/js/components/frontend/product/PromotionProductComponent.vue": {
-    "file": "assets/PromotionProductComponent-CFo1Vojf.js",
+    "file": "assets/PromotionProductComponent-UIEPFe-1.js",
     "name": "PromotionProductComponent",
     "src": "resources/js/components/frontend/product/PromotionProductComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "_LoadingContentComponent-uORlqNJC.js",
       "resources/js/storefront.js",
       "_PaginationComponent-CHpB8iyL.js",
@@ -5084,7 +5084,7 @@
     ]
   },
   "resources/js/components/frontend/product/RelatedProductsSection.vue": {
-    "file": "assets/RelatedProductsSection-D4g8FL1F.js",
+    "file": "assets/RelatedProductsSection-CFpMCjvt.js",
     "name": "RelatedProductsSection",
     "src": "resources/js/components/frontend/product/RelatedProductsSection.vue",
     "isDynamicEntry": true,
@@ -5094,7 +5094,7 @@
       "_pagination-BlOXapaH.js",
       "_navigation-DTPBoCM4.js",
       "_appZone-CLfmuMtR.js",
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "_ProductCardSkeleton-J1SiXx_r.js",
       "_vendor-vuex-CleJmO-I.js",
       "_homepageSwiper-DC4HnF6N.js",
@@ -5118,7 +5118,7 @@
     ]
   },
   "resources/js/components/frontend/socialLogin/SocialLoginComponent.vue": {
-    "file": "assets/SocialLoginComponent-BuNCoGZL.js",
+    "file": "assets/SocialLoginComponent-CZN7HaQ5.js",
     "name": "SocialLoginComponent",
     "src": "resources/js/components/frontend/socialLogin/SocialLoginComponent.vue",
     "isDynamicEntry": true,
@@ -5138,7 +5138,7 @@
     ]
   },
   "resources/js/components/frontend/trackOrder/TrackOrderComponent.vue": {
-    "file": "assets/TrackOrderComponent-DbSg47GC.js",
+    "file": "assets/TrackOrderComponent-CrYM5KJk.js",
     "name": "TrackOrderComponent",
     "src": "resources/js/components/frontend/trackOrder/TrackOrderComponent.vue",
     "isDynamicEntry": true,
@@ -5154,7 +5154,7 @@
     ]
   },
   "resources/js/components/frontend/wishlist/WishlistComponent.vue": {
-    "file": "assets/WishlistComponent-DjmMfqEj.js",
+    "file": "assets/WishlistComponent-SnkDo5Jw.js",
     "name": "WishlistComponent",
     "src": "resources/js/components/frontend/wishlist/WishlistComponent.vue",
     "isDynamicEntry": true,
@@ -5162,7 +5162,7 @@
       "_PaginationComponent-CHpB8iyL.js",
       "resources/js/storefront.js",
       "_LoadingContentComponent-uORlqNJC.js",
-      "_ProductListComponent-BsodEd6x.js",
+      "_ProductListComponent-CUezhX7n.js",
       "_appZone-CLfmuMtR.js",
       "_vendor-vuex-CleJmO-I.js",
       "_roleEnum-nXYftg-L.js",
@@ -5204,7 +5204,7 @@
     "isDynamicEntry": true
   },
   "resources/js/storefront.js": {
-    "file": "assets/storefront-DxOQd5Yi.js",
+    "file": "assets/storefront-_UesPVma.js",
     "name": "storefront",
     "src": "resources/js/storefront.js",
     "isEntry": true,

@@ -21,15 +21,10 @@ class TrackOrderController extends Controller
         try {
             $request->validate([
                 'order_serial_no' => 'required|string|max:64',
-                'phone'           => 'required|string|max:20',
+                'phone'           => 'nullable|string|max:20',
             ]);
 
             $lookup = trim((string) $request->input('order_serial_no'));
-            $phone  = preg_replace('/\D+/', '', (string) $request->input('phone'));
-
-            if ($phone === '' || strlen($phone) < 7) {
-                throw new Exception('A valid phone number is required to track this order.', 422);
-            }
 
             $order = Order::query()
                 ->where(function ($q) use ($lookup) {
@@ -45,31 +40,7 @@ class TrackOrderController extends Controller
                 ])
                 ->first();
 
-            if (!$order) {
-                // Same message whether missing or phone mismatch — avoid enumeration.
-                throw new Exception('Order not found with the provided details.', 404);
-            }
-
-            $candidates = [];
-            if ($order->shippingAddress?->phone) {
-                $candidates[] = preg_replace('/\D+/', '', (string) $order->shippingAddress->phone);
-            }
-            if ($order->billingAddress?->phone) {
-                $candidates[] = preg_replace('/\D+/', '', (string) $order->billingAddress->phone);
-            }
-            if ($order->user?->phone) {
-                $candidates[] = preg_replace('/\D+/', '', (string) $order->user->phone);
-            }
-
-            $matched = false;
-            foreach (array_filter($candidates) as $candidate) {
-                if ($candidate === $phone || str_ends_with($candidate, $phone) || str_ends_with($phone, $candidate)) {
-                    $matched = true;
-                    break;
-                }
-            }
-
-            if (!$matched) {
+            if (! $order) {
                 throw new Exception('Order not found with the provided details.', 404);
             }
 
@@ -77,13 +48,13 @@ class TrackOrderController extends Controller
             $resource['postex_tracking'] = $this->postExOrderService->publicTrackingForOrder($order);
 
             return response(['data' => $resource]);
-
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             $statusCode = $exception->getCode() ?: 422;
-            if (!is_numeric($statusCode) || $statusCode < 100 || $statusCode >= 600) {
+            if (! is_numeric($statusCode) || $statusCode < 100 || $statusCode >= 600) {
                 $statusCode = 422;
             }
+
             return response(['status' => false, 'message' => $exception->getMessage()], $statusCode);
         }
     }
