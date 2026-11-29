@@ -2,14 +2,18 @@
 
 namespace App\Analytics\Services;
 
+use App\Analytics\Models\AnalyticsDevice;
 use App\Analytics\Models\AnalyticsEvent;
+use App\Analytics\Models\AnalyticsVisitor;
 use App\Analytics\Support\AnalyticsSchema;
+use App\Analytics\Support\AnalyticsTime;
 use App\Analytics\Support\ProductUrlAttribution;
 use App\Enums\Ask;
 use App\Enums\PaymentStatus;
 use App\Enums\Status;
 use App\Models\Order;
 use App\Models\Product;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -186,6 +190,9 @@ class AnalyticsProductInsightsService
         }
 
         $commerce = $this->productCommerceTotals($productId, $fromAt, $toAt);
+        $eventBreakdown = $this->eventBreakdown($siteId, $productId, $fromDate, $toDate, $metrics);
+        $recentEvents = $this->recentProductEvents($siteId, $productId, $fromDate, $toDate, 40);
+        $topUsers = $this->topProductUsers($siteId, $productId, $fromDate, $toDate, 20);
 
         return [
             'product' => [
@@ -195,6 +202,9 @@ class AnalyticsProductInsightsService
                 'stock' => (int) ($product->stock_qty ?? 0),
             ],
             'metrics' => $metrics,
+            'event_breakdown' => $eventBreakdown,
+            'recent_events' => $recentEvents,
+            'top_users' => $topUsers,
             'daily_series' => $series,
             'top_pages' => $topPages,
             'commerce' => [
@@ -209,6 +219,241 @@ class AnalyticsProductInsightsService
                 ['step' => 'Sold (store)', 'count' => (int) ($commerce?->units ?? 0)],
             ],
         ];
+    }
+
+    /**
+     * @param  array<string, int>  $metrics
+     * @return list<array<string, mixed>>
+     */
+    private function eventBreakdown(int $siteId, int $productId, string $fromDate, string $toDate, array $metrics): array
+    {
+        $stats = collect();
+        if (AnalyticsSchema::hasEventsTable()) {
+            try {
+                $stats = AnalyticsEvent::query()
+                    ->where('site_id', $siteId)
+                    ->where('product_id', $productId)
+                    ->whereIn('event_name', self::PRODUCT_EVENTS)
+                    ->whereBetween('event_date', [$fromDate, $toDate])
+                    ->select(
+                        'event_name',
+                        DB::raw('COUNT(*) as total'),
+                        DB::raw('COUNT(DISTINCT visitor_id) as unique_visitors'),
+                        DB::raw('MAX(occurred_at) as last_at')
+                    )
+                    ->groupBy('event_name')
+                    ->get()
+                    ->keyBy('event_name');
+            } catch (Throwable $e) {
+                Log::warning('Analytics product event breakdown failed', [
+                    'product_id' => $productId,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return collect(self::PRODUCT_EVENTS)->map(function (string $name) use ($metrics, $stats) {
+            $row = $stats->get($name);
+            $time = AnalyticsTime::payload(
+                isset($row->last_at) ? Carbon::parse($row->last_at) : null
+            );
+
+            return [
+                'event' => $name,
+                'label' => str_replace('_', ' ', $name),
+                'count' => (int) ($metrics[$name] ?? 0),
+                'unique_visitors' => (int) ($row->unique_visitors ?? 0),
+                'last_at' => $time['at'],
+                'time_local' => $time['local'],
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function recentProductEvents(
+        int $siteId,
+        int $productId,
+        string $fromDate,
+        string $toDate,
+        int $limit = 40
+    ): array {
+        if (!AnalyticsSchema::hasEventsTable()) {
+            return [];
+        }
+
+        try {
+            $events = AnalyticsEvent::query()
+                ->where('site_id', $siteId)
+                ->where('product_id', $productId)
+                ->whereIn('event_name', self::PRODUCT_EVENTS)
+                ->whereBetween('event_date', [$fromDate, $toDate])
+                ->orderByDesc('occurred_at')
+                ->limit(max(1, min(100, $limit)))
+                ->get([
+                    'id', 'event_name', 'occurred_at', 'product_id', 'product_sku',
+                    'visitor_id', 'session_id', 'properties', 'page_url', 'revenue', 'order_id',
+                ]);
+        } catch (Throwable $e) {
+            Log::warning('Analytics product recent events failed', [
+                'product_id' => $productId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
+
+        return $this->enrichEventRows($events, $productId);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function topProductUsers(
+        int $siteId,
+        int $productId,
+        string $fromDate,
+        string $toDate,
+        int $limit = 20
+    ): array {
+        if (!AnalyticsSchema::hasEventsTable()) {
+            return [];
+        }
+
+        try {
+            $rows = AnalyticsEvent::query()
+                ->where('site_id', $siteId)
+                ->where('product_id', $productId)
+                ->whereIn('event_name', self::PRODUCT_EVENTS)
+                ->whereBetween('event_date', [$fromDate, $toDate])
+                ->whereNotNull('visitor_id')
+                ->select(
+                    'visitor_id',
+                    DB::raw('COUNT(*) as events'),
+                    DB::raw("SUM(CASE WHEN event_name = 'product_viewed' THEN 1 ELSE 0 END) as views"),
+                    DB::raw("SUM(CASE WHEN event_name = 'add_to_cart' THEN 1 ELSE 0 END) as carts"),
+                    DB::raw("SUM(CASE WHEN event_name IN ('order_placed','order_confirmed') THEN 1 ELSE 0 END) as orders"),
+                    DB::raw('MAX(occurred_at) as last_at')
+                )
+                ->groupBy('visitor_id')
+                ->orderByDesc('events')
+                ->limit(max(1, min(50, $limit)))
+                ->get();
+        } catch (Throwable $e) {
+            Log::warning('Analytics product top users failed', [
+                'product_id' => $productId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
+
+        if ($rows->isEmpty()) {
+            return [];
+        }
+
+        $visitorIds = $rows->pluck('visitor_id')->filter()->unique()->values()->all();
+        $visitors = AnalyticsVisitor::query()
+            ->whereIn('id', $visitorIds)
+            ->get(['id', 'visitor_uuid', 'user_id'])
+            ->keyBy('id');
+        $userIds = $visitors->pluck('user_id')->filter()->unique()->values()->all();
+        $users = $userIds !== []
+            ? User::query()->whereIn('id', $userIds)->get(['id', 'name', 'email', 'phone'])->keyBy('id')
+            : collect();
+
+        return $rows->map(function ($row) use ($visitors, $users) {
+            $visitor = $visitors->get($row->visitor_id);
+            $userId = $visitor?->user_id ? (int) $visitor->user_id : null;
+            $user = $userId ? $users->get($userId) : null;
+            $visitorUuid = (string) ($visitor?->visitor_uuid ?? '');
+            $guestLabel = $visitorUuid !== '' ? ('Guest '.substr($visitorUuid, 0, 8)) : 'Guest';
+            $time = AnalyticsTime::payload(isset($row->last_at) ? Carbon::parse($row->last_at) : null);
+
+            return [
+                'visitor_id' => (int) $row->visitor_id,
+                'user_id' => $userId,
+                'customer_name' => $user?->name,
+                'customer_email' => $user?->email,
+                'customer_phone' => $user?->phone,
+                'customer_label' => $user?->name ?: $guestLabel,
+                'is_guest' => !$user,
+                'events' => (int) $row->events,
+                'views' => (int) $row->views,
+                'carts' => (int) $row->carts,
+                'orders' => (int) $row->orders,
+                'last_at' => $time['at'],
+                'time_local' => $time['local'],
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * @param  Collection<int, AnalyticsEvent>  $events
+     * @return list<array<string, mixed>>
+     */
+    private function enrichEventRows(Collection $events, int $fallbackProductId): array
+    {
+        if ($events->isEmpty()) {
+            return [];
+        }
+
+        $visitorIds = $events->pluck('visitor_id')->filter()->unique()->values()->all();
+        $sessionIds = $events->pluck('session_id')->filter()->unique()->values()->all();
+
+        $visitors = $visitorIds !== []
+            ? AnalyticsVisitor::query()->whereIn('id', $visitorIds)->get(['id', 'visitor_uuid', 'user_id'])->keyBy('id')
+            : collect();
+        $devices = $sessionIds !== []
+            ? AnalyticsDevice::query()->whereIn('session_id', $sessionIds)->get(['session_id', 'country', 'city'])->keyBy('session_id')
+            : collect();
+        $userIds = $visitors->pluck('user_id')->filter()->unique()->values()->all();
+        $users = $userIds !== []
+            ? User::query()->whereIn('id', $userIds)->get(['id', 'name', 'email', 'phone'])->keyBy('id')
+            : collect();
+
+        $product = Product::query()->find($fallbackProductId, ['id', 'name', 'sku']);
+
+        return $events->map(function (AnalyticsEvent $event) use ($visitors, $users, $devices, $product, $fallbackProductId) {
+            $props = is_array($event->properties)
+                ? $event->properties
+                : (json_decode((string) ($event->properties ?? '{}'), true) ?: []);
+
+            $visitor = $event->visitor_id ? $visitors->get($event->visitor_id) : null;
+            $userId = $visitor?->user_id ? (int) $visitor->user_id : null;
+            $user = $userId ? $users->get($userId) : null;
+            $device = $event->session_id ? $devices->get($event->session_id) : null;
+            $time = AnalyticsTime::payload($event->occurred_at);
+            $visitorUuid = (string) ($visitor?->visitor_uuid ?? '');
+            $guestLabel = $visitorUuid !== '' ? ('Guest '.substr($visitorUuid, 0, 8)) : 'Guest';
+            $productId = (int) ($event->product_id ?: $fallbackProductId);
+
+            return [
+                'id' => $event->id,
+                'event' => $event->event_name,
+                'event_label' => str_replace('_', ' ', (string) $event->event_name),
+                'occurred_at' => $time['at'],
+                'time_local' => $time['local'],
+                'timezone' => $time['timezone'],
+                'product_id' => $productId ?: null,
+                'product_name' => $product?->name,
+                'product_sku' => $event->product_sku ?: ($props['product_sku'] ?? $product?->sku),
+                'quantity' => (int) ($props['quantity'] ?? 1),
+                'revenue' => $event->revenue !== null ? (float) $event->revenue : null,
+                'order_id' => $event->order_id,
+                'user_id' => $userId,
+                'customer_name' => $user?->name,
+                'customer_email' => $user?->email,
+                'customer_phone' => $user?->phone,
+                'customer_label' => $user?->name ?: $guestLabel,
+                'is_guest' => !$user,
+                'visitor_id' => $event->visitor_id,
+                'country' => $device?->country,
+                'city' => $device?->city,
+                'page_url' => $event->page_url,
+            ];
+        })->values()->all();
     }
 
     /** @return Collection<int, Collection<int, object>> */
