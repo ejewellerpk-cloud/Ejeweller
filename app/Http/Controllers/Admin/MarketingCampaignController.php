@@ -134,6 +134,7 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             'targeting.creative_media_ids' => ['nullable', 'array'],
             'targeting.placements' => ['nullable', 'array'],
             'targeting.placements.*' => ['nullable', 'string', 'max:40'],
+            'targeting.call_to_action' => ['nullable', 'string', 'max:40'],
             'targeting.auto_note' => ['nullable', 'string', 'max:500'],
             // Top-level alias — more reliable than nested assoc keys alone
             'creative_media_ids' => ['nullable', 'array'],

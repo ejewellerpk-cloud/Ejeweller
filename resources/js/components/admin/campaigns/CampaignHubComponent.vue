@@ -452,6 +452,7 @@
                                             · Margin {{ formatMoney(a.margin) }}
                                             · Max CPA {{ formatMoney(a.max_cpa) }}
                                             · {{ placementSummary(a) }}
+                                            · CTA {{ ctaSummary(a) }}
                                         </p>
                                     </div>
                                     <div class="ch-plan-card__actions">
@@ -519,6 +520,18 @@
                                         <div class="ch-field">
                                             <label>Country</label>
                                             <input v-model="plannerEditForm.country" maxlength="2" />
+                                        </div>
+                                        <div class="ch-field">
+                                            <label>Call to action</label>
+                                            <select v-model="plannerEditForm.call_to_action">
+                                                <option
+                                                    v-for="opt in ctaOptions"
+                                                    :key="opt.key"
+                                                    :value="opt.key"
+                                                >
+                                                    {{ opt.label }}
+                                                </option>
+                                            </select>
                                         </div>
                                         <div class="ch-field ch-field--full">
                                             <label>Placements</label>
@@ -1389,6 +1402,55 @@ const PLACEMENT_SHORT = {
     whatsapp: 'WhatsApp',
 };
 
+const CTA_OPTIONS = [
+    { key: 'BUY_NOW', label: 'Buy Now' },
+    { key: 'SHOP_NOW', label: 'Shop Now' },
+    { key: 'ORDER_NOW', label: 'Order Now' },
+    { key: 'LEARN_MORE', label: 'Learn More' },
+    { key: 'GET_OFFER', label: 'Get Offer' },
+    { key: 'ADD_TO_CART', label: 'Add to Cart' },
+    { key: 'SIGN_UP', label: 'Sign Up' },
+    { key: 'SUBSCRIBE', label: 'Subscribe' },
+    { key: 'CONTACT_US', label: 'Contact Us' },
+    { key: 'GET_QUOTE', label: 'Get Quote' },
+    { key: 'APPLY_NOW', label: 'Apply Now' },
+    { key: 'BOOK_NOW', label: 'Book Now' },
+    { key: 'DOWNLOAD', label: 'Download' },
+    { key: 'WATCH_MORE', label: 'Watch More' },
+    { key: 'SEE_MORE', label: 'See More' },
+    { key: 'VISIT_WEBSITE', label: 'Visit Website' },
+    { key: 'BROWSE_SHOP', label: 'Browse Shop' },
+    { key: 'VIEW_PRODUCT', label: 'View Product' },
+    { key: 'SELL_NOW', label: 'Sell Now' },
+    { key: 'BUY', label: 'Buy' },
+    { key: 'GET_STARTED', label: 'Get Started' },
+    { key: 'MESSAGE_PAGE', label: 'Send Message' },
+    { key: 'WHATSAPP_MESSAGE', label: 'WhatsApp Message' },
+    { key: 'DONATE_NOW', label: 'Donate Now' },
+    { key: 'GET_DIRECTIONS', label: 'Get Directions' },
+    { key: 'CALL_NOW', label: 'Call Now' },
+    { key: 'OPEN_LINK', label: 'Open Link' },
+    { key: 'NO_BUTTON', label: 'No Button' },
+    { key: 'SEND_A_GIFT', label: 'Send a Gift' },
+    { key: 'PURCHASE_GIFT_CARDS', label: 'Purchase Gift Cards' },
+    { key: 'SEE_SHOP', label: 'See Shop' },
+    { key: 'FIND_OUT_MORE', label: 'Find Out More' },
+    { key: 'GET_DETAILS', label: 'Get Details' },
+    { key: 'INQUIRE_NOW', label: 'Inquire Now' },
+    { key: 'REQUEST_TIME', label: 'Request Time' },
+    { key: 'BOOK_TRAVEL', label: 'Book Travel' },
+    { key: 'LISTEN_NOW', label: 'Listen Now' },
+    { key: 'WATCH_VIDEO', label: 'Watch Video' },
+    { key: 'EVENT_RSVP', label: 'Event RSVP' },
+    { key: 'GET_SHOWTIMES', label: 'Get Showtimes' },
+    { key: 'START_ORDER', label: 'Start Order' },
+    { key: 'VIEW_CART', label: 'View Cart' },
+    { key: 'BUY_TICKETS', label: 'Buy Tickets' },
+    { key: 'FOLLOW_PAGE', label: 'Follow Page' },
+    { key: 'LIKE_PAGE', label: 'Like Page' },
+    { key: 'SHARE', label: 'Share' },
+];
+
 export default {
     name: 'CampaignHubComponent',
     components: { LoadingComponent },
@@ -1440,8 +1502,10 @@ export default {
                 country: 'PK',
                 placement_automatic: false,
                 placements: [...DEFAULT_PLACEMENTS],
+                call_to_action: 'BUY_NOW',
             },
             placementOptions: PLACEMENT_OPTIONS,
+            ctaOptions: CTA_OPTIONS,
             pushProgress: {
                 open: false,
                 phase: 'idle',
@@ -2855,6 +2919,11 @@ export default {
             const labels = raw.map((k) => PLACEMENT_SHORT[k] || k);
             return `Placements: ${labels.join(', ')}`;
         },
+        ctaSummary(a) {
+            const key = String(a?.targeting?.call_to_action || 'BUY_NOW').toUpperCase();
+            const opt = CTA_OPTIONS.find((x) => x.key === key);
+            return opt ? opt.label : key.replace(/_/g, ' ');
+        },
         setPlacementAutomatic(on) {
             this.plannerEditForm.placement_automatic = !!on;
             if (on) {
@@ -2872,6 +2941,7 @@ export default {
             const genders = t.genders || [];
             const raw = Array.isArray(t.placements) ? t.placements : [...DEFAULT_PLACEMENTS];
             const automatic = raw.includes('automatic');
+            const cta = String(t.call_to_action || 'BUY_NOW').toUpperCase();
             this.plannerEditForm = {
                 name: a.name || '',
                 daily_budget: Math.max(300, Number(a.daily_budget) || 300),
@@ -2883,6 +2953,7 @@ export default {
                 placements: automatic
                     ? [...DEFAULT_PLACEMENTS]
                     : raw.filter((k) => k !== 'automatic'),
+                call_to_action: CTA_OPTIONS.some((x) => x.key === cta) ? cta : 'BUY_NOW',
             };
             this.plannerEditId = a.id;
         },
@@ -3002,6 +3073,7 @@ export default {
                 preferred_age_max: preferredMax,
                 targeting_automation: { advantage_audience: 1 },
                 placements,
+                call_to_action: this.plannerEditForm.call_to_action || 'BUY_NOW',
                 creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
             };
             if (this.plannerEditForm.gender !== 'all') {

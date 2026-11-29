@@ -475,6 +475,7 @@ class MarketingCampaignService
                 'instagram_story',
                 'instagram_reels',
             ],
+            'call_to_action' => 'BUY_NOW',
             'auto_note' => 'Advantage+ audience — Meta requires max age 65; preferred lean '
                 . $ageMin . '–' . $preferredAgeMax . ' is stored as a suggestion only.',
         ];
@@ -505,6 +506,71 @@ class MarketingCampaignService
             'audience_network',
             'whatsapp',
         ];
+    }
+
+    /**
+     * Meta call_to_action.type values usable with website link ads (value.link).
+     *
+     * @return list<string>
+     */
+    public function allowedCallToActionTypes(): array
+    {
+        return [
+            'BUY_NOW',
+            'SHOP_NOW',
+            'ORDER_NOW',
+            'LEARN_MORE',
+            'GET_OFFER',
+            'ADD_TO_CART',
+            'SIGN_UP',
+            'SUBSCRIBE',
+            'CONTACT_US',
+            'GET_QUOTE',
+            'APPLY_NOW',
+            'BOOK_NOW',
+            'DOWNLOAD',
+            'WATCH_MORE',
+            'SEE_MORE',
+            'VISIT_WEBSITE',
+            'BROWSE_SHOP',
+            'VIEW_PRODUCT',
+            'SELL_NOW',
+            'BUY',
+            'GET_STARTED',
+            'MESSAGE_PAGE',
+            'WHATSAPP_MESSAGE',
+            'DONATE_NOW',
+            'GET_DIRECTIONS',
+            'CALL_NOW',
+            'OPEN_LINK',
+            'NO_BUTTON',
+            'SEND_A_GIFT',
+            'PURCHASE_GIFT_CARDS',
+            'SEE_SHOP',
+            'FIND_OUT_MORE',
+            'GET_DETAILS',
+            'INQUIRE_NOW',
+            'REQUEST_TIME',
+            'BOOK_TRAVEL',
+            'LISTEN_NOW',
+            'WATCH_VIDEO',
+            'EVENT_RSVP',
+            'GET_SHOWTIMES',
+            'START_ORDER',
+            'VIEW_CART',
+            'BUY_TICKETS',
+            'FOLLOW_PAGE',
+            'LIKE_PAGE',
+            'SHARE',
+        ];
+    }
+
+    public function normalizeCallToActionType($type): string
+    {
+        $cta = strtoupper(trim((string) $type));
+        $allowed = array_fill_keys($this->allowedCallToActionTypes(), true);
+
+        return isset($allowed[$cta]) ? $cta : 'BUY_NOW';
     }
 
     /**
@@ -2166,7 +2232,19 @@ class MarketingCampaignService
                         : $product->name;
                     $creativeId = null;
                     $creativeErrors = [];
-                    foreach ($this->metaCreativeLinkDataAttempts($pageId, $link, $captionUrl, $host, $title, $message, $imagePayload) as $storySpec) {
+                    $ctaType = $this->normalizeCallToActionType(
+                        data_get($draft->targeting, 'call_to_action', 'BUY_NOW')
+                    );
+                    foreach ($this->metaCreativeLinkDataAttempts(
+                        $pageId,
+                        $link,
+                        $captionUrl,
+                        $host,
+                        $title,
+                        $message,
+                        $imagePayload,
+                        $ctaType
+                    ) as $storySpec) {
                         $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
                             'access_token' => $token,
                             'name' => $this->sanitizeMetaAdText($draft->name . ' - ' . $creativeLabel, 100),
@@ -2342,6 +2420,10 @@ class MarketingCampaignService
                 ];
         }
 
+        $targeting['call_to_action'] = $this->normalizeCallToActionType(
+            $targeting['call_to_action'] ?? 'BUY_NOW'
+        );
+
         return $targeting;
     }
 
@@ -2371,8 +2453,14 @@ class MarketingCampaignService
             $out[$key] = $value;
         }
 
-        // Strip UI-only keys if any leaked in
-        unset($out['auto_note'], $out['preferred_age_max'], $out['placements'], $out['creative_media_ids']);
+        // Strip UI-only keys if any leaked in (CTA is creative-level, not ad set targeting).
+        unset(
+            $out['auto_note'],
+            $out['preferred_age_max'],
+            $out['placements'],
+            $out['creative_media_ids'],
+            $out['call_to_action']
+        );
 
         return $out;
     }
@@ -2884,9 +2972,11 @@ class MarketingCampaignService
         string $host, // kept for call-site compatibility
         string $title,
         string $message,
-        array $imagePayload
+        array $imagePayload,
+        string $ctaType = 'BUY_NOW'
     ): array {
         unset($host);
+        $ctaType = $this->normalizeCallToActionType($ctaType);
         $imageFields = [];
         if (!empty($imagePayload['image_hash'])) {
             $imageFields['image_hash'] = trim((string) $imagePayload['image_hash']);
@@ -2894,8 +2984,8 @@ class MarketingCampaignService
             $imageFields['picture'] = (string) $imagePayload['picture'];
         }
 
-        // Primary + one minimal fallback (extra CTA variants added latency without helping).
-        return [
+        $ctaValue = ['link' => $link];
+        $attempts = [
             [
                 'page_id' => $pageId,
                 'link_data' => array_merge($imageFields, [
@@ -2904,23 +2994,32 @@ class MarketingCampaignService
                     'name' => $title,
                     'caption' => $captionUrl,
                     'call_to_action' => [
-                        'type' => 'LEARN_MORE',
-                        'value' => ['link' => $link],
+                        'type' => $ctaType,
+                        'value' => $ctaValue,
                     ],
                 ]),
             ],
-            [
+        ];
+
+        // Minimal fallbacks if selected CTA is rejected for this objective/placement.
+        foreach (['BUY_NOW', 'SHOP_NOW', 'LEARN_MORE'] as $fallback) {
+            if ($fallback === $ctaType) {
+                continue;
+            }
+            $attempts[] = [
                 'page_id' => $pageId,
                 'link_data' => array_merge($imageFields, [
                     'link' => $link,
                     'message' => $message,
                     'call_to_action' => [
-                        'type' => 'SHOP_NOW',
-                        'value' => ['link' => $link],
+                        'type' => $fallback,
+                        'value' => $ctaValue,
                     ],
                 ]),
-            ],
-        ];
+            ];
+        }
+
+        return $attempts;
     }
 
     private function sanitizeMetaAdText(string $text, int $max = 200): string
