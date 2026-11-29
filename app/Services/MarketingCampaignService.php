@@ -3465,7 +3465,6 @@ class MarketingCampaignService
         array &$errors,
         bool &$billingBlocked
     ): array {
-        unset($host);
         $cards = [];
         $urlTags = $this->campaignUrlTags($campaign);
         foreach ($products as $product) {
@@ -3510,8 +3509,29 @@ class MarketingCampaignService
         }
 
         if (count($cards) < 2) {
-            $errors[] = $draft->name . ': carousel needs at least 2 images (select more images or switch to Many pictures / Carousel)';
-            return ['first_ad_id' => null, 'first_creative_id' => null, 'ads_created' => 0];
+            // Soft-fallback: format stuck on carousel with <2 images must not block push.
+            $fallbackFormat = 'multi';
+            $targeting = is_array($draft->targeting) ? $draft->targeting : [];
+            $targeting['creative_format'] = $fallbackFormat;
+            $draft->targeting = $targeting;
+            $draft->save();
+
+            return $this->createAdsForDraftInMetaAdset(
+                $draft,
+                $products,
+                $campaign,
+                $token,
+                $accountId,
+                $pageId,
+                $base,
+                $captionUrl,
+                $host,
+                $adSetId,
+                $ctaType,
+                $fallbackFormat,
+                $errors,
+                $billingBlocked
+            );
         }
 
         // Meta allows max 10 cards per carousel — split extras into more carousel ads.

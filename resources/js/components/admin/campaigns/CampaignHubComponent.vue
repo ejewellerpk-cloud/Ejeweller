@@ -3335,6 +3335,12 @@ export default {
                 if (this.plannerEditId === adset.id) {
                     this.plannerEditForm.creative_format = targeting.creative_format;
                 }
+            } else if (format === 'carousel' && totalAfter < 2) {
+                // Carousel invalid with <2 images — fall back to many ads.
+                targeting.creative_format = 'multi';
+                if (this.plannerEditId === adset.id) {
+                    this.plannerEditForm.creative_format = 'multi';
+                }
             }
 
             // Auto placements from media type unless user locked them / Advantage+.
@@ -3408,6 +3414,11 @@ export default {
                 creative_format: this.normalizeFormat(this.plannerEditForm.creative_format),
                 creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
             };
+            if (targeting.creative_format === 'carousel' && this.totalSelectedCreativeCount(a) < 2) {
+                targeting.creative_format = 'multi';
+                this.plannerEditForm.creative_format = 'multi';
+                alertService.error('Carousel needs 2+ images — switched to Many pictures.');
+            }
             if (this.plannerEditForm.gender !== 'all') {
                 targeting.genders = [Number(this.plannerEditForm.gender)];
             } else {
