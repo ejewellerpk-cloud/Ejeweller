@@ -5,6 +5,7 @@ namespace App\Analytics;
 use App\Analytics\Console\Commands\AnalyticsAggregateDailyCommand;
 use App\Analytics\Console\Commands\AnalyticsInstallSiteCommand;
 use App\Analytics\Console\Commands\AnalyticsResetTablesCommand;
+use App\Analytics\Console\Commands\AnalyticsWipeDataCommand;
 use App\Analytics\Enterprise\Console\AnalyticsEnsureEnterpriseCommand;
 use App\Analytics\Enterprise\Console\AnalyticsGenerateInsightsCommand;
 use App\Analytics\Contracts\AnalyticsEventRepositoryInterface;
@@ -35,6 +36,7 @@ class AnalyticsServiceProvider extends ServiceProvider
                 AnalyticsInstallSiteCommand::class,
                 AnalyticsAggregateDailyCommand::class,
                 AnalyticsResetTablesCommand::class,
+                AnalyticsWipeDataCommand::class,
                 AnalyticsGenerateInsightsCommand::class,
                 AnalyticsEnsureEnterpriseCommand::class,
             ]);
