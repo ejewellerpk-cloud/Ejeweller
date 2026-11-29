@@ -89,6 +89,11 @@ class Order extends Model
         return $this->hasOne(OrderAddress::class)->where('address_type', \App\Enums\AddressType::SHIPPING);
     }
 
+    public function billingAddress(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(OrderAddress::class)->where('address_type', \App\Enums\AddressType::BILLING);
+    }
+
     public function outletAddress(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
         return $this->hasOne(OrderOutletAddress::class);
