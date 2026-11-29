@@ -46,7 +46,7 @@ class MarketingCampaignService
                 'products' => fn ($q) => $q->with(['videos', 'media']),
                 'adsets' => fn ($q) => $q->with([
                     'product:id,name,slug,sku',
-                    'products' => fn ($pq) => $pq->with(['media', 'videos']),
+                    'products' => fn ($pq) => $pq->with(['media', 'videos.media']),
                 ])->orderBy('sort_order')->orderByDesc('id'),
             ])
             ->withSum(['spends as total_spend'], 'spend')
@@ -93,7 +93,7 @@ class MarketingCampaignService
             'products' => fn ($q) => $q->with(['videos', 'media']),
             'adsets' => fn ($q) => $q->with([
                 'product:id,name,slug,sku',
-                'products' => fn ($pq) => $pq->with(['media', 'videos']),
+                'products' => fn ($pq) => $pq->with(['media', 'videos.media']),
             ])->orderBy('sort_order')->orderByDesc('id'),
         ])->loadSum(['spends as total_spend'], 'spend');
     }
@@ -759,6 +759,7 @@ class MarketingCampaignService
             }
             $allowed = [
                 'creative_media_ids',
+                'creative_video_ids',
                 'creative_format',
                 'call_to_action',
                 'placements',
@@ -2444,6 +2445,22 @@ class MarketingCampaignService
             $targeting['creative_media_ids'] = $clean;
         }
 
+        // Uploaded product videos selected for Meta: { "productId": [videoId, ...] }
+        if (isset($targeting['creative_video_ids']) && is_array($targeting['creative_video_ids'])) {
+            $cleanVideos = [];
+            foreach ($targeting['creative_video_ids'] as $productId => $ids) {
+                $pid = (string) (int) $productId;
+                if ($pid === '0' || !is_array($ids)) {
+                    continue;
+                }
+                $videoIds = array_values(array_unique(array_filter(array_map('intval', $ids))));
+                if ($videoIds !== []) {
+                    $cleanVideos[$pid] = $videoIds;
+                }
+            }
+            $targeting['creative_video_ids'] = $cleanVideos;
+        }
+
         if (isset($targeting['placements'])) {
             $allowed = array_fill_keys($this->allowedPlacementKeys(), true);
             $placements = [];
@@ -2927,6 +2944,202 @@ class MarketingCampaignService
     }
 
     /**
+     * Product video IDs chosen in planner (UPLOAD provider only). Empty → none (images still used).
+     *
+     * @return list<int>
+     */
+    private function selectedCreativeVideoIdsForProduct(MarketingCampaignAdset $draft, $product): array
+    {
+        $targeting = is_array($draft->targeting) ? $draft->targeting : [];
+        $map = $targeting['creative_video_ids'] ?? [];
+        if (!is_array($map) || $map === []) {
+            return [];
+        }
+        $pid = (int) $product->id;
+        $raw = null;
+        foreach ($map as $key => $value) {
+            if ((int) $key === $pid && is_array($value)) {
+                $raw = $value;
+                break;
+            }
+        }
+        if (!is_array($raw) || $raw === []) {
+            return [];
+        }
+
+        return array_values(array_unique(array_filter(array_map('intval', $raw))));
+    }
+
+    /**
+     * Upload a product video (Spatie product_video) to Meta ad account video library.
+     *
+     * @return array{ok:bool,video_id?:string,image_url?:string,message?:string}
+     */
+    private function resolveMetaCreativeVideo(string $token, string $accountId, $product, int $videoId): array
+    {
+        $product->loadMissing('videos.media');
+        $video = ($product->videos ?? collect())->first(fn ($v) => (int) $v->id === (int) $videoId);
+        if (!$video) {
+            return ['ok' => false, 'message' => "selected video #{$videoId} not found"];
+        }
+        if ((int) $video->video_provider !== 20) {
+            return ['ok' => false, 'message' => 'only uploaded product videos (not YouTube/Vimeo links) can push to Meta'];
+        }
+
+        $media = $video->getFirstMedia('product_video');
+        if (!$media) {
+            return ['ok' => false, 'message' => 'product video file missing'];
+        }
+
+        $path = null;
+        try {
+            $path = $media->getPath();
+        } catch (\Throwable $e) {
+            $path = null;
+        }
+        if (!$path || !is_readable($path)) {
+            // Fallback: download public URL
+            try {
+                $url = $media->getUrl();
+                $absolute = $this->absolutizePublicUrl((string) $url);
+                if ($absolute) {
+                    $tmp = tempnam(sys_get_temp_dir(), 'metav_') . '.mp4';
+                    $bytes = Http::timeout(60)->get($absolute)->body();
+                    if ($tmp && $bytes) {
+                        file_put_contents($tmp, $bytes);
+                        $path = $tmp;
+                    }
+                }
+            } catch (\Throwable $e) {
+                return ['ok' => false, 'message' => 'could not read video file: ' . $e->getMessage()];
+            }
+        }
+        if (!$path || !is_readable($path)) {
+            return ['ok' => false, 'message' => 'video file not readable'];
+        }
+
+        try {
+            $upload = $this->metaHttp()
+                ->attach('source', file_get_contents($path), basename($path))
+                ->post("https://graph.facebook.com/v21.0/{$accountId}/advideos", [
+                    'access_token' => $token,
+                    'title' => $this->sanitizeMetaAdText((string) $product->name, 100),
+                ]);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'message' => 'Meta video upload error: ' . $e->getMessage()];
+        } finally {
+            if (isset($tmp) && is_string($tmp) && str_contains($tmp, 'metav_') && is_file($tmp)) {
+                @unlink($tmp);
+            }
+        }
+
+        if (!$upload->successful()) {
+            return ['ok' => false, 'message' => 'Meta video upload — ' . $this->formatMetaError($upload)];
+        }
+        $metaVideoId = (string) ($upload->json('id') ?? '');
+        if ($metaVideoId === '') {
+            return ['ok' => false, 'message' => 'Meta returned no video id'];
+        }
+
+        // Wait briefly for processing (video ads require ready status).
+        $ready = false;
+        $thumbUrl = null;
+        for ($i = 0; $i < 12; $i++) {
+            usleep(2500000); // 2.5s
+            $statusRes = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$metaVideoId}", [
+                'access_token' => $token,
+                'fields' => 'status,thumbnails{uri,is_preferred}',
+            ]);
+            if (!$statusRes->successful()) {
+                continue;
+            }
+            $status = $statusRes->json('status') ?? [];
+            $videoStatus = strtolower((string) ($status['video_status'] ?? ''));
+            $processing = strtolower((string) data_get($status, 'processing_phase.status', ''));
+            if ($videoStatus === 'ready' || $processing === 'complete' || $processing === 'completed') {
+                $ready = true;
+            }
+            $thumbs = $statusRes->json('thumbnails.data') ?? [];
+            foreach ($thumbs as $t) {
+                if (!empty($t['is_preferred']) && !empty($t['uri'])) {
+                    $thumbUrl = (string) $t['uri'];
+                    break;
+                }
+                if (!$thumbUrl && !empty($t['uri'])) {
+                    $thumbUrl = (string) $t['uri'];
+                }
+            }
+            if ($ready) {
+                break;
+            }
+        }
+
+        if (!$thumbUrl) {
+            $thumbUrl = (string) ($video->thumbnail_url ?: $product->cover ?: $product->thumb ?: '');
+            $thumbUrl = $this->absolutizePublicUrl($thumbUrl) ?: $thumbUrl;
+        }
+
+        if (!$ready) {
+            // Still try — Meta sometimes accepts shortly after upload.
+        }
+
+        return [
+            'ok' => true,
+            'video_id' => $metaVideoId,
+            'image_url' => $thumbUrl ?: null,
+        ];
+    }
+
+    /**
+     * @param  array{video_id?:string,image_url?:string}  $videoPayload
+     * @return list<array<string, mixed>>
+     */
+    private function metaVideoCreativeAttempts(
+        string $pageId,
+        string $link,
+        string $title,
+        string $message,
+        array $videoPayload,
+        string $ctaType = 'BUY_NOW'
+    ): array {
+        $ctaType = $this->normalizeCallToActionType($ctaType);
+        $videoId = (string) ($videoPayload['video_id'] ?? '');
+        $imageUrl = (string) ($videoPayload['image_url'] ?? '');
+        $videoData = [
+            'video_id' => $videoId,
+            'title' => $title,
+            'message' => $message,
+            'call_to_action' => [
+                'type' => $ctaType,
+                'value' => ['link' => $link],
+            ],
+        ];
+        if ($imageUrl !== '') {
+            $videoData['image_url'] = $imageUrl;
+        }
+
+        $attempts = [
+            [
+                'page_id' => $pageId,
+                'video_data' => $videoData,
+            ],
+        ];
+        foreach (['BUY_NOW', 'SHOP_NOW', 'LEARN_MORE'] as $fallback) {
+            if ($fallback === $ctaType) {
+                continue;
+            }
+            $alt = $videoData;
+            $alt['call_to_action']['type'] = $fallback;
+            $attempts[] = [
+                'page_id' => $pageId,
+                'video_data' => $alt,
+            ];
+        }
+
+        return $attempts;
+    }
+
+    /**
      * Create Meta ads inside an existing ad set from planner creative settings.
      *
      * @param  \Illuminate\Support\Collection|array  $products
@@ -2973,21 +3186,69 @@ class MarketingCampaignService
         $adsCreated = 0;
 
         foreach ($products as $product) {
-            $link = $base . '/product/' . ltrim((string) $product->slug, '/');
-            if ($campaign->utm_query) {
-                $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
-            }
-
-            $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
-            if ($creativeFormat === 'one') {
-                $mediaIds = [($mediaIds[0] ?? null)];
-            }
-
+            $link = $this->productTrackingLink($campaign, $product, $base);
+            $urlTags = $this->campaignUrlTags($campaign, $product);
             $title = $this->sanitizeMetaAdText((string) $product->name, 100);
             $message = $this->sanitizeMetaAdText(
                 strip_tags((string) ($product->description ?: $product->name)),
                 200
             ) ?: $title;
+
+            // Uploaded product videos (provider UPLOAD=20) selected in planner.
+            $videoIds = $this->selectedCreativeVideoIdsForProduct($draft, $product);
+            if ($creativeFormat === 'one' && $videoIds !== []) {
+                $videoIds = [$videoIds[0]];
+                $mediaIds = [];
+            } else {
+                $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
+                if ($creativeFormat === 'one') {
+                    $mediaIds = [($mediaIds[0] ?? null)];
+                }
+            }
+
+            foreach ($videoIds as $videoIndex => $videoId) {
+                $videoPayload = $this->resolveMetaCreativeVideo($token, $accountId, $product, $videoId);
+                if (!($videoPayload['ok'] ?? false)) {
+                    $errors[] = $product->name . ': ' . ($videoPayload['message'] ?? 'video upload failed');
+                    continue;
+                }
+                $creativeLabel = count($videoIds) > 1
+                    ? ($product->name . ' · video ' . ($videoIndex + 1))
+                    : ($product->name . ' · video');
+                $createdAd = $this->createMetaLinkAd(
+                    $token,
+                    $accountId,
+                    $pageId,
+                    $adSetId,
+                    $draft->name . ' - ' . $creativeLabel,
+                    $creativeLabel,
+                    $this->metaVideoCreativeAttempts(
+                        $pageId,
+                        $link,
+                        $title,
+                        $message,
+                        $videoPayload,
+                        $ctaType
+                    ),
+                    $errors,
+                    $billingBlocked,
+                    $product->name,
+                    $urlTags
+                );
+                if ($billingBlocked) {
+                    return [
+                        'first_ad_id' => $firstAdId,
+                        'first_creative_id' => $firstCreativeId,
+                        'ads_created' => $adsCreated,
+                    ];
+                }
+                if (!$createdAd) {
+                    continue;
+                }
+                $firstAdId = $firstAdId ?: $createdAd['ad_id'];
+                $firstCreativeId = $firstCreativeId ?: $createdAd['creative_id'];
+                $adsCreated++;
+            }
 
             foreach ($mediaIds as $mediaIndex => $mediaId) {
                 $imagePayload = $this->resolveMetaCreativeImage(
@@ -3023,7 +3284,8 @@ class MarketingCampaignService
                     ),
                     $errors,
                     $billingBlocked,
-                    $product->name
+                    $product->name,
+                    $urlTags
                 );
                 if ($billingBlocked) {
                     return [
@@ -3207,11 +3469,9 @@ class MarketingCampaignService
     ): array {
         unset($host);
         $cards = [];
+        $urlTags = $this->campaignUrlTags($campaign);
         foreach ($products as $product) {
-            $link = $base . '/product/' . ltrim((string) $product->slug, '/');
-            if ($campaign->utm_query) {
-                $link .= (str_contains($link, '?') ? '&' : '?') . $campaign->utm_query;
-            }
+            $link = $this->productTrackingLink($campaign, $product, $base);
             $title = $this->sanitizeMetaAdText((string) $product->name, 40);
             $description = $this->sanitizeMetaAdText(
                 strip_tags((string) ($product->description ?: $product->name)),
@@ -3265,7 +3525,12 @@ class MarketingCampaignService
             (string) ($draft->name ?: 'Shop our collection'),
             200
         );
-        $seeMoreLink = $base !== '' ? $base : ($cards[0]['link'] ?? '');
+        $seeMoreParams = [];
+        parse_str((string) ($campaign->utm_query ?? ''), $seeMoreParams);
+        $seeMoreQ = http_build_query(array_filter($seeMoreParams, fn ($v) => $v !== null && $v !== ''));
+        $seeMoreLink = $base !== ''
+            ? ($base . ($seeMoreQ !== '' ? ('?' . $seeMoreQ) : ''))
+            : ($cards[0]['link'] ?? '');
 
         foreach ($chunks as $chunkIndex => $chunk) {
             if (count($chunk) < 2) {
@@ -3292,7 +3557,8 @@ class MarketingCampaignService
                 ),
                 $errors,
                 $billingBlocked,
-                $draft->name
+                $draft->name,
+                $urlTags
             );
             if ($billingBlocked) {
                 break;
@@ -3329,17 +3595,23 @@ class MarketingCampaignService
         array $storySpecs,
         array &$errors,
         bool &$billingBlocked,
-        string $errorPrefix
+        string $errorPrefix,
+        string $urlTags = ''
     ): ?array {
         unset($pageId);
         $creativeId = null;
         $creativeErrors = [];
         foreach ($storySpecs as $storySpec) {
-            $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", [
+            $payload = [
                 'access_token' => $token,
                 'name' => $this->sanitizeMetaAdText($creativeName, 100),
                 'object_story_spec' => json_encode($storySpec, JSON_UNESCAPED_SLASHES),
-            ]);
+            ];
+            // Ads Manager → Tracking / URL parameters (analytics UTMs).
+            if ($urlTags !== '') {
+                $payload['url_tags'] = $urlTags;
+            }
+            $creativeRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adcreatives", $payload);
             if ($creativeRes->successful()) {
                 $creativeId = (string) ($creativeRes->json('id') ?? '');
                 if ($creativeId !== '') {
@@ -3387,6 +3659,36 @@ class MarketingCampaignService
         }
 
         return ['ad_id' => $adId, 'creative_id' => $creativeId];
+    }
+
+    /**
+     * Product landing URL with campaign UTM params (for analytics).
+     */
+    private function productTrackingLink(MarketingCampaign $campaign, $product, string $base): string
+    {
+        $link = $base . '/product/' . ltrim((string) $product->slug, '/');
+        $params = [];
+        parse_str((string) ($campaign->utm_query ?? ''), $params);
+        $params['utm_content'] = Str::slug((string) ($product->slug ?: $product->name ?: ('product-' . $product->id)))
+            ?: ('product-' . $product->id);
+        $q = http_build_query(array_filter($params, fn ($v) => $v !== null && $v !== ''));
+
+        return $q !== '' ? ($link . '?' . $q) : $link;
+    }
+
+    /**
+     * Meta creative url_tags (Ads Manager Tracking field) from campaign UTMs.
+     */
+    private function campaignUrlTags(MarketingCampaign $campaign, $product = null): string
+    {
+        $params = [];
+        parse_str((string) ($campaign->utm_query ?? ''), $params);
+        if ($product) {
+            $params['utm_content'] = Str::slug((string) ($product->slug ?: $product->name ?: ('product-' . $product->id)))
+                ?: ('product-' . $product->id);
+        }
+
+        return http_build_query(array_filter($params, fn ($v) => $v !== null && $v !== ''));
     }
 
     /**

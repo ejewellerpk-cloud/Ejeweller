@@ -454,6 +454,7 @@
                                             · {{ placementSummary(a) }}
                                             · CTA {{ ctaSummary(a) }}
                                             · {{ formatSummary(a) }}
+                                            · Tracking UTM
                                         </p>
                                     </div>
                                     <div class="ch-plan-card__actions">
@@ -656,6 +657,52 @@
                                         </div>
                                         <p v-else class="ch-panel__hint" style="margin:0.35rem 0 0">
                                             No gallery images on this product — cover will be used.
+                                        </p>
+
+                                        <div
+                                            v-if="productUploadableVideos(p).length"
+                                            class="ch-plan-prod-images"
+                                        >
+                                            <p class="ch-plan-prod-images__label">
+                                                Product videos (uploaded) — select for Meta Reels/Feed video ads
+                                            </p>
+                                            <div class="ch-plan-prod-images__grid">
+                                                <button
+                                                    v-for="vid in productUploadableVideos(p)"
+                                                    :key="'cvid-' + a.id + '-' + p.id + '-' + vid.id"
+                                                    type="button"
+                                                    class="ch-plan-img ch-plan-img--video"
+                                                    :class="{
+                                                        'is-selected': isCreativeVideoSelected(a, p.id, vid.id),
+                                                    }"
+                                                    :title="isCreativeVideoSelected(a, p.id, vid.id) ? 'Video selected' : 'Select video for Meta'"
+                                                    @click="toggleCreativeVideo(a, p.id, vid.id)"
+                                                >
+                                                    <img
+                                                        v-if="vid.thumbnail"
+                                                        :src="vid.thumbnail"
+                                                        :alt="p.name + ' video'"
+                                                    />
+                                                    <span v-else class="ch-plan-img__video-ph">
+                                                        <i class="fa-solid fa-play"></i>
+                                                    </span>
+                                                    <span class="ch-plan-img__video-badge">Video</span>
+                                                    <span
+                                                        v-if="isCreativeVideoSelected(a, p.id, vid.id)"
+                                                        class="ch-plan-img__check"
+                                                        aria-hidden="true"
+                                                    >
+                                                        <i class="fa-solid fa-check"></i>
+                                                    </span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <p
+                                            v-else-if="p.has_video"
+                                            class="ch-panel__hint"
+                                            style="margin:0.35rem 0 0"
+                                        >
+                                            Product has YouTube/link video only — upload an MP4 on the product to use in Meta ads.
                                         </p>
                                     </div>
                                     <div v-if="!a.external_adset_id" class="ch-plan-add">
@@ -3048,10 +3095,25 @@ export default {
             const urls = fromCampaign?.images || p?.images || [];
             return (urls || []).map((url, i) => ({ id: `url-${p.id}-${i}`, url, _urlOnly: true }));
         },
+        productUploadableVideos(p) {
+            const fromCampaign = (this.plannerCampaign?.products || []).find((x) => x.id === p.id);
+            const list = Array.isArray(p?.videos) && p.videos.length
+                ? p.videos
+                : (fromCampaign?.videos || []);
+            return (list || []).filter((v) => v && (v.uploadable || Number(v.video_provider) === 20));
+        },
         selectedCreativeIds(adset, productId) {
             const map = adset?.targeting?.creative_media_ids || {};
             const list = map[String(productId)] || map[productId] || [];
             return Array.isArray(list) ? list.map(Number).filter(Boolean) : [];
+        },
+        selectedCreativeVideoIds(adset, productId) {
+            const map = adset?.targeting?.creative_video_ids || {};
+            const list = map[String(productId)] || map[productId] || [];
+            return Array.isArray(list) ? list.map(Number).filter(Boolean) : [];
+        },
+        isCreativeVideoSelected(adset, productId, videoId) {
+            return this.selectedCreativeVideoIds(adset, productId).includes(Number(videoId));
         },
         selectedCreativeCount(adset, productId) {
             return this.selectedCreativeIds(adset, productId).length;
@@ -3088,6 +3150,69 @@ export default {
                 return items[0] && Number(items[0].id) === Number(mediaId);
             }
             return selected.includes(Number(mediaId));
+        },
+        async persistAdsetCreatives(adset, targeting, extra = {}) {
+            adset.targeting = { ...targeting };
+            try {
+                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${adset.id}`, {
+                    targeting,
+                    creative_media_ids: targeting.creative_media_ids || {},
+                    creative_video_ids: targeting.creative_video_ids || {},
+                    ...extra,
+                });
+                const d = res.data?.data || {};
+                if (!d.ok) {
+                    alertService.error(d.message || 'Could not save creative selection');
+                    await this.rebuildPlanner(false);
+                    return false;
+                }
+                if (d.adset?.targeting) {
+                    adset.targeting = { ...d.adset.targeting };
+                }
+                if (d.needs_meta_creative_refresh && adset.external_adset_id) {
+                    alertService.success('Saved — click Update creatives on Meta to apply.');
+                }
+                await this.loadCampaigns();
+                const fresh = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+                if (fresh) {
+                    this.plannerCampaign = fresh;
+                }
+                return true;
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+                await this.rebuildPlanner(false);
+                return false;
+            }
+        },
+        async toggleCreativeVideo(adset, productId, videoId) {
+            const id = Number(videoId);
+            if (!id) return;
+            let current = this.selectedCreativeVideoIds(adset, productId);
+            const next = current.includes(id)
+                ? current.filter((x) => x !== id)
+                : [...current, id];
+            const videoMap = {
+                ...((adset.targeting && adset.targeting.creative_video_ids) || {}),
+                [String(productId)]: next,
+            };
+            if (!next.length) {
+                delete videoMap[String(productId)];
+            }
+            const targeting = {
+                ...(adset.targeting || {}),
+                creative_video_ids: videoMap,
+            };
+            // Video selected → prefer Feed+Reels placements unless user locked them.
+            if (next.length && !targeting.placements_manual) {
+                const currentPlacements = Array.isArray(targeting.placements) ? targeting.placements : [];
+                if (!currentPlacements.includes('automatic')) {
+                    targeting.placements = [...VIDEO_PLACEMENTS];
+                    if (this.plannerEditId === adset.id && !this.plannerEditForm.placement_automatic) {
+                        this.plannerEditForm.placements = [...VIDEO_PLACEMENTS];
+                    }
+                }
+            }
+            await this.persistAdsetCreatives(adset, targeting);
         },
         async toggleCreativeImage(adset, productId, mediaId) {
             if (typeof mediaId === 'string' && String(mediaId).startsWith('url-')) {
@@ -3160,37 +3285,7 @@ export default {
                 }
             }
 
-            // Optimistic UI
-            adset.targeting = { ...targeting };
-
-            try {
-                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${adset.id}`, {
-                    targeting,
-                    // Top-level alias — survives nested Laravel validation quirks
-                    creative_media_ids: creativeMap,
-                });
-                const d = res.data?.data || {};
-                if (!d.ok) {
-                    alertService.error(d.message || 'Could not save image selection');
-                    await this.rebuildPlanner(false);
-                    return;
-                }
-                // Prefer server targeting so counts stay truthful without full reload races
-                if (d.adset?.targeting) {
-                    adset.targeting = { ...d.adset.targeting };
-                }
-                if (d.needs_meta_creative_refresh && adset.external_adset_id) {
-                    alertService.success('Images saved — click Update creatives on Meta to apply.');
-                }
-                await this.loadCampaigns();
-                const fresh = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
-                if (fresh) {
-                    this.plannerCampaign = fresh;
-                }
-            } catch (e) {
-                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
-                await this.rebuildPlanner(false);
-            }
+            await this.persistAdsetCreatives(adset, targeting);
         },
         async refreshCreativesOnMeta(a) {
             if (!this.plannerCampaign?.id || !a?.id || !a.external_adset_id) return;
@@ -3260,18 +3355,21 @@ export default {
                     ? {
                         targeting: {
                             creative_media_ids: targeting.creative_media_ids,
+                            creative_video_ids: targeting.creative_video_ids,
                             creative_format: targeting.creative_format,
                             call_to_action: targeting.call_to_action,
                             placements: targeting.placements,
                             placements_manual: targeting.placements_manual,
                         },
                         creative_media_ids: targeting.creative_media_ids || {},
+                        creative_video_ids: targeting.creative_video_ids || {},
                     }
                     : {
                         name: this.plannerEditForm.name,
                         daily_budget: Math.max(300, Number(this.plannerEditForm.daily_budget) || 300),
                         targeting,
                         creative_media_ids: targeting.creative_media_ids || {},
+                        creative_video_ids: targeting.creative_video_ids || {},
                     };
                 const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}`, payload);
                 const d = res.data?.data || {};
@@ -4195,6 +4293,31 @@ export default {
     border-top: 1px dashed var(--ch-line);
     display: grid;
     gap: 0.35rem;
+}
+.ch-plan-img--video {
+    position: relative;
+}
+.ch-plan-img__video-badge {
+    position: absolute;
+    left: 4px;
+    bottom: 4px;
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    background: rgba(15, 23, 42, 0.78);
+    color: #fff;
+    font-size: 0.62rem;
+    font-weight: 700;
+}
+.ch-plan-img__video-ph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    min-height: 64px;
+    background: #0f172a;
+    color: #fff;
+    font-size: 1.1rem;
 }
 .ch-plan-add select {
     border: 1px solid var(--ch-line);

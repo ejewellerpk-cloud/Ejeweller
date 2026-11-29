@@ -132,6 +132,7 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             'targeting.targeting_automation' => ['nullable', 'array'],
             // Soft rules only — strict *.* integer rules drop dynamic product-id keys.
             'targeting.creative_media_ids' => ['nullable', 'array'],
+            'targeting.creative_video_ids' => ['nullable', 'array'],
             'targeting.placements' => ['nullable', 'array'],
             'targeting.placements.*' => ['nullable', 'string', 'max:40'],
             'targeting.call_to_action' => ['nullable', 'string', 'max:40'],
@@ -140,6 +141,7 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             'targeting.auto_note' => ['nullable', 'string', 'max:500'],
             // Top-level alias — more reliable than nested assoc keys alone
             'creative_media_ids' => ['nullable', 'array'],
+            'creative_video_ids' => ['nullable', 'array'],
         ]);
 
         // Always take creative picks from raw input (validated nested maps are unreliable).
@@ -161,6 +163,27 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             }
             $data['targeting'] = array_merge($data['targeting'] ?? [], [
                 'creative_media_ids' => $clean,
+            ]);
+        }
+
+        $rawVideos = $request->input('creative_video_ids');
+        if (! is_array($rawVideos)) {
+            $rawVideos = $request->input('targeting.creative_video_ids');
+        }
+        if (is_array($rawVideos)) {
+            $cleanVideos = [];
+            foreach ($rawVideos as $productId => $ids) {
+                $pid = (string) (int) $productId;
+                if ($pid === '0' || ! is_array($ids)) {
+                    continue;
+                }
+                $videoIds = array_values(array_unique(array_filter(array_map('intval', $ids))));
+                if ($videoIds !== []) {
+                    $cleanVideos[$pid] = $videoIds;
+                }
+            }
+            $data['targeting'] = array_merge($data['targeting'] ?? [], [
+                'creative_video_ids' => $cleanVideos,
             ]);
         }
 

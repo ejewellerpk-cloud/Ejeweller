@@ -46,12 +46,18 @@ class MarketingCampaignResource extends JsonResource
                         'thumb' => $p->thumb,
                         'images' => array_slice($p->images ?? [], 0, 8),
                         'image_items' => array_slice($p->image_items ?? [], 0, 12),
-                        'videos' => ($p->relationLoaded('videos') ? $p->videos : collect())->map(fn ($v) => [
-                            'id' => $v->id,
-                            'video_provider' => $v->video_provider,
-                            'link' => $v->link,
-                            'thumbnail' => $v->thumbnail_url ?: null,
-                        ])->values()->all(),
+                        'videos' => ($p->relationLoaded('videos') ? $p->videos : collect())->map(function ($v) {
+                            $uploadable = (int) $v->video_provider === 20
+                                && (bool) $v->getFirstMedia('product_video');
+
+                            return [
+                                'id' => $v->id,
+                                'video_provider' => $v->video_provider,
+                                'link' => $v->link,
+                                'thumbnail' => $v->thumbnail_url ?: null,
+                                'uploadable' => $uploadable,
+                            ];
+                        })->values()->all(),
                         'url' => rtrim(config('app.url'), '/') . '/product/' . $p->slug,
                     ];
                 })->values()->all();
@@ -93,12 +99,18 @@ class MarketingCampaignResource extends JsonResource
                             'selling_price' => (float) ($p->selling_price ?? 0),
                             'image_items' => array_slice($p->image_items ?? [], 0, 12),
                             'has_video' => ($p->relationLoaded('videos') ? $p->videos : collect())->isNotEmpty(),
-                            'videos' => ($p->relationLoaded('videos') ? $p->videos : collect())->map(fn ($v) => [
-                                'id' => $v->id,
-                                'video_provider' => $v->video_provider,
-                                'link' => $v->link,
-                                'thumbnail' => $v->thumbnail_url ?: null,
-                            ])->values()->all(),
+                            'videos' => ($p->relationLoaded('videos') ? $p->videos : collect())->map(function ($v) {
+                                $uploadable = (int) $v->video_provider === 20
+                                    && (bool) $v->getFirstMedia('product_video');
+
+                                return [
+                                    'id' => $v->id,
+                                    'video_provider' => $v->video_provider,
+                                    'link' => $v->link,
+                                    'thumbnail' => $v->thumbnail_url ?: null,
+                                    'uploadable' => $uploadable,
+                                ];
+                            })->values()->all(),
                         ])->values()->all(),
                         'last_error' => $a->last_error,
                         'last_synced_at' => optional($a->last_synced_at)->toDateTimeString(),
@@ -142,6 +154,20 @@ class MarketingCampaignResource extends JsonResource
                 }
             }
             $targeting['creative_media_ids'] = $clean === [] ? new \stdClass() : $clean;
+        }
+
+        if (isset($targeting['creative_video_ids']) && is_array($targeting['creative_video_ids'])) {
+            $cleanVideos = [];
+            foreach ($targeting['creative_video_ids'] as $productId => $ids) {
+                if (! is_array($ids)) {
+                    continue;
+                }
+                $nums = array_values(array_unique(array_filter(array_map('intval', $ids))));
+                if ($nums !== []) {
+                    $cleanVideos[(string) $productId] = $nums;
+                }
+            }
+            $targeting['creative_video_ids'] = $cleanVideos === [] ? new \stdClass() : $cleanVideos;
         }
 
         return $targeting;
