@@ -451,6 +451,7 @@
                                             · Budget {{ formatMoney(a.daily_budget) }}/day
                                             · Margin {{ formatMoney(a.margin) }}
                                             · Max CPA {{ formatMoney(a.max_cpa) }}
+                                            · {{ placementSummary(a) }}
                                         </p>
                                     </div>
                                     <div class="ch-plan-card__actions">
@@ -518,6 +519,38 @@
                                         <div class="ch-field">
                                             <label>Country</label>
                                             <input v-model="plannerEditForm.country" maxlength="2" />
+                                        </div>
+                                        <div class="ch-field ch-field--full">
+                                            <label>Placements</label>
+                                            <label class="ch-placement-auto">
+                                                <input
+                                                    type="checkbox"
+                                                    :checked="plannerEditForm.placement_automatic"
+                                                    @change="setPlacementAutomatic($event.target.checked)"
+                                                />
+                                                Automatic (Advantage+ — Meta chooses)
+                                            </label>
+                                            <div
+                                                class="ch-placement-grid"
+                                                :class="{ 'is-disabled': plannerEditForm.placement_automatic }"
+                                            >
+                                                <label
+                                                    v-for="opt in placementOptions"
+                                                    :key="opt.key"
+                                                    class="ch-placement-chip"
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        :value="opt.key"
+                                                        v-model="plannerEditForm.placements"
+                                                        :disabled="plannerEditForm.placement_automatic"
+                                                    />
+                                                    <span>{{ opt.label }}</span>
+                                                </label>
+                                            </div>
+                                            <p class="ch-panel__hint">
+                                                Manual picks are sent to Meta on push. Automatic leaves placement to Advantage+.
+                                            </p>
                                         </div>
                                     </div>
                                     <p class="ch-panel__hint">{{ a.budget_reason || a.targeting?.auto_note || '' }}</p>
@@ -1321,6 +1354,41 @@ const emptyForm = () => ({
     product_ids: [],
 });
 
+const DEFAULT_PLACEMENTS = [
+    'facebook_feed',
+    'facebook_story',
+    'facebook_reels',
+    'instagram_feed',
+    'instagram_story',
+    'instagram_reels',
+];
+
+const PLACEMENT_OPTIONS = [
+    { key: 'facebook_feed', label: 'Facebook Feed' },
+    { key: 'facebook_story', label: 'Facebook Stories' },
+    { key: 'facebook_reels', label: 'Facebook Reels' },
+    { key: 'instagram_feed', label: 'Instagram Feed' },
+    { key: 'instagram_story', label: 'Instagram Stories' },
+    { key: 'instagram_reels', label: 'Instagram Reels' },
+    { key: 'instagram_explore', label: 'Instagram Explore' },
+    { key: 'messenger', label: 'Messenger' },
+    { key: 'audience_network', label: 'Audience Network' },
+    { key: 'whatsapp', label: 'WhatsApp' },
+];
+
+const PLACEMENT_SHORT = {
+    facebook_feed: 'FB Feed',
+    facebook_story: 'FB Stories',
+    facebook_reels: 'FB Reels',
+    instagram_feed: 'IG Feed',
+    instagram_story: 'IG Stories',
+    instagram_reels: 'IG Reels',
+    instagram_explore: 'IG Explore',
+    messenger: 'Messenger',
+    audience_network: 'Audience Network',
+    whatsapp: 'WhatsApp',
+};
+
 export default {
     name: 'CampaignHubComponent',
     components: { LoadingComponent },
@@ -1370,7 +1438,10 @@ export default {
                 age_max: 65,
                 gender: 'all',
                 country: 'PK',
+                placement_automatic: false,
+                placements: [...DEFAULT_PLACEMENTS],
             },
+            placementOptions: PLACEMENT_OPTIONS,
             pushProgress: {
                 open: false,
                 phase: 'idle',
@@ -2774,6 +2845,24 @@ export default {
                 this.loading.isActive = false;
             }
         },
+        placementSummary(a) {
+            const raw = Array.isArray(a?.targeting?.placements) && a.targeting.placements.length
+                ? a.targeting.placements
+                : DEFAULT_PLACEMENTS;
+            if (raw.includes('automatic')) {
+                return 'Placements: Automatic';
+            }
+            const labels = raw.map((k) => PLACEMENT_SHORT[k] || k);
+            return `Placements: ${labels.join(', ')}`;
+        },
+        setPlacementAutomatic(on) {
+            this.plannerEditForm.placement_automatic = !!on;
+            if (on) {
+                this.plannerEditForm.placements = [...DEFAULT_PLACEMENTS];
+            } else if (!this.plannerEditForm.placements?.length) {
+                this.plannerEditForm.placements = [...DEFAULT_PLACEMENTS];
+            }
+        },
         togglePlannerEdit(a) {
             if (this.plannerEditId === a.id) {
                 this.plannerEditId = null;
@@ -2781,6 +2870,8 @@ export default {
             }
             const t = a.targeting || {};
             const genders = t.genders || [];
+            const raw = Array.isArray(t.placements) ? t.placements : [...DEFAULT_PLACEMENTS];
+            const automatic = raw.includes('automatic');
             this.plannerEditForm = {
                 name: a.name || '',
                 daily_budget: Math.max(300, Number(a.daily_budget) || 300),
@@ -2788,6 +2879,10 @@ export default {
                 age_max: Number(t.preferred_age_max || t.age_max) || 65,
                 gender: genders[0] ? String(genders[0]) : 'all',
                 country: t.geo_locations?.countries?.[0] || 'PK',
+                placement_automatic: automatic,
+                placements: automatic
+                    ? [...DEFAULT_PLACEMENTS]
+                    : raw.filter((k) => k !== 'automatic'),
             };
             this.plannerEditId = a.id;
         },
@@ -2889,6 +2984,16 @@ export default {
         },
         async savePlannerEdit(a) {
             const preferredMax = Math.min(65, Math.max(this.plannerEditForm.age_min || 18, this.plannerEditForm.age_max || 65));
+            let placements;
+            if (this.plannerEditForm.placement_automatic) {
+                placements = ['automatic'];
+            } else {
+                placements = (this.plannerEditForm.placements || []).filter((k) => k && k !== 'automatic');
+                if (!placements.length) {
+                    alertService.error('Pick at least one placement, or use Automatic.');
+                    return;
+                }
+            }
             const targeting = {
                 ...(a.targeting || {}),
                 geo_locations: { countries: [(this.plannerEditForm.country || 'PK').toUpperCase()] },
@@ -2896,6 +3001,7 @@ export default {
                 age_max: 65,
                 preferred_age_max: preferredMax,
                 targeting_automation: { advantage_audience: 1 },
+                placements,
                 creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
             };
             if (this.plannerEditForm.gender !== 'all') {
@@ -3679,6 +3785,50 @@ export default {
     margin-top: 0.75rem;
     padding-top: 0.75rem;
     border-top: 1px dashed var(--ch-line);
+}
+.ch-placement-auto {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.35rem 0 0.55rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #334155;
+    cursor: pointer;
+}
+.ch-placement-auto input {
+    margin: 0;
+}
+.ch-placement-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+.ch-placement-grid.is-disabled {
+    opacity: 0.45;
+    pointer-events: none;
+}
+.ch-placement-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 0.55rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 0.72rem;
+    color: #334155;
+    cursor: pointer;
+    user-select: none;
+}
+.ch-placement-chip:has(input:checked) {
+    border-color: #2563eb;
+    background: #eff6ff;
+    color: #1e40af;
+    font-weight: 700;
+}
+.ch-placement-chip input {
+    margin: 0;
 }
 .ch-plan-products {
     margin-top: 0.7rem;

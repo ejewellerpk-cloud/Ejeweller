@@ -466,7 +466,15 @@ class MarketingCampaignService
             'age_max' => 65,
             'preferred_age_max' => $preferredAgeMax,
             'targeting_automation' => ['advantage_audience' => 1],
-            'publisher_platforms' => ['facebook', 'instagram'],
+            // Default ecommerce placements (editable in planner).
+            'placements' => [
+                'facebook_feed',
+                'facebook_story',
+                'facebook_reels',
+                'instagram_feed',
+                'instagram_story',
+                'instagram_reels',
+            ],
             'auto_note' => 'Advantage+ audience — Meta requires max age 65; preferred lean '
                 . $ageMin . '–' . $preferredAgeMax . ' is stored as a suggestion only.',
         ];
@@ -475,6 +483,127 @@ class MarketingCampaignService
         }
 
         return $targeting;
+    }
+
+    /**
+     * Allowed placement keys for planner UI → Meta targeting mapping.
+     *
+     * @return list<string>
+     */
+    public function allowedPlacementKeys(): array
+    {
+        return [
+            'automatic',
+            'facebook_feed',
+            'facebook_story',
+            'facebook_reels',
+            'instagram_feed',
+            'instagram_story',
+            'instagram_reels',
+            'instagram_explore',
+            'messenger',
+            'audience_network',
+            'whatsapp',
+        ];
+    }
+
+    /**
+     * Map planner placement keys into Meta publisher/position targeting fields.
+     * Empty / automatic → omit fields so Meta uses Advantage+ automatic placements.
+     *
+     * @param  list<string>|mixed  $placements
+     * @return array<string, mixed>
+     */
+    public function mapPlacementsForMeta($placements): array
+    {
+        if (!is_array($placements) || $placements === []) {
+            return [];
+        }
+
+        $allowed = array_fill_keys($this->allowedPlacementKeys(), true);
+        $keys = [];
+        foreach ($placements as $key) {
+            $k = strtolower(trim((string) $key));
+            if ($k !== '' && isset($allowed[$k])) {
+                $keys[] = $k;
+            }
+        }
+        $keys = array_values(array_unique($keys));
+        if ($keys === [] || in_array('automatic', $keys, true)) {
+            return [];
+        }
+
+        $platforms = [];
+        $facebook = [];
+        $instagram = [];
+        $messenger = [];
+        $audience = [];
+
+        foreach ($keys as $key) {
+            switch ($key) {
+                case 'facebook_feed':
+                    $platforms['facebook'] = true;
+                    $facebook['feed'] = true;
+                    break;
+                case 'facebook_story':
+                    $platforms['facebook'] = true;
+                    $facebook['story'] = true;
+                    break;
+                case 'facebook_reels':
+                    $platforms['facebook'] = true;
+                    $facebook['facebook_reels'] = true;
+                    break;
+                case 'instagram_feed':
+                    $platforms['instagram'] = true;
+                    $instagram['stream'] = true;
+                    break;
+                case 'instagram_story':
+                    $platforms['instagram'] = true;
+                    $instagram['story'] = true;
+                    break;
+                case 'instagram_reels':
+                    $platforms['instagram'] = true;
+                    $instagram['reels'] = true;
+                    break;
+                case 'instagram_explore':
+                    $platforms['instagram'] = true;
+                    $instagram['explore'] = true;
+                    break;
+                case 'messenger':
+                    $platforms['messenger'] = true;
+                    $messenger['messenger_home'] = true;
+                    break;
+                case 'audience_network':
+                    $platforms['audience_network'] = true;
+                    $audience['classic'] = true;
+                    break;
+                case 'whatsapp':
+                    $platforms['whatsapp'] = true;
+                    break;
+            }
+        }
+
+        if ($platforms === []) {
+            return [];
+        }
+
+        $out = [
+            'publisher_platforms' => array_keys($platforms),
+        ];
+        if ($facebook !== []) {
+            $out['facebook_positions'] = array_keys($facebook);
+        }
+        if ($instagram !== []) {
+            $out['instagram_positions'] = array_keys($instagram);
+        }
+        if ($messenger !== []) {
+            $out['messenger_positions'] = array_keys($messenger);
+        }
+        if ($audience !== []) {
+            $out['audience_network_positions'] = array_keys($audience);
+        }
+
+        return $out;
     }
 
     public function updateAdsetPlan(MarketingCampaign $campaign, MarketingCampaignAdset $adset, array $data): array
@@ -2188,6 +2317,31 @@ class MarketingCampaignService
             $targeting['creative_media_ids'] = $clean;
         }
 
+        if (isset($targeting['placements'])) {
+            $allowed = array_fill_keys($this->allowedPlacementKeys(), true);
+            $placements = [];
+            foreach ((array) $targeting['placements'] as $key) {
+                $k = strtolower(trim((string) $key));
+                if ($k !== '' && isset($allowed[$k])) {
+                    $placements[] = $k;
+                }
+            }
+            $placements = array_values(array_unique($placements));
+            if (in_array('automatic', $placements, true)) {
+                $placements = ['automatic'];
+            }
+            $targeting['placements'] = $placements !== []
+                ? $placements
+                : [
+                    'facebook_feed',
+                    'facebook_story',
+                    'facebook_reels',
+                    'instagram_feed',
+                    'instagram_story',
+                    'instagram_reels',
+                ];
+        }
+
         return $targeting;
     }
 
@@ -2203,8 +2357,22 @@ class MarketingCampaignService
         if (!empty($targeting['genders']) && is_array($targeting['genders'])) {
             $out['genders'] = array_values(array_map('intval', $targeting['genders']));
         }
-        // Strip UI-only keys
-        unset($out['auto_note'], $out['publisher_platforms'], $out['preferred_age_max']);
+
+        $placements = $targeting['placements'] ?? [
+            'facebook_feed',
+            'facebook_story',
+            'facebook_reels',
+            'instagram_feed',
+            'instagram_story',
+            'instagram_reels',
+        ];
+        $placementFields = $this->mapPlacementsForMeta($placements);
+        foreach ($placementFields as $key => $value) {
+            $out[$key] = $value;
+        }
+
+        // Strip UI-only keys if any leaked in
+        unset($out['auto_note'], $out['preferred_age_max'], $out['placements'], $out['creative_media_ids']);
 
         return $out;
     }
