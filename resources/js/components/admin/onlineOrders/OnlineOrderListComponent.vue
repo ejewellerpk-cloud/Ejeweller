@@ -776,18 +776,22 @@ export default {
             }
         },
         runRowAction(fn) {
-            this.closeActionMenu();
-            if (typeof fn === 'function') {
-                fn();
+            // Run while menu is still open — actionMenuOrder is cleared by closeActionMenu().
+            try {
+                if (typeof fn === 'function') {
+                    fn();
+                }
+            } finally {
+                this.closeActionMenu();
             }
         },
         openTrackOrder(order) {
-            const ref = String(order?.order_serial_no || order?.postex_tracking_number || '').trim();
+            const ref = String(order?.postex_tracking_number || order?.order_serial_no || '').trim();
             if (!ref) {
                 alertService.error(this.$t('message.no_data_found') || 'Order reference not found');
                 return;
             }
-            const base = String(ENV.API_URL || window.location.origin || '').replace(/\/$/, '');
+            const base = String(window.location.origin || ENV.API_URL || '').replace(/\/$/, '');
             window.open(`${base}/track-order?order=${encodeURIComponent(ref)}`, '_blank', 'noopener,noreferrer');
         },
         search: function () {
