@@ -11,50 +11,15 @@ Whenever you finish work that touches frontend (Vue/React/JS/CSS), Analytics app
    - Shop storefront/admin: `d:\Data\Ecommerce\React Shoperz\shopperzz` → includes `public/build`
    - Analytics dashboard: `d:\Data\Ecommerce\React Shoperz\Analytics` → includes `dist`
 2. **Shopperzz only:** Do not wait for the user to say "push" — commit relevant changes (including build output) and `git push origin main` in the same turn (unless they explicitly say not to push).
-3. **Analytics — NEVER git commit/push** for deploy. After `npm run build`, only create/refresh the zip at:
+3. **Analytics — NEVER git commit/push** for deploy. After `npm run build`, only create/refresh:
    - `d:\Data\Ecommerce\React Shoperz\Analytics\dist\dist.zip`
-   - Zip the **contents of `dist/`** (`index.html`, `assets/` folder, `.htaccess`, icons) — **exclude** `dist.zip` itself.
-   - **Preserve folders as folders** inside the zip (`assets/` must remain a directory with files under `assets/...`). Do **not** flatten files to the zip root. Prefer forward-slash entry paths (`assets/file.js`).
-   - Do **not** use naive `Compress-Archive` of loose file lists that flattens structure. Use .NET `ZipFile` (or equivalent) that:
-     1. Creates a directory entry for each folder (e.g. `assets/`)
-     2. Adds each file with a relative path under that folder
-   - Overwrite the existing `dist.zip` each build.
-   - Example PowerShell (run after build):
-
-```powershell
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$dist = "d:\Data\Ecommerce\React Shoperz\Analytics\dist"
-$zipPath = Join-Path $dist "dist.zip"
-if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-$zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
-try {
-  Get-ChildItem -Path $dist -Recurse -Force |
-    Where-Object { $_.FullName -ne $zipPath -and $_.Name -ne "dist.zip" } |
-    ForEach-Object {
-      $rel = $_.FullName.Substring($dist.Length + 1).Replace("\", "/")
-      if ($_.PSIsContainer) {
-        if (-not $rel.EndsWith("/")) { $rel = "$rel/" }
-        $e = $zip.CreateEntry($rel)
-        # Unix dir 0755 — prevents 403 after extract on Linux/cPanel
-        $e.ExternalAttributes = ([Convert]::ToInt32("40755", 8) -shl 16)
-      } else {
-        $e = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-          $zip, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal)
-        # Unix file 0644
-        $e.ExternalAttributes = ([Convert]::ToInt32("100644", 8) -shl 16)
-      }
-    }
-} finally { $zip.Dispose() }
-```
-
-If the live site returns **403 on `/assets/*.js|css`**, fix server perms then re-upload this zip:
-
-```bash
-cd ~/analytics   # or your Analytics web root
-find . -type d -exec chmod 755 {} \;
-find . -type f -exec chmod 644 {} \;
-```
+   - Prefer: `powershell -File "d:\Data\Ecommerce\React Shoperz\Analytics\scripts\make-dist-zip.ps1"`
+   - Zip must match a **manual Windows zip**:
+     - Contents of `dist/` only (`index.html`, `assets/` folder, `.htaccess`, icons)
+     - **`assets/` stays a folder** (entries like `assets/index-….js`) — never flatten to zip root
+     - Exclude every `*.zip` (including `dist.zip`, `dist1.zip`, …)
+     - **Do NOT set custom Unix ExternalAttributes** — that caused **403 Forbidden** on cPanel for `/assets/*.js|css`. Manual zips work because they leave default attrs.
+     - Use staging dir + `tar -a -cf` (same as the script). Avoid .NET ZipFile permission hacking.
 4. PHP-only shopperzz backend changes still push; skip frontend build only when no JS/CSS/Vue/React files changed.
 5. **Always** end the response with the server deploy command(s) / what to upload.
 
@@ -66,8 +31,14 @@ cd public_html && git pull origin main && php artisan optimize:clear
 
 Default deploy after **Analytics** build (no git pull — upload zip):
 
-- Local file ready: `Analytics/dist/dist.zip`
-- On server: upload/extract that zip into the Analytics web root (overwrite previous `dist` assets).
+- Local file: `Analytics/dist/dist.zip`
+- Upload/extract into Analytics web root (overwrite). If 403 on assets after extract:
+
+```bash
+cd ~/analytics   # adjust path
+find . -type d -exec chmod 755 {} \;
+find . -type f -exec chmod 644 {} \;
+```
 
 If migrations or permission cache are also required for a shopperzz change, append them (e.g. `php artisan migrate --force`, `php artisan permission:cache-reset`).
 
