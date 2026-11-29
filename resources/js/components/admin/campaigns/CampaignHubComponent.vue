@@ -1072,6 +1072,214 @@
                 </div>
             </section>
 
+            <!-- FUNNEL: Ad → Landing → Cart → Abandon → Order -->
+            <section v-show="!workspaceOpen && activeTab === 'funnel'" class="ch-panel">
+                <div class="ch-panel__head">
+                    <div>
+                        <h2 class="ch-panel__title">Ad journey funnel</h2>
+                        <p class="ch-panel__hint">
+                            Track each tagged ad from landing → cart → abandon → order.
+                            Uses first-party analytics (UTM campaign / content). Visitor IDs are masked.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="ch-funnel-filters">
+                    <label class="ch-funnel-filters__field">
+                        <span>Campaign (utm)</span>
+                        <select v-model="funnelCampaignFilter" @change="loadFunnel">
+                            <option value="">All campaigns</option>
+                            <option
+                                v-for="opt in funnelCampaignOptions"
+                                :key="'fc-' + opt"
+                                :value="opt"
+                            >
+                                {{ opt }}
+                            </option>
+                        </select>
+                    </label>
+                    <label class="ch-funnel-filters__field">
+                        <span>Ad / content</span>
+                        <select v-model="funnelContentFilter" @change="loadFunnel">
+                            <option value="">All ads</option>
+                            <option
+                                v-for="opt in funnelContentOptions"
+                                :key="'fad-' + opt"
+                                :value="opt"
+                            >
+                                {{ opt }}
+                            </option>
+                        </select>
+                    </label>
+                    <label class="ch-funnel-filters__field">
+                        <span>Journey stage</span>
+                        <select v-model="funnelStageFilter">
+                            <option value="all">All stages</option>
+                            <option value="ordered">Ordered</option>
+                            <option value="abandoned">Abandoned</option>
+                            <option value="checkout">Checkout</option>
+                            <option value="carted">Cart</option>
+                            <option value="viewed">Viewed</option>
+                            <option value="landed">Landed only</option>
+                        </select>
+                    </label>
+                    <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="loadFunnel">
+                        <i class="fa-solid fa-rotate"></i>
+                        <span>Refresh</span>
+                    </button>
+                </div>
+
+                <div class="ch-kpi-grid">
+                    <div class="ch-kpi">
+                        <span class="ch-kpi__label">Landed</span>
+                        <strong class="ch-kpi__value">{{ funnel.kpis?.landed ?? 0 }}</strong>
+                    </div>
+                    <div class="ch-kpi">
+                        <span class="ch-kpi__label">Add to cart</span>
+                        <strong class="ch-kpi__value">{{ funnel.kpis?.carted ?? 0 }}</strong>
+                    </div>
+                    <div class="ch-kpi">
+                        <span class="ch-kpi__label">Abandoned</span>
+                        <strong class="ch-kpi__value">{{ funnel.kpis?.abandoned ?? 0 }}</strong>
+                    </div>
+                    <div class="ch-kpi">
+                        <span class="ch-kpi__label">Ordered</span>
+                        <strong class="ch-kpi__value">{{ funnel.kpis?.ordered ?? 0 }}</strong>
+                    </div>
+                    <div class="ch-kpi">
+                        <span class="ch-kpi__label">Land → Order</span>
+                        <strong class="ch-kpi__value">{{ (funnel.kpis?.conv_land_to_order ?? 0) }}%</strong>
+                    </div>
+                    <div class="ch-kpi">
+                        <span class="ch-kpi__label">Revenue</span>
+                        <strong class="ch-kpi__value">{{ formatMoney(funnel.kpis?.revenue) }}</strong>
+                    </div>
+                </div>
+
+                <div class="ch-funnel-steps" v-if="(funnel.steps || []).length">
+                    <div
+                        v-for="step in funnel.steps"
+                        :key="'fstep-' + step.key"
+                        class="ch-funnel-step"
+                        :class="'is-' + step.key"
+                    >
+                        <span class="ch-funnel-step__label">{{ step.label }}</span>
+                        <strong class="ch-funnel-step__count">{{ step.count }}</strong>
+                        <div class="ch-funnel-step__bar" aria-hidden="true">
+                            <span :style="{ width: Math.max(4, Math.min(100, step.pct_of_landed || 0)) + '%' }"></span>
+                        </div>
+                        <span class="ch-funnel-step__pct">{{ step.pct_of_landed || 0 }}% of landed</span>
+                    </div>
+                </div>
+
+                <p v-if="funnel.message" class="ch-panel__hint" style="margin-top:0.75rem">{{ funnel.message }}</p>
+
+                <div class="ch-split" style="margin-top:1rem">
+                    <div class="ch-block">
+                        <h2 class="ch-panel__title">By ad / creative</h2>
+                        <p class="ch-panel__hint">Grouped by UTM campaign + content (ad tag).</p>
+                        <div class="ch-table-wrap">
+                            <table class="ch-table">
+                                <thead>
+                                    <tr>
+                                        <th>Ad</th>
+                                        <th class="text-right">Land</th>
+                                        <th class="text-right hidden sm:table-cell">Cart</th>
+                                        <th class="text-right">Abandon</th>
+                                        <th class="text-right">Order</th>
+                                        <th class="text-right hidden md:table-cell">Conv</th>
+                                        <th class="text-right hidden lg:table-cell">Revenue</th>
+                                    </tr>
+                                </thead>
+                                <tbody v-if="(funnel.ads || []).length">
+                                    <tr
+                                        v-for="(row, i) in funnel.ads"
+                                        :key="'fadrow-' + i"
+                                        class="ch-funnel-ad-row"
+                                        @click="filterFunnelToAd(row)"
+                                        :title="'Filter journeys to ' + row.ad_label"
+                                    >
+                                        <td>
+                                            <div class="ch-funnel-ad-name">{{ row.ad_label }}</div>
+                                            <div class="ch-funnel-ad-meta">
+                                                {{ row.source }} · {{ row.campaign }}
+                                            </div>
+                                        </td>
+                                        <td class="text-right tabular-nums">{{ row.landed }}</td>
+                                        <td class="text-right tabular-nums hidden sm:table-cell">{{ row.carted }}</td>
+                                        <td class="text-right tabular-nums">{{ row.abandoned }}</td>
+                                        <td class="text-right tabular-nums font-semibold">{{ row.ordered }}</td>
+                                        <td class="text-right tabular-nums hidden md:table-cell">{{ row.conv_land_to_order }}%</td>
+                                        <td class="text-right tabular-nums hidden lg:table-cell">{{ formatMoney(row.revenue) }}</td>
+                                    </tr>
+                                </tbody>
+                                <tbody v-else>
+                                    <tr>
+                                        <td colspan="7" class="ch-empty-cell">
+                                            No ad-tagged sessions yet. Ensure ads use campaign UTM links.
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="ch-block">
+                        <h2 class="ch-panel__title">Recent visitor journeys</h2>
+                        <p class="ch-panel__hint">
+                            Path per session · IDs masked for privacy
+                            <template v-if="funnelStageFilter !== 'all'"> · stage: {{ funnelStageFilter }}</template>
+                        </p>
+                        <div class="ch-table-wrap">
+                            <table class="ch-table">
+                                <thead>
+                                    <tr>
+                                        <th>Visitor</th>
+                                        <th class="hidden sm:table-cell">Ad</th>
+                                        <th>Path</th>
+                                        <th>Stage</th>
+                                        <th class="text-right hidden md:table-cell">When</th>
+                                    </tr>
+                                </thead>
+                                <tbody v-if="filteredFunnelJourneys.length">
+                                    <tr v-for="(j, i) in filteredFunnelJourneys" :key="'fj-' + i">
+                                        <td>
+                                            <code class="ch-funnel-id">{{ j.visitor }}</code>
+                                            <div class="ch-funnel-ad-meta truncate max-w-[10rem]">{{ j.landing_path }}</div>
+                                        </td>
+                                        <td class="hidden sm:table-cell">
+                                            <div class="ch-funnel-ad-name truncate max-w-[12rem]">{{ j.ad_label }}</div>
+                                        </td>
+                                        <td>
+                                            <div class="ch-funnel-path" aria-label="Journey path">
+                                                <span :class="{ on: j.path?.landed }" title="Landed">L</span>
+                                                <span :class="{ on: j.path?.viewed }" title="Viewed">V</span>
+                                                <span :class="{ on: j.path?.carted }" title="Cart">C</span>
+                                                <span :class="{ on: j.path?.checkout }" title="Checkout">K</span>
+                                                <span :class="{ on: j.path?.abandoned && !j.path?.ordered }" title="Abandoned">A</span>
+                                                <span :class="{ on: j.path?.ordered }" title="Ordered">O</span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <span class="ch-funnel-stage" :class="'is-' + j.stage">{{ j.stage_label }}</span>
+                                            <span v-if="j.revenue" class="ch-funnel-ad-meta">{{ formatMoney(j.revenue) }}</span>
+                                        </td>
+                                        <td class="text-right text-xs text-[var(--ch-muted)] hidden md:table-cell">
+                                            {{ j.started_at || '—' }}
+                                        </td>
+                                    </tr>
+                                </tbody>
+                                <tbody v-else>
+                                    <tr>
+                                        <td colspan="5" class="ch-empty-cell">No journeys match this filter.</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- RECOVERY -->
             <section v-show="!workspaceOpen && activeTab === 'recovery'" class="ch-panel">
                 <div class="ch-kpi-grid">
@@ -1560,6 +1768,7 @@ export default {
             tabs: [
                 { id: 'campaigns', label: 'Campaigns', icon: 'lab lab-line-promotion' },
                 { id: 'performance', label: 'Performance', icon: 'fa-solid fa-chart-line' },
+                { id: 'funnel', label: 'Funnel', icon: 'fa-solid fa-filter' },
                 { id: 'recovery', label: 'Recovery', icon: 'lab lab-line-refresh' },
                 { id: 'audiences', label: 'Audiences', icon: 'fa-solid fa-users' },
                 { id: 'catalog', label: 'Catalog', icon: 'lab lab-line-box' },
@@ -1569,6 +1778,17 @@ export default {
             campaigns: [],
             performance: { campaigns: [], totals: {} },
             attribution: { channels: [], totals: {} },
+            funnel: {
+                kpis: {},
+                steps: [],
+                ads: [],
+                journeys: [],
+                message: null,
+                filters: { campaign: null, content: null },
+            },
+            funnelCampaignFilter: '',
+            funnelContentFilter: '',
+            funnelStageFilter: 'all',
             recovery: { kpis: {}, queue: {}, recent_abandons: [] },
             audience: {},
             audienceSegment: 'all',
@@ -1738,6 +1958,28 @@ export default {
         plannerPushed() {
             return this.plannerAdsets.filter((a) => !!a.external_adset_id);
         },
+        funnelCampaignOptions() {
+            const set = new Set();
+            (this.funnel.ads || []).forEach((r) => {
+                if (r.campaign && r.campaign !== '(none)') set.add(r.campaign);
+            });
+            (this.campaigns || []).forEach((c) => {
+                if (c.utm_campaign) set.add(c.utm_campaign);
+            });
+            return [...set].sort();
+        },
+        funnelContentOptions() {
+            const set = new Set();
+            (this.funnel.ads || []).forEach((r) => {
+                if (r.content) set.add(r.content);
+            });
+            return [...set].sort();
+        },
+        filteredFunnelJourneys() {
+            const rows = this.funnel.journeys || [];
+            if (this.funnelStageFilter === 'all') return rows;
+            return rows.filter((j) => j.stage === this.funnelStageFilter);
+        },
         performanceKpis() {
             const t = this.performance.totals || {};
             return [
@@ -1783,6 +2025,7 @@ export default {
                 this.syncMetaLive(true);
             }
             if (this.activeTab === 'performance') this.loadPerformance();
+            if (this.activeTab === 'funnel') this.loadFunnel();
             if (this.activeTab === 'recovery') this.loadRecovery();
             if (this.activeTab === 'audiences') this.loadAudiences();
             if (this.activeTab === 'catalog') {
@@ -2243,6 +2486,37 @@ export default {
             } finally {
                 this.loading.isActive = false;
             }
+        },
+        async loadFunnel() {
+            this.loading.isActive = true;
+            try {
+                const params = {
+                    from: this.from,
+                    to: this.to,
+                    limit: 50,
+                };
+                if (this.funnelCampaignFilter) params.campaign = this.funnelCampaignFilter;
+                if (this.funnelContentFilter) params.content = this.funnelContentFilter;
+                const res = await axios.get('admin/campaigns/funnel', { params });
+                this.funnel = res.data?.data || {
+                    kpis: {},
+                    steps: [],
+                    ads: [],
+                    journeys: [],
+                    message: null,
+                };
+            } catch (e) {
+                alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        filterFunnelToAd(row) {
+            if (!row) return;
+            this.funnelCampaignFilter = row.campaign && row.campaign !== '(none)' ? row.campaign : '';
+            this.funnelContentFilter = row.content || '';
+            this.funnelStageFilter = 'all';
+            this.loadFunnel();
         },
         async loadRecovery() {
             this.loading.isActive = true;
@@ -5004,6 +5278,145 @@ export default {
 .ch-block { min-width: 0; }
 .ch-block + .ch-block { margin-top: 0.25rem; }
 .ch-block .ch-panel__title { margin-bottom: 0.75rem; }
+
+.ch-funnel-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem 0.85rem;
+    align-items: flex-end;
+    margin: 0.85rem 0 1rem;
+}
+.ch-funnel-filters__field {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 9.5rem;
+}
+.ch-funnel-filters__field > span {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #64748b;
+}
+.ch-funnel-filters__field select {
+    border: 1px solid var(--ch-line);
+    border-radius: 8px;
+    padding: 0.4rem 0.55rem;
+    font-size: 0.8rem;
+    background: #fff;
+    min-width: 10rem;
+}
+.ch-funnel-steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+    margin-top: 0.35rem;
+}
+@media (min-width: 768px) {
+    .ch-funnel-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1100px) {
+    .ch-funnel-steps { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+.ch-funnel-step {
+    border: 1px solid var(--ch-line);
+    border-radius: 12px;
+    padding: 0.65rem 0.7rem;
+    background: #fff;
+    display: grid;
+    gap: 0.28rem;
+}
+.ch-funnel-step__label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.ch-funnel-step__count {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1.1;
+}
+.ch-funnel-step__bar {
+    height: 6px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+}
+.ch-funnel-step__bar > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: #0866ff;
+}
+.ch-funnel-step.is-abandoned .ch-funnel-step__bar > span { background: #ea580c; }
+.ch-funnel-step.is-ordered .ch-funnel-step__bar > span { background: #16a34a; }
+.ch-funnel-step__pct {
+    font-size: 0.68rem;
+    color: #64748b;
+}
+.ch-funnel-ad-row {
+    cursor: pointer;
+}
+.ch-funnel-ad-row:hover {
+    background: #f8fafc;
+}
+.ch-funnel-ad-name {
+    font-weight: 700;
+    color: #0f172a;
+    font-size: 0.82rem;
+}
+.ch-funnel-ad-meta {
+    font-size: 0.7rem;
+    color: #64748b;
+    margin-top: 0.1rem;
+}
+.ch-funnel-id {
+    font-size: 0.72rem;
+    background: #f1f5f9;
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+}
+.ch-funnel-path {
+    display: inline-flex;
+    gap: 0.2rem;
+}
+.ch-funnel-path > span {
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    font-size: 0.58rem;
+    font-weight: 800;
+    background: #e2e8f0;
+    color: #94a3b8;
+}
+.ch-funnel-path > span.on {
+    background: #0866ff;
+    color: #fff;
+}
+.ch-funnel-path > span.on[title="Abandoned"] {
+    background: #ea580c;
+}
+.ch-funnel-path > span.on[title="Ordered"] {
+    background: #16a34a;
+}
+.ch-funnel-stage {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 750;
+    padding: 0.15rem 0.45rem;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #334155;
+}
+.ch-funnel-stage.is-ordered { background: #dcfce7; color: #166534; }
+.ch-funnel-stage.is-abandoned { background: #ffedd5; color: #9a3412; }
+.ch-funnel-stage.is-checkout,
+.ch-funnel-stage.is-carted { background: #dbeafe; color: #1e40af; }
 
 .ch-toolbar {
     display: flex;

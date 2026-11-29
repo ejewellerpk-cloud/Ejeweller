@@ -681,4 +681,68 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             return response(['status' => false, 'message' => $e->getMessage()], 422);
         }
     }
+
+    /**
+     * Ad → Landing → Cart → Abandon → Order funnel (per campaign / creative).
+     */
+    public function funnel(Request $request)
+    {
+        try {
+            $data = $request->validate([
+                'from' => ['nullable', 'date'],
+                'to' => ['nullable', 'date', 'after_or_equal:from'],
+                'campaign' => ['nullable', 'string', 'max:120'],
+                'content' => ['nullable', 'string', 'max:120'],
+                'limit' => ['nullable', 'integer', 'min:10', 'max:100'],
+            ]);
+
+            $growth = app(\App\Analytics\Enterprise\Services\EnterpriseGrowthService::class);
+            $siteId = \App\Analytics\Models\AnalyticsSite::query()
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->value('id');
+
+            $from = $data['from'] ?? now()->subDays(29)->toDateString();
+            $to = $data['to'] ?? now()->toDateString();
+
+            if (! $siteId) {
+                return response([
+                    'status' => true,
+                    'data' => [
+                        'from' => $from,
+                        'to' => $to,
+                        'kpis' => [
+                            'landed' => 0,
+                            'viewed' => 0,
+                            'carted' => 0,
+                            'checkout' => 0,
+                            'abandoned' => 0,
+                            'ordered' => 0,
+                            'revenue' => 0,
+                            'conv_land_to_order' => 0,
+                            'abandon_rate' => 0,
+                        ],
+                        'steps' => [],
+                        'ads' => [],
+                        'journeys' => [],
+                        'message' => 'No active analytics site configured.',
+                    ],
+                ]);
+            }
+
+            return response([
+                'status' => true,
+                'data' => $growth->adFunnelReport(
+                    (int) $siteId,
+                    $from,
+                    $to,
+                    $data['campaign'] ?? null,
+                    $data['content'] ?? null,
+                    (int) ($data['limit'] ?? 40)
+                ),
+            ]);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
 }

@@ -654,6 +654,452 @@ class EnterpriseGrowthService
             ->count();
     }
 
+    /**
+     * Ad → Landing → Cart → Abandon → Order funnel (campaign / ad content level).
+     *
+     * Uses first-party analytics_sessions + analytics_events. utm_content maps to "ad"
+     * when Meta ads are tagged. No raw emails / phones in the payload.
+     *
+     * @return array<string, mixed>
+     */
+    public function adFunnelReport(
+        int $siteId,
+        string $from,
+        string $to,
+        ?string $campaignFilter = null,
+        ?string $contentFilter = null,
+        int $journeyLimit = 40
+    ): array {
+        if (! AnalyticsSchema::hasTable('analytics_sessions') || ! AnalyticsSchema::hasTable('analytics_events')) {
+            return [
+                'from' => $from,
+                'to' => $to,
+                'kpis' => $this->emptyAdFunnelKpis(),
+                'steps' => $this->emptyAdFunnelSteps(),
+                'ads' => [],
+                'journeys' => [],
+                'message' => 'Analytics tables are not installed yet.',
+            ];
+        }
+
+        $tz = config('app.timezone', 'UTC');
+        try {
+            $fromAt = Carbon::parse($from, $tz)->startOfDay();
+            $toAt = Carbon::parse($to, $tz)->endOfDay();
+        } catch (\Throwable) {
+            $fromAt = now($tz)->subDays(29)->startOfDay();
+            $toAt = now($tz)->endOfDay();
+            $from = $fromAt->toDateString();
+            $to = $toAt->toDateString();
+        }
+
+        if ($fromAt->gt($toAt)) {
+            [$fromAt, $toAt] = [$toAt->copy()->startOfDay(), $fromAt->copy()->endOfDay()];
+            $from = $fromAt->toDateString();
+            $to = $toAt->toDateString();
+        }
+
+        // Hard cap date window to limit expensive scans.
+        if ($fromAt->diffInDays($toAt) > 90) {
+            $fromAt = $toAt->copy()->subDays(90)->startOfDay();
+            $from = $fromAt->toDateString();
+        }
+
+        $campaignFilter = $this->sanitizeUtmToken($campaignFilter);
+        $contentFilter = $this->sanitizeUtmToken($contentFilter);
+        $journeyLimit = max(10, min(100, $journeyLimit));
+
+        $viewEvents = ['product_viewed', 'ViewContent', 'page_view', 'PageView'];
+        $cartEvents = ['add_to_cart', 'AddToCart'];
+        $checkoutEvents = ['checkout_started', 'InitiateCheckout'];
+        $abandonEvents = ['checkout_abandoned', 'cart_abandoned'];
+        $orderEvents = ['order_placed', 'order_confirmed', 'Purchase'];
+
+        $sessionQuery = DB::table('analytics_sessions as s')
+            ->where('s.site_id', $siteId)
+            ->whereBetween('s.started_at', [$fromAt, $toAt]);
+
+        if ($campaignFilter !== null) {
+            $sessionQuery->where('s.campaign', $campaignFilter);
+        }
+        if ($contentFilter !== null) {
+            $sessionQuery->where('s.content', $contentFilter);
+        }
+
+        // Prefer paid / tagged traffic for the ad funnel; still include filtered campaign if set.
+        if ($campaignFilter === null && $contentFilter === null) {
+            $sessionQuery->where(function ($q) {
+                $q->where(function ($q2) {
+                    $q2->whereNotNull('s.campaign')->where('s.campaign', '!=', '');
+                })->orWhere(function ($q2) {
+                    $q2->whereNotNull('s.content')->where('s.content', '!=', '');
+                })->orWhereIn('s.source', ['facebook', 'instagram', 'meta', 'fb', 'ig']);
+            });
+        }
+
+        $ads = (clone $sessionQuery)
+            ->leftJoin('analytics_events as e', function ($join) use ($siteId) {
+                $join->on('e.session_id', '=', 's.id')
+                    ->where('e.site_id', '=', $siteId);
+            })
+            ->groupBy(
+                DB::raw("COALESCE(NULLIF(s.source, ''), '(direct)')"),
+                DB::raw("COALESCE(NULLIF(s.medium, ''), '(none)')"),
+                DB::raw("COALESCE(NULLIF(s.campaign, ''), '(none)')"),
+                DB::raw("COALESCE(NULLIF(s.content, ''), '(default ad)')")
+            )
+            ->selectRaw("
+                COALESCE(NULLIF(s.source, ''), '(direct)') as source,
+                COALESCE(NULLIF(s.medium, ''), '(none)') as medium,
+                COALESCE(NULLIF(s.campaign, ''), '(none)') as campaign,
+                COALESCE(NULLIF(s.content, ''), '(default ad)') as content,
+                COUNT(DISTINCT s.id) as landed,
+                COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($viewEvents).") THEN s.id END) as viewed,
+                COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($cartEvents).") THEN s.id END) as carted,
+                COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($checkoutEvents).") THEN s.id END) as checkout,
+                COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($abandonEvents).") THEN s.id END) as abandoned_explicit,
+                COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($orderEvents).") THEN s.id END) as ordered,
+                COALESCE(SUM(CASE WHEN e.event_name IN (".$this->sqlInList($orderEvents).") THEN COALESCE(e.revenue, 0) ELSE 0 END), 0) as revenue
+            ")
+            ->orderByDesc('landed')
+            ->limit(100)
+            ->get();
+
+        $campaignNames = [];
+        if (AnalyticsSchema::hasTable('marketing_campaigns') && $ads->isNotEmpty()) {
+            $slugs = $ads->pluck('campaign')->filter(fn ($c) => $c && $c !== '(none)')->unique()->values()->all();
+            if ($slugs !== []) {
+                $campaignNames = DB::table('marketing_campaigns')
+                    ->whereIn('utm_campaign', $slugs)
+                    ->pluck('name', 'utm_campaign')
+                    ->all();
+            }
+        }
+
+        $adRows = $ads->map(function ($row) use ($campaignNames) {
+            $landed = (int) $row->landed;
+            $viewed = (int) $row->viewed;
+            $carted = (int) $row->carted;
+            $checkout = (int) $row->checkout;
+            $ordered = (int) $row->ordered;
+            $abandonedExplicit = (int) $row->abandoned_explicit;
+            // Soft abandon: reached cart/checkout but never ordered (covers sparse abandon events).
+            $abandonedInferred = max(0, max($carted, $checkout) - $ordered);
+            $abandoned = max($abandonedExplicit, $abandonedInferred);
+
+            return [
+                'source' => (string) $row->source,
+                'medium' => (string) $row->medium,
+                'campaign' => (string) $row->campaign,
+                'campaign_name' => $campaignNames[$row->campaign] ?? null,
+                'content' => (string) $row->content,
+                'ad_label' => $this->adFunnelLabel($row->campaign, $row->content, $campaignNames[$row->campaign] ?? null),
+                'landed' => $landed,
+                'viewed' => $viewed,
+                'carted' => $carted,
+                'checkout' => $checkout,
+                'abandoned' => $abandoned,
+                'ordered' => $ordered,
+                'revenue' => round((float) $row->revenue, 2),
+                'conv_land_to_order' => $landed > 0 ? round(($ordered / $landed) * 100, 1) : 0.0,
+                'conv_cart_to_order' => $carted > 0 ? round(($ordered / $carted) * 100, 1) : 0.0,
+                'abandon_rate' => max($carted, $checkout) > 0
+                    ? round(($abandoned / max(1, max($carted, $checkout))) * 100, 1)
+                    : 0.0,
+            ];
+        })->values()->all();
+
+        $totals = [
+            'landed' => array_sum(array_column($adRows, 'landed')),
+            'viewed' => array_sum(array_column($adRows, 'viewed')),
+            'carted' => array_sum(array_column($adRows, 'carted')),
+            'checkout' => array_sum(array_column($adRows, 'checkout')),
+            'abandoned' => array_sum(array_column($adRows, 'abandoned')),
+            'ordered' => array_sum(array_column($adRows, 'ordered')),
+            'revenue' => round(array_sum(array_column($adRows, 'revenue')), 2),
+        ];
+        $totals['conv_land_to_order'] = $totals['landed'] > 0
+            ? round(($totals['ordered'] / $totals['landed']) * 100, 1)
+            : 0.0;
+        $totals['abandon_rate'] = max($totals['carted'], $totals['checkout']) > 0
+            ? round(($totals['abandoned'] / max(1, max($totals['carted'], $totals['checkout']))) * 100, 1)
+            : 0.0;
+
+        $steps = [
+            ['key' => 'landed', 'label' => 'Ad → Landing', 'count' => $totals['landed']],
+            ['key' => 'viewed', 'label' => 'Product view', 'count' => $totals['viewed']],
+            ['key' => 'carted', 'label' => 'Add to cart', 'count' => $totals['carted']],
+            ['key' => 'checkout', 'label' => 'Checkout', 'count' => $totals['checkout']],
+            ['key' => 'abandoned', 'label' => 'Abandoned', 'count' => $totals['abandoned']],
+            ['key' => 'ordered', 'label' => 'Ordered', 'count' => $totals['ordered']],
+        ];
+        $base = max(1, $totals['landed']);
+        foreach ($steps as &$step) {
+            $step['pct_of_landed'] = round(($step['count'] / $base) * 100, 1);
+        }
+        unset($step);
+
+        $journeys = AnalyticsSchema::hasTable('analytics_visitors')
+            ? $this->adFunnelJourneys(
+                $siteId,
+                $fromAt,
+                $toAt,
+                $campaignFilter,
+                $contentFilter,
+                $journeyLimit,
+                $viewEvents,
+                $cartEvents,
+                $checkoutEvents,
+                $abandonEvents,
+                $orderEvents,
+                $campaignNames
+            )
+            : [];
+
+        return [
+            'from' => $from,
+            'to' => $to,
+            'filters' => [
+                'campaign' => $campaignFilter,
+                'content' => $contentFilter,
+            ],
+            'kpis' => $totals,
+            'steps' => $steps,
+            'ads' => $adRows,
+            'journeys' => $journeys,
+            'message' => $adRows === []
+                ? 'No ad-attributed sessions in this range. Push ads with UTM campaign/content tags, then revisit.'
+                : null,
+        ];
+    }
+
+    /**
+     * @param  list<string>  $viewEvents
+     * @param  list<string>  $cartEvents
+     * @param  list<string>  $checkoutEvents
+     * @param  list<string>  $abandonEvents
+     * @param  list<string>  $orderEvents
+     * @param  array<string, string>  $campaignNames
+     * @return list<array<string, mixed>>
+     */
+    private function adFunnelJourneys(
+        int $siteId,
+        Carbon $fromAt,
+        Carbon $toAt,
+        ?string $campaignFilter,
+        ?string $contentFilter,
+        int $limit,
+        array $viewEvents,
+        array $cartEvents,
+        array $checkoutEvents,
+        array $abandonEvents,
+        array $orderEvents,
+        array $campaignNames
+    ): array {
+        $q = DB::table('analytics_sessions as s')
+            ->leftJoin('analytics_visitors as v', 'v.id', '=', 's.visitor_id')
+            ->leftJoin('analytics_events as e', function ($join) use ($siteId) {
+                $join->on('e.session_id', '=', 's.id')
+                    ->where('e.site_id', '=', $siteId);
+            })
+            ->where('s.site_id', $siteId)
+            ->whereBetween('s.started_at', [$fromAt, $toAt]);
+
+        if ($campaignFilter !== null) {
+            $q->where('s.campaign', $campaignFilter);
+        }
+        if ($contentFilter !== null) {
+            $q->where('s.content', $contentFilter);
+        }
+        if ($campaignFilter === null && $contentFilter === null) {
+            $q->where(function ($inner) {
+                $inner->where(function ($q2) {
+                    $q2->whereNotNull('s.campaign')->where('s.campaign', '!=', '');
+                })->orWhere(function ($q2) {
+                    $q2->whereNotNull('s.content')->where('s.content', '!=', '');
+                })->orWhereIn('s.source', ['facebook', 'instagram', 'meta', 'fb', 'ig']);
+            });
+        }
+
+        $rows = $q->groupBy('s.id', 's.session_uuid', 's.landing_page', 's.source', 's.medium', 's.campaign', 's.content', 's.started_at', 'v.visitor_uuid')
+            ->selectRaw("
+                s.id as session_id,
+                s.session_uuid,
+                s.landing_page,
+                s.source,
+                s.medium,
+                s.campaign,
+                s.content,
+                s.started_at,
+                v.visitor_uuid,
+                MAX(CASE WHEN e.event_name IN (".$this->sqlInList($viewEvents).") THEN 1 ELSE 0 END) as has_view,
+                MAX(CASE WHEN e.event_name IN (".$this->sqlInList($cartEvents).") THEN 1 ELSE 0 END) as has_cart,
+                MAX(CASE WHEN e.event_name IN (".$this->sqlInList($checkoutEvents).") THEN 1 ELSE 0 END) as has_checkout,
+                MAX(CASE WHEN e.event_name IN (".$this->sqlInList($abandonEvents).") THEN 1 ELSE 0 END) as has_abandon,
+                MAX(CASE WHEN e.event_name IN (".$this->sqlInList($orderEvents).") THEN 1 ELSE 0 END) as has_order,
+                COALESCE(SUM(CASE WHEN e.event_name IN (".$this->sqlInList($orderEvents).") THEN COALESCE(e.revenue, 0) ELSE 0 END), 0) as revenue
+            ")
+            ->orderByDesc('s.started_at')
+            ->limit($limit)
+            ->get();
+
+        return $rows->map(function ($row) use ($campaignNames) {
+            $hasOrder = (int) $row->has_order === 1;
+            $hasCart = (int) $row->has_cart === 1;
+            $hasCheckout = (int) $row->has_checkout === 1;
+            $hasAbandon = (int) $row->has_abandon === 1 || (($hasCart || $hasCheckout) && ! $hasOrder);
+            $hasView = (int) $row->has_view === 1;
+
+            $stage = 'landed';
+            if ($hasOrder) {
+                $stage = 'ordered';
+            } elseif ($hasAbandon) {
+                $stage = 'abandoned';
+            } elseif ($hasCheckout) {
+                $stage = 'checkout';
+            } elseif ($hasCart) {
+                $stage = 'carted';
+            } elseif ($hasView) {
+                $stage = 'viewed';
+            }
+
+            $campaign = (string) ($row->campaign ?: '(none)');
+            $content = (string) ($row->content ?: '(default ad)');
+
+            return [
+                'visitor' => $this->maskVisitorId((string) ($row->visitor_uuid ?? '')),
+                'session' => $this->maskSessionId((string) ($row->session_uuid ?? '')),
+                'started_at' => $row->started_at
+                    ? Carbon::parse($row->started_at)->toDateTimeString()
+                    : null,
+                'source' => (string) ($row->source ?: '(direct)'),
+                'medium' => (string) ($row->medium ?: '(none)'),
+                'campaign' => $campaign,
+                'campaign_name' => $campaignNames[$campaign] ?? null,
+                'content' => $content,
+                'ad_label' => $this->adFunnelLabel($campaign, $content, $campaignNames[$campaign] ?? null),
+                'landing_path' => $this->safeLandingPath((string) ($row->landing_page ?? '')),
+                'stage' => $stage,
+                'stage_label' => $this->adFunnelStageLabel($stage),
+                'path' => [
+                    'landed' => true,
+                    'viewed' => $hasView || $hasCart || $hasCheckout || $hasOrder,
+                    'carted' => $hasCart || $hasCheckout || $hasOrder,
+                    'checkout' => $hasCheckout || $hasOrder,
+                    'abandoned' => $hasAbandon && ! $hasOrder,
+                    'ordered' => $hasOrder,
+                ],
+                'revenue' => $hasOrder ? round((float) $row->revenue, 2) : 0.0,
+            ];
+        })->values()->all();
+    }
+
+    /** @return array{landed:int,viewed:int,carted:int,checkout:int,abandoned:int,ordered:int,revenue:float,conv_land_to_order:float,abandon_rate:float} */
+    private function emptyAdFunnelKpis(): array
+    {
+        return [
+            'landed' => 0,
+            'viewed' => 0,
+            'carted' => 0,
+            'checkout' => 0,
+            'abandoned' => 0,
+            'ordered' => 0,
+            'revenue' => 0.0,
+            'conv_land_to_order' => 0.0,
+            'abandon_rate' => 0.0,
+        ];
+    }
+
+    /** @return list<array{key:string,label:string,count:int,pct_of_landed:float}> */
+    private function emptyAdFunnelSteps(): array
+    {
+        return [
+            ['key' => 'landed', 'label' => 'Ad → Landing', 'count' => 0, 'pct_of_landed' => 0.0],
+            ['key' => 'viewed', 'label' => 'Product view', 'count' => 0, 'pct_of_landed' => 0.0],
+            ['key' => 'carted', 'label' => 'Add to cart', 'count' => 0, 'pct_of_landed' => 0.0],
+            ['key' => 'checkout', 'label' => 'Checkout', 'count' => 0, 'pct_of_landed' => 0.0],
+            ['key' => 'abandoned', 'label' => 'Abandoned', 'count' => 0, 'pct_of_landed' => 0.0],
+            ['key' => 'ordered', 'label' => 'Ordered', 'count' => 0, 'pct_of_landed' => 0.0],
+        ];
+    }
+
+    /** @param  list<string>  $values */
+    private function sqlInList(array $values): string
+    {
+        return collect($values)
+            ->map(fn ($v) => "'".str_replace("'", "''", (string) $v)."'")
+            ->implode(', ');
+    }
+
+    private function sanitizeUtmToken(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $value = trim($value);
+        if ($value === '' || strlen($value) > 120) {
+            return null;
+        }
+        // Allow common UTM characters only.
+        if (! preg_match('/^[A-Za-z0-9 _.\-\/|:+]+$/', $value)) {
+            return null;
+        }
+
+        return $value;
+    }
+
+    private function adFunnelLabel(string $campaign, string $content, ?string $campaignName): string
+    {
+        $camp = $campaignName ?: ($campaign !== '(none)' ? $campaign : 'Untitled campaign');
+        $ad = $content !== '' && $content !== '(default ad)' ? $content : 'Default creative';
+
+        return $camp.' · '.$ad;
+    }
+
+    private function adFunnelStageLabel(string $stage): string
+    {
+        return match ($stage) {
+            'ordered' => 'Ordered',
+            'abandoned' => 'Abandoned',
+            'checkout' => 'Checkout started',
+            'carted' => 'Added to cart',
+            'viewed' => 'Viewed product',
+            default => 'Landed',
+        };
+    }
+
+    private function maskVisitorId(string $uuid): string
+    {
+        $uuid = trim($uuid);
+        if ($uuid === '') {
+            return 'anon';
+        }
+        if (strlen($uuid) <= 10) {
+            return $uuid;
+        }
+
+        return substr($uuid, 0, 8).'…';
+    }
+
+    private function maskSessionId(string $uuid): string
+    {
+        return $this->maskVisitorId($uuid);
+    }
+
+    private function safeLandingPath(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return '/';
+        }
+        $path = parse_url($url, PHP_URL_PATH);
+        if (! is_string($path) || $path === '') {
+            $path = '/';
+        }
+        // Drop query string (may contain emails / click ids) from admin display.
+        return Str::limit($path, 120, '…');
+    }
+
     private function normalizeSegmentSlug(string $label): string
     {
         $l = strtolower($label);

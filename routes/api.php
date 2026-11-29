@@ -931,6 +931,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
     Route::prefix('campaigns')->name('campaigns.')->group(function () {
         Route::get('/performance', [MarketingCampaignController::class, 'performance']);
         Route::get('/attribution', [MarketingCampaignController::class, 'attribution']);
+        Route::get('/funnel', [MarketingCampaignController::class, 'funnel']);
         Route::get('/catalog', [MarketingCampaignController::class, 'catalog']);
         Route::get('/audiences', [MarketingCampaignController::class, 'audiences']);
         Route::get('/audiences/export', [MarketingCampaignController::class, 'exportAudienceCsv']);
