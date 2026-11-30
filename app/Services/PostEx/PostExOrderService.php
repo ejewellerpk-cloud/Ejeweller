@@ -238,14 +238,31 @@ class PostExOrderService
             $response = ['statusMessage' => $exception->getMessage()];
         }
 
-        // Clear booking fields so the order can be rebooked with a corrected COD total.
+        $this->clearLocalBooking($order);
+
+        return $response;
+    }
+
+    /**
+     * Drop local PostEx fields only (no PostEx API). Use when cancelled on PostEx portal already.
+     */
+    public function clearLocalBooking(Order $order): Order
+    {
         $order->update([
             'postex_tracking_number' => null,
             'postex_status'          => 'Cancelled',
             'postex_booked_at'       => null,
         ]);
 
-        return $response;
+        return $order->fresh([
+            'user',
+            'address',
+            'shippingAddress',
+            'outletAddress',
+            'orderProducts.product',
+            'paymentMethod',
+            'returnAndRefund',
+        ]) ?? $order;
     }
 
     /**

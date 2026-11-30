@@ -918,6 +918,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/{order}/postex/create', [PostExOrderController::class, 'create']);
         Route::get('/{order}/postex/track', [PostExOrderController::class, 'track']);
         Route::put('/{order}/postex/cancel', [PostExOrderController::class, 'cancel']);
+        Route::post('/{order}/postex/clear-booking', [PostExOrderController::class, 'clearBooking']);
         Route::get('/{order}/postex/payment-status', [PostExOrderController::class, 'paymentStatus']);
         Route::get('/{order}/postex/airway-bill', [PostExOrderController::class, 'airwayBill']);
     });

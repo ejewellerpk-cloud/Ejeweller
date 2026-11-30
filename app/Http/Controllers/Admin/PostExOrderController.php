@@ -27,6 +27,7 @@ class PostExOrderController extends AdminController implements HasMiddleware
                 'bulkCreate',
                 'track',
                 'cancel',
+                'clearBooking',
                 'paymentStatus',
                 'airwayBill',
             ]),
@@ -135,6 +136,24 @@ class PostExOrderController extends AdminController implements HasMiddleware
             $this->postExOrderService->cancel($order);
 
             return response(['status' => true, 'message' => 'PostEx order cancelled successfully.']);
+        } catch (Exception $exception) {
+            return response(['status' => false, 'message' => $exception->getMessage()], 422);
+        }
+    }
+
+    /**
+     * Clear shop-side PostEx tracking only (no call to PostEx).
+     * Use after cancelling the parcel on the PostEx portal.
+     */
+    public function clearBooking(Order $order): OrderDetailsResource|\Illuminate\Http\Response
+    {
+        try {
+            $cleared = $this->postExOrderService->clearLocalBooking($order);
+
+            return (new OrderDetailsResource($cleared))->additional([
+                'status'  => true,
+                'message' => 'Local PostEx booking cleared. You can book again.',
+            ]);
         } catch (Exception $exception) {
             return response(['status' => false, 'message' => $exception->getMessage()], 422);
         }

@@ -275,6 +275,12 @@
                                 class="db-btn py-2 text-white bg-[#FB4E4E]">
                                 {{ $t('button.cancel_postex') }}
                             </button>
+                            <button v-if="order.postex_tracking_number" type="button"
+                                :disabled="postexLoading"
+                                @click="clearPostExBooking"
+                                class="db-btn py-2 text-white bg-amber-600">
+                                Clear local booking
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -713,6 +719,26 @@ export default {
                     return this.$store.dispatch('onlineOrder/show', this.$route.params.id);
                 })
                 .then(() => alertService.success('OK'))
+                .catch((err) => {
+                    const networkFail = !err?.response && (err?.code === 'ERR_NETWORK' || /HTTP2|Network Error|protocol/i.test(String(err?.message || '')));
+                    alertService.error(
+                        networkFail
+                            ? 'PostEx cancel API failed (already cancelled on PostEx?). Use “Clear local booking”, then Book again.'
+                            : (err.response?.data?.message || err)
+                    );
+                })
+                .finally(() => { this.postexLoading = false; });
+        },
+        clearPostExBooking: function () {
+            if (!window.confirm('Clear PostEx tracking from this shop order only? (No call to PostEx — use if you already cancelled there.)')) {
+                return;
+            }
+            this.postexLoading = true;
+            axios.post(`admin/online-order/${this.$route.params.id}/postex/clear-booking`)
+                .then((res) => {
+                    this.$store.commit('onlineOrder/show', res.data.data);
+                    alertService.success(res.data?.message || 'Local booking cleared');
+                })
                 .catch((err) => alertService.error(err.response?.data?.message || err))
                 .finally(() => { this.postexLoading = false; });
         },
