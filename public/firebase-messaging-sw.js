@@ -23,13 +23,38 @@ messaging.onBackgroundMessage((payload) => {
         return;
     }
 
-    const title = payload?.data?.title || 'Notification';
+    const data = payload?.data || {};
+    const title = data.title || 'Notification';
     const options = {
-        body: payload?.data?.body || '',
-        icon: payload?.data?.icon || DEFAULT_ICON,
-        badge: payload?.data?.icon || DEFAULT_ICON,
-        data: payload?.data || {},
+        body: data.body || '',
+        icon: data.icon || DEFAULT_ICON,
+        badge: data.icon || DEFAULT_ICON,
+        tag: `app-${data.notificationId || Date.now()}`,
+        data: {
+            url: data.url || '/',
+            ...data,
+        },
     };
 
-    self.registration.showNotification(title, options);
+    return self.registration.showNotification(title, options);
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const url = event.notification?.data?.url || '/';
+    event.waitUntil(
+        clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+            for (const client of list) {
+                if ('focus' in client) {
+                    if (typeof client.navigate === 'function') {
+                        client.navigate(url);
+                    }
+                    return client.focus();
+                }
+            }
+            if (clients.openWindow) {
+                return clients.openWindow(url);
+            }
+        })
+    );
 });

@@ -45,15 +45,12 @@ class FirebaseService
             ];
             foreach ($fcmTokens as $fcmToken) {
 
+                // Data-only payload (README pattern): SW / onMessage own the tray UI.
+                // Avoid top-level `notification` to prevent duplicate browser toasts.
                 $payload = [
                     'message' => [
                         'token' => $fcmToken,
-                        'notification' => [
-                            'title' => $data->title,
-                            'body'  => $data->description,
-                            'image' => $data->image ?? null,
-                        ],
-                        'data' => [
+                        'data'  => [
                             'title'     => (string) $data->title,
                             'body'      => (string) $data->description,
                             'sound'     => 'default',
@@ -62,15 +59,20 @@ class FirebaseService
                             'topicName' => (string) $topicName,
                         ],
                         'android' => [
-                            'priority' => 'high',
+                            'priority'     => 'high',
+                            'notification' => [
+                                'title' => (string) $data->title,
+                                'body'  => (string) $data->description,
+                                'image' => $data->image ?? null,
+                                'sound' => 'default',
+                            ],
                         ],
                         'webpush' => [
                             'headers' => [
                                 'Urgency' => 'high',
                             ],
-                            'notification' => [
-                                'icon'  => $iconUrl,
-                                'badge' => $iconUrl,
+                            'fcm_options' => [
+                                'link' => rtrim((string) config('app.url'), '/') . '/',
                             ],
                         ],
                     ],

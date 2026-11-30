@@ -260,8 +260,7 @@ export default {
                 !this.setting.notification_fcm_project_id ||
                 !this.setting.notification_fcm_storage_bucket ||
                 !this.setting.notification_fcm_messaging_sender_id ||
-                !this.setting.notification_fcm_app_id ||
-                !this.setting.notification_fcm_measurement_id
+                !this.setting.notification_fcm_app_id
             ) {
                 return;
             }
@@ -272,23 +271,37 @@ export default {
                     import("firebase/messaging"),
                 ]);
 
-                initializeApp({
+                const firebaseConfig = {
                     apiKey: this.setting.notification_fcm_api_key,
                     authDomain: this.setting.notification_fcm_auth_domain,
                     projectId: this.setting.notification_fcm_project_id,
                     storageBucket: this.setting.notification_fcm_storage_bucket,
                     messagingSenderId: this.setting.notification_fcm_messaging_sender_id,
                     appId: this.setting.notification_fcm_app_id,
-                    measurementId: this.setting.notification_fcm_measurement_id,
-                });
+                };
+                if (this.setting.notification_fcm_measurement_id) {
+                    firebaseConfig.measurementId = this.setting.notification_fcm_measurement_id;
+                }
+                initializeApp(firebaseConfig);
                 const messaging = getMessaging();
 
                 const permission = await Notification.requestPermission();
                 if (permission === "granted") {
                     try {
-                        const currentToken = await getToken(messaging, {
+                        let swRegistration = null;
+                        if ("serviceWorker" in navigator) {
+                            swRegistration =
+                                (await navigator.serviceWorker.getRegistration("/firebase-messaging-sw.js")) ||
+                                (await navigator.serviceWorker.getRegistration()) ||
+                                (await navigator.serviceWorker.ready);
+                        }
+                        const tokenOptions = {
                             vapidKey: this.setting.notification_fcm_public_vapid_key,
-                        });
+                        };
+                        if (swRegistration) {
+                            tokenOptions.serviceWorkerRegistration = swRegistration;
+                        }
+                        const currentToken = await getToken(messaging, tokenOptions);
                         if (currentToken) {
                             localStorage.setItem("fcm_web_token", currentToken);
                             axios.post("/frontend/device-token/web", {
@@ -309,14 +322,27 @@ export default {
                     }
                 }
 
-                onMessage(messaging, (payload) => {
+                onMessage(messaging, async (payload) => {
                     const title = payload?.notification?.title || payload?.data?.title;
                     const body = payload?.notification?.body || payload?.data?.body;
                     const icon = payload?.data?.icon
                         || this.setting?.theme_favicon_logo
                         || this.setting?.theme_logo
                         || "/images/required/theme-favicon-logo.png";
-                    if (title) {
+                    if (title && "serviceWorker" in navigator) {
+                        try {
+                            const reg = await navigator.serviceWorker.ready;
+                            await reg.showNotification(title, {
+                                body: body || "",
+                                icon,
+                                badge: icon,
+                                tag: `app-${payload?.data?.notificationId || Date.now()}`,
+                                data: { url: payload?.data?.url || "/", ...(payload?.data || {}) },
+                            });
+                        } catch (e) {
+                            new Notification(title, { body: body || "", icon, badge: icon });
+                        }
+                    } else if (title) {
                         new Notification(title, {
                             body: body || "",
                             icon,

@@ -839,6 +839,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::get('/', [PushNotificationController::class, 'index']);
         Route::post('/', [PushNotificationController::class, 'store']);
         Route::post('/test', [PushNotificationController::class, 'test']);
+        Route::get('/user-devices/{user}', [PushNotificationController::class, 'userDevices'])->whereNumber('user');
         Route::get('/show/{pushNotification}', [PushNotificationController::class, 'show']);
         Route::delete('/{pushNotification}', [PushNotificationController::class, 'destroy']);
         Route::get('/export', [PushNotificationController::class, 'export']);

@@ -71,8 +71,19 @@
                                 :clearOnClose="true"
                                 placeholder="--"
                                 search-placeholder="--"
+                                @update:modelValue="onUserSelected"
                             />
                             <small class="db-field-alert" v-if="errors.user_id">{{ errors.user_id[0] }}</small>
+                            <div v-if="form.user_id" class="mt-2 rounded-lg border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
+                                <span v-if="deviceCountLoading">Checking saved devices…</span>
+                                <span v-else-if="selectedDeviceCount === 0" class="font-medium text-amber-700">
+                                    0 saved tokens · no devices for this user
+                                </span>
+                                <span v-else class="font-medium">
+                                    {{ selectedDeviceCount }} saved token{{ selectedDeviceCount === 1 ? '' : 's' }}
+                                    · {{ selectedDeviceCount }} device{{ selectedDeviceCount === 1 ? '' : 's' }}
+                                </span>
+                            </div>
                         </div>
                     </div>
 
@@ -126,6 +137,7 @@
 </template>
 
 <script>
+import axios from "axios";
 import statusEnum from "../../../enums/modules/statusEnum";
 import alertService from "../../../services/alertService";
 import appService from "../../../services/appService";
@@ -138,6 +150,9 @@ export default {
             sending: false,
             errors: {},
             lastResult: null,
+            selectedDeviceCount: 0,
+            deviceCountLoading: false,
+            deviceCountReq: 0,
             form: {
                 target: "me",
                 role_id: null,
@@ -154,16 +169,35 @@ export default {
         },
         userOptions() {
             const list = this.$store.getters["user/lists"] || [];
-            return list.map((u) => ({
-                ...u,
-                label: `${u.name || "User"}${u.email ? " · " + u.email : ""}`,
-            }));
+            return list.map((u) => {
+                const devices = Number(u.active_fcm_tokens_count || 0);
+                const deviceHint = devices > 0 ? ` · ${devices} device${devices === 1 ? "" : "s"}` : " · 0 devices";
+                return {
+                    ...u,
+                    label: `${u.name || "User"}${u.email ? " · " + u.email : ""}${deviceHint}`,
+                };
+            });
+        },
+    },
+    watch: {
+        "form.user_id"(userId) {
+            if (this.form.target === "user") {
+                this.loadUserDeviceCount(userId);
+            }
+        },
+        "form.target"(target) {
+            if (target !== "user") {
+                this.selectedDeviceCount = 0;
+            } else if (this.form.user_id) {
+                this.loadUserDeviceCount(this.form.user_id);
+            }
         },
     },
     methods: {
         open(defaults = {}) {
             this.errors = {};
             this.lastResult = null;
+            this.selectedDeviceCount = 0;
             this.form = {
                 target: defaults.target || "me",
                 role_id: null,
@@ -178,14 +212,19 @@ export default {
                 order_type: "asc",
                 status: statusEnum.ACTIVE,
             });
+            if (this.form.user_id) {
+                this.loadUserDeviceCount(this.form.user_id);
+            }
             appService.modalShow("#pushTestModal");
         },
         close() {
             appService.modalHide("#pushTestModal");
             this.sending = false;
+            this.selectedDeviceCount = 0;
         },
         onRoleChange() {
             this.form.user_id = null;
+            this.selectedDeviceCount = 0;
             this.$store.dispatch("user/lists", {
                 order_column: "id",
                 order_type: "asc",
@@ -193,7 +232,46 @@ export default {
                 role_id: this.form.role_id || undefined,
             });
         },
+        onUserSelected(userId) {
+            this.loadUserDeviceCount(userId);
+        },
+        async loadUserDeviceCount(userId) {
+            if (!userId) {
+                this.selectedDeviceCount = 0;
+                this.deviceCountLoading = false;
+                return;
+            }
+            const reqId = ++this.deviceCountReq;
+            this.deviceCountLoading = true;
+            try {
+                const res = await axios.get(`admin/push-notification/user-devices/${userId}`);
+                if (reqId !== this.deviceCountReq) return;
+                this.selectedDeviceCount = Number(res.data?.total_devices || 0);
+            } catch (e) {
+                if (reqId !== this.deviceCountReq) return;
+                const fromList = (this.$store.getters["user/lists"] || []).find((u) => Number(u.id) === Number(userId));
+                this.selectedDeviceCount = Number(fromList?.active_fcm_tokens_count || 0);
+            } finally {
+                if (reqId === this.deviceCountReq) {
+                    this.deviceCountLoading = false;
+                }
+            }
+        },
         send() {
+            if (this.form.target === "user" && !this.form.user_id) {
+                this.errors = { user_id: ["Please select a user."] };
+                return;
+            }
+            if (
+                this.form.target === "user" &&
+                this.selectedDeviceCount < 1 &&
+                !this.deviceCountLoading
+            ) {
+                this.errors = { user_id: ["Selected user has no saved FCM devices."] };
+                alertService.error("Selected user has 0 saved tokens / devices.");
+                return;
+            }
+
             const payload = {
                 target: this.form.target,
                 title: this.form.title,

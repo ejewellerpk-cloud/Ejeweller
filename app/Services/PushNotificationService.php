@@ -67,27 +67,59 @@ class PushNotificationService
                 $pushNotification->addMediaFromRequest('image')->toMediaCollection('pushNotifications');
             }
 
-            if ($pushNotification->role_id == 0 && $pushNotification->user_id == 0) {
-                $fcmTokenArray = app(UserFcmTokenService::class)->getActiveTokenStrings();
-            } else {
-                if ($pushNotification->role_id !== 0 && $pushNotification->user_id == 0) {
-                    $fcmTokenArray = app(UserFcmTokenService::class)->getActiveTokenStrings(null, $pushNotification->role_id);
-                } else {
-                    $fcmTokenArray = app(UserFcmTokenService::class)->getActiveTokenStrings([$pushNotification->user_id]);
+            $tokenService = app(UserFcmTokenService::class);
+            if ((int) $pushNotification->role_id === 0 && (int) $pushNotification->user_id === 0) {
+                // Everyone: prefer structured tokens, then legacy columns as last resort.
+                $fcmTokenArray = $tokenService->getActiveTokenStrings();
+                if (blank($fcmTokenArray)) {
+                    $fcmWebDeviceToken    = User::whereNotNull('web_token')->pluck('web_token')->toArray();
+                    $fcmMobileDeviceToken = User::whereNotNull('device_token')->pluck('device_token')->toArray();
+                    $fcmTokenArray        = array_values(array_unique(array_merge($fcmWebDeviceToken, $fcmMobileDeviceToken)));
                 }
+            } elseif ((int) $pushNotification->user_id > 0) {
+                $userId = (int) $pushNotification->user_id;
+                $fcmTokenArray = $tokenService->getActiveTokenStrings([$userId]);
+                if (blank($fcmTokenArray)) {
+                    $user = User::find($userId);
+                    $fcmTokenArray = array_values(array_filter([
+                        $user?->web_token,
+                        $user?->device_token,
+                    ]));
+                }
+            } else {
+                // Role-targeted: never fall back to all users.
+                $fcmTokenArray = $tokenService->getActiveTokenStrings(null, (int) $pushNotification->role_id);
             }
 
+            $fcmTokenArray = array_values(array_unique(array_filter($fcmTokenArray)));
             if (blank($fcmTokenArray)) {
-                $fcmWebDeviceToken    = User::whereNotNull('web_token')->pluck('web_token')->toArray();
-                $fcmMobileDeviceToken = User::whereNotNull('device_token')->pluck('device_token')->toArray();
-                $fcmTokenArray        = array_values(array_unique(array_merge($fcmWebDeviceToken, $fcmMobileDeviceToken)));
+                throw new Exception('No active FCM devices found for the selected audience.', 422);
             }
-            $firebase      = new FirebaseService();
-            $firebase->sendNotification($pushNotification, $fcmTokenArray, "promotion");
+
+            $firebase = new FirebaseService();
+            $result   = $firebase->sendNotification($pushNotification, $fcmTokenArray, 'promotion');
+            if (is_string($result)) {
+                throw new Exception($result, 422);
+            }
+            if (($result['sent'] ?? 0) < 1) {
+                $detail = ! empty($result['errors']) ? ' '.implode(' | ', array_slice($result['errors'], 0, 2)) : '';
+                throw new Exception('Push failed for all '.$result['tokens'].' device(s).'.$detail, 422);
+            }
+
+            // Attach delivery stats for the API resource/message.
+            $pushNotification->setAttribute('delivery', [
+                'tokens' => (int) ($result['tokens'] ?? 0),
+                'sent'   => (int) ($result['sent'] ?? 0),
+                'failed' => (int) ($result['failed'] ?? 0),
+            ]);
+
             return $pushNotification;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
-            throw new Exception(QueryExceptionLibrary::message($exception), 422);
+            throw new Exception(
+                $exception->getCode() === 422 ? $exception->getMessage() : QueryExceptionLibrary::message($exception),
+                422
+            );
         }
     }
 

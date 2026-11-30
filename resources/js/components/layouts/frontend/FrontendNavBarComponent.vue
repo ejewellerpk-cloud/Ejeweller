@@ -744,8 +744,7 @@ export default {
                 !settings?.notification_fcm_project_id ||
                 !settings?.notification_fcm_storage_bucket ||
                 !settings?.notification_fcm_messaging_sender_id ||
-                !settings?.notification_fcm_app_id ||
-                !settings?.notification_fcm_measurement_id
+                !settings?.notification_fcm_app_id
             ) {
                 return;
             }
@@ -756,47 +755,80 @@ export default {
                     import("firebase/messaging"),
                 ]);
 
-                initializeApp({
+                const firebaseConfig = {
                     apiKey: settings.notification_fcm_api_key,
                     authDomain: settings.notification_fcm_auth_domain,
                     projectId: settings.notification_fcm_project_id,
                     storageBucket: settings.notification_fcm_storage_bucket,
                     messagingSenderId: settings.notification_fcm_messaging_sender_id,
                     appId: settings.notification_fcm_app_id,
-                    measurementId: settings.notification_fcm_measurement_id,
-                });
+                };
+                if (settings.notification_fcm_measurement_id) {
+                    firebaseConfig.measurementId = settings.notification_fcm_measurement_id;
+                }
+                initializeApp(firebaseConfig);
                 const messaging = getMessaging();
 
-                Notification.requestPermission().then((permission) => {
-                    if (permission === "granted") {
-                        getToken(messaging, { vapidKey: settings.notification_fcm_public_vapid_key }).then((currentToken) => {
-                            if (currentToken) {
-                                localStorage.setItem("fcm_web_token", currentToken);
-                                axios.post("/frontend/device-token/web", {
-                                    token: currentToken,
-                                    platform: "web",
-                                    device_id: appService.fcmDeviceId(),
-                                    device_name: appService.fcmDeviceName(),
-                                }).then().catch((error) => {
-                                    const status = error?.response?.status;
-                                    const message = error?.response?.data?.message;
-                                    if (status === 401 || message === "Unauthenticated.") {
-                                        this.$store.dispatch("loginDataReset");
-                                    }
-                                });
-                            }
-                        }).catch();
+                Notification.requestPermission().then(async (permission) => {
+                    if (permission !== "granted") {
+                        return;
+                    }
+                    try {
+                        let swRegistration = null;
+                        if ("serviceWorker" in navigator) {
+                            swRegistration =
+                                (await navigator.serviceWorker.getRegistration("/firebase-messaging-sw.js")) ||
+                                (await navigator.serviceWorker.getRegistration()) ||
+                                (await navigator.serviceWorker.ready);
+                        }
+                        const tokenOptions = {
+                            vapidKey: settings.notification_fcm_public_vapid_key,
+                        };
+                        if (swRegistration) {
+                            tokenOptions.serviceWorkerRegistration = swRegistration;
+                        }
+                        const currentToken = await getToken(messaging, tokenOptions);
+                        if (currentToken) {
+                            localStorage.setItem("fcm_web_token", currentToken);
+                            axios.post("/frontend/device-token/web", {
+                                token: currentToken,
+                                platform: "web",
+                                device_id: appService.fcmDeviceId(),
+                                device_name: appService.fcmDeviceName(),
+                            }).then().catch((error) => {
+                                const status = error?.response?.status;
+                                const message = error?.response?.data?.message;
+                                if (status === 401 || message === "Unauthenticated.") {
+                                    this.$store.dispatch("loginDataReset");
+                                }
+                            });
+                        }
+                    } catch (e) {
+                        // Token fetch failures are non-fatal for storefront.
                     }
                 });
 
-                onMessage(messaging, (payload) => {
+                onMessage(messaging, async (payload) => {
                     const title = payload?.notification?.title || payload?.data?.title;
                     const body = payload?.notification?.body || payload?.data?.body;
                     const icon = payload?.data?.icon
                         || settings?.theme_favicon_logo
                         || settings?.theme_logo
                         || "/images/required/theme-favicon-logo.png";
-                    if (title) {
+                    if (title && "serviceWorker" in navigator) {
+                        try {
+                            const reg = await navigator.serviceWorker.ready;
+                            await reg.showNotification(title, {
+                                body: body || "",
+                                icon,
+                                badge: icon,
+                                tag: `app-${payload?.data?.notificationId || Date.now()}`,
+                                data: { url: payload?.data?.url || "/", ...(payload?.data || {}) },
+                            });
+                        } catch (e) {
+                            new Notification(title, { body: body || "", icon, badge: icon });
+                        }
+                    } else if (title) {
                         new Notification(title, {
                             body: body || "",
                             icon,

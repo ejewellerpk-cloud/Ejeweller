@@ -23,20 +23,27 @@ class SimpleUserService
             $orderColumn = $request->get('order_column') ?? 'id';
             $orderType   = $request->get('order_type') ?? 'desc';
 
-            return User::where(function ($query) use ($requests) {
-                foreach ($requests as $key => $request) {
-                    if (in_array($key, $this->roleFilter)) {
-                        $query->whereHas('roles', function ($query) use ($request) {
-                            $query->where('id', '=', $request);
-                        });
+            return User::query()
+                ->withCount(['fcmTokens as active_fcm_tokens_count' => function ($query) {
+                    $query->where('is_active', true);
+                }])
+                ->where(function ($query) use ($requests) {
+                    foreach ($requests as $key => $request) {
+                        if (in_array($key, $this->roleFilter)) {
+                            $query->whereHas('roles', function ($query) use ($request) {
+                                $query->where('id', '=', $request);
+                            });
+                        }
+                        if (in_array($key, $this->userFilter)) {
+                            $query->where($key, 'like', '%' . $request . '%');
+                        }
+                        if ($key === 'status' && $request !== '' && $request !== null) {
+                            $query->where('status', $request);
+                        }
                     }
-                    if (in_array($key, $this->userFilter)) {
-                        $query->where($key, 'like', '%' . $request . '%');
-                    }
-                }
-            })->orderBy($orderColumn, $orderType)->$method(
-                $methodValue
-            );
+                })
+                ->orderBy($orderColumn, $orderType)
+                ->$method($methodValue);
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
