@@ -192,18 +192,29 @@ class PushNotificationService
                 throw new Exception($result, 422);
             }
 
+            $sent   = (int) ($result['sent'] ?? 0);
+            $failed = (int) ($result['failed'] ?? 0);
+            $total  = (int) ($result['tokens'] ?? count($tokens));
+            $errors = $result['errors'] ?? [];
+
+            if ($sent < 1) {
+                $detail = ! empty($errors) ? ' '.implode(' | ', array_slice($errors, 0, 2)) : '';
+                throw new Exception('Test push failed for all '.$total.' device(s).'.$detail, 422);
+            }
+
             return [
                 'target'      => $target,
                 'user_id'     => $target === 'user' ? (int) $request->input('user_id') : ($target === 'me' ? $admin->id : null),
-                'tokens'      => (int) ($result['tokens'] ?? count($tokens)),
-                'sent'        => (int) ($result['sent'] ?? 0),
-                'failed'      => (int) ($result['failed'] ?? 0),
-                'errors'      => $result['errors'] ?? [],
+                'tokens'      => $total,
+                'sent'        => $sent,
+                'failed'      => $failed,
+                'errors'      => $errors,
                 'message'     => sprintf(
-                    'Test push sent to %d device(s) (%d ok, %d failed).',
-                    (int) ($result['tokens'] ?? count($tokens)),
-                    (int) ($result['sent'] ?? 0),
-                    (int) ($result['failed'] ?? 0)
+                    'Test push sent to %d device(s) (%d ok, %d failed).%s',
+                    $total,
+                    $sent,
+                    $failed,
+                    $failed > 0 && ! empty($errors) ? ' '.($errors[0] ?? '') : ''
                 ),
             ];
         } catch (Exception $exception) {

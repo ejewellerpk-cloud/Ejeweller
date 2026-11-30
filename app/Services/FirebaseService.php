@@ -5,6 +5,7 @@ namespace App\Services;
 
 use Exception;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\RequestException;
 use App\Models\NotificationSetting;
 use Illuminate\Support\Facades\Log;
 use Dipokhalder\Settings\Facades\Settings;
@@ -25,9 +26,18 @@ class FirebaseService
 
         try {
             $notification = Settings::group('notification')->all();
-            $iconUrl      = $this->resolveNotificationIconUrl($data->image ?? null);
+            $projectId    = $notification['notification_fcm_project_id'] ?? null;
+            if (blank($projectId)) {
+                return 'FCM project id is missing in notification settings.';
+            }
 
-            $url = 'https://fcm.googleapis.com/v1/projects/' . $notification['notification_fcm_project_id'] . '/messages:send';
+            $iconUrl = $this->resolveNotificationIconUrl($data->image ?? null);
+            $title   = (string) ($data->title ?? '');
+            $body    = (string) ($data->description ?? '');
+            $image   = (string) ($data->image ?? '');
+            $click   = rtrim((string) config('app.url'), '/') . '/';
+
+            $url         = 'https://fcm.googleapis.com/v1/projects/' . $projectId . '/messages:send';
             $accessToken = $this->getAccessToken();
 
             // Deduplicate tokens so the same device never gets two identical pushes.
@@ -37,33 +47,43 @@ class FirebaseService
             ))));
 
             $result['tokens'] = count($fcmTokens);
+            if ($result['tokens'] < 1) {
+                return 'No FCM tokens provided.';
+            }
 
             $client  = new Client();
             $headers = [
                 'Authorization' => 'Bearer ' . $accessToken,
                 'Content-Type'  => 'application/json',
             ];
-            foreach ($fcmTokens as $fcmToken) {
 
-                // Data-only payload (README pattern): SW / onMessage own the tray UI.
-                // Avoid top-level `notification` to prevent duplicate browser toasts.
+            foreach ($fcmTokens as $fcmToken) {
+                // Include both `notification` + `data`:
+                // - notification: browser/OS can show tray even if SW is wrong/old
+                // - data: foreground onMessage + SW handlers still work
                 $payload = [
                     'message' => [
                         'token' => $fcmToken,
+                        'notification' => [
+                            'title' => $title,
+                            'body'  => $body,
+                            'image' => $image !== '' ? $image : null,
+                        ],
                         'data'  => [
-                            'title'     => (string) $data->title,
-                            'body'      => (string) $data->description,
+                            'title'     => $title,
+                            'body'      => $body,
                             'sound'     => 'default',
-                            'image'     => (string) ($data->image ?? ''),
+                            'image'     => $image,
                             'icon'      => (string) $iconUrl,
                             'topicName' => (string) $topicName,
+                            'url'       => $click,
                         ],
                         'android' => [
                             'priority'     => 'high',
                             'notification' => [
-                                'title' => (string) $data->title,
-                                'body'  => (string) $data->description,
-                                'image' => $data->image ?? null,
+                                'title' => $title,
+                                'body'  => $body,
+                                'image' => $image !== '' ? $image : null,
                                 'sound' => 'default',
                             ],
                         ],
@@ -71,38 +91,87 @@ class FirebaseService
                             'headers' => [
                                 'Urgency' => 'high',
                             ],
+                            'notification' => [
+                                'title' => $title,
+                                'body'  => $body,
+                                'icon'  => $iconUrl,
+                            ],
                             'fcm_options' => [
-                                'link' => rtrim((string) config('app.url'), '/') . '/',
+                                'link' => $click,
                             ],
                         ],
                     ],
                 ];
 
+                // FCM rejects null image fields — strip empties.
+                if (empty($payload['message']['notification']['image'])) {
+                    unset($payload['message']['notification']['image']);
+                }
+                if (empty($payload['message']['android']['notification']['image'])) {
+                    unset($payload['message']['android']['notification']['image']);
+                }
+
                 try {
-                    $client->post($url, [
+                    $response = $client->post($url, [
                         'headers' => $headers,
                         'body'    => json_encode($payload),
-                        'timeout' => 8,
+                        'timeout' => 12,
                     ]);
+                    $responseBody = (string) $response->getBody();
+                    $decoded      = json_decode($responseBody, true);
+                    if (isset($decoded['error'])) {
+                        throw new Exception($this->formatFcmError($decoded['error'], $fcmToken));
+                    }
                     $result['sent']++;
                 } catch (\Throwable $th) {
                     $result['failed']++;
-                    $message = $th->getMessage();
+                    $message = $this->extractExceptionMessage($th, $fcmToken);
                     if (count($result['errors']) < 5) {
                         $result['errors'][] = $message;
                     }
-                    if (str_contains($message, 'NOT_FOUND') || str_contains($message, 'Unregistered') || str_contains($message, 'invalid-argument')) {
+                    if (
+                        str_contains($message, 'NOT_FOUND')
+                        || str_contains($message, 'UNREGISTERED')
+                        || str_contains($message, 'Unregistered')
+                        || str_contains($message, 'invalid-argument')
+                        || str_contains($message, 'INVALID_ARGUMENT')
+                    ) {
                         app(UserFcmTokenService::class)->deactivateByToken($fcmToken);
                     }
-                    Log::info($message);
+                    Log::warning('FCM send failed', ['message' => $message]);
                 }
             }
 
             return $result;
         } catch (Exception $e) {
-            Log::info($e->getMessage());
+            Log::warning('FCM send aborted', ['message' => $e->getMessage()]);
             return $e->getMessage();
         }
+    }
+
+    private function extractExceptionMessage(\Throwable $th, string $token): string
+    {
+        if ($th instanceof RequestException && $th->hasResponse()) {
+            $body = (string) $th->getResponse()->getBody();
+            $json = json_decode($body, true);
+            if (isset($json['error'])) {
+                return $this->formatFcmError($json['error'], $token);
+            }
+            if ($body !== '') {
+                return 'HTTP ' . $th->getResponse()->getStatusCode() . ': ' . mb_substr($body, 0, 300);
+            }
+        }
+
+        return $th->getMessage();
+    }
+
+    private function formatFcmError(array $error, string $token): string
+    {
+        $status  = $error['status'] ?? 'UNKNOWN';
+        $message = $error['message'] ?? 'FCM error';
+        $tokenHint = strlen($token) > 12 ? substr($token, 0, 8) . '…' . substr($token, -4) : $token;
+
+        return "{$status}: {$message} (token {$tokenHint})";
     }
 
     private function resolveNotificationIconUrl(?string $image = null): string
@@ -126,8 +195,12 @@ class FirebaseService
 
     function getAccessToken()
     {
+        $setting = NotificationSetting::where(['key' => 'notification_fcm_json_file'])->first();
+        if (!$setting || blank($setting->file)) {
+            throw new Exception('FCM service account JSON file is not configured in notification settings.');
+        }
 
-        $keyFilePath = NotificationSetting::where(['key' => 'notification_fcm_json_file'])->first()->file;
+        $keyFilePath = $setting->file;
         $parsed_url = parse_url($keyFilePath);
 
         if (isset($parsed_url['path'])) {
@@ -147,10 +220,10 @@ class FirebaseService
             throw new Exception('No file found in the URL');
         }
 
-        $SCOPES = ['https://www.googleapis.com/auth/cloud-platform'];
+        $SCOPES = ['https://www.googleapis.com/auth/firebase.messaging'];
 
         if (!file_exists($this->filePath)) {
-            throw new Exception('Service account key file not found');
+            throw new Exception('Service account key file not found at: ' . $this->filePath);
         }
 
         $credentials = new ServiceAccountCredentials($SCOPES, $this->filePath);
@@ -158,8 +231,8 @@ class FirebaseService
 
         if (isset($token['access_token'])) {
             return $token['access_token'];
-        } else {
-            throw new Exception('Failed to fetch access token');
         }
+
+        throw new Exception('Failed to fetch FCM access token from service account JSON.');
     }
 }

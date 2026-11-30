@@ -253,111 +253,37 @@ export default {
     },
     methods: {
         async initFirebaseMessaging() {
-            if (
-                !this.$store.getters.authStatus ||
-                !this.setting.notification_fcm_api_key ||
-                !this.setting.notification_fcm_auth_domain ||
-                !this.setting.notification_fcm_project_id ||
-                !this.setting.notification_fcm_storage_bucket ||
-                !this.setting.notification_fcm_messaging_sender_id ||
-                !this.setting.notification_fcm_app_id
-            ) {
+            if (!this.$store.getters.authStatus) {
                 return;
             }
 
             try {
-                const [{ initializeApp }, { getMessaging, getToken, onMessage }] = await Promise.all([
-                    import("firebase/app"),
-                    import("firebase/messaging"),
-                ]);
-
-                const firebaseConfig = {
-                    apiKey: this.setting.notification_fcm_api_key,
-                    authDomain: this.setting.notification_fcm_auth_domain,
-                    projectId: this.setting.notification_fcm_project_id,
-                    storageBucket: this.setting.notification_fcm_storage_bucket,
-                    messagingSenderId: this.setting.notification_fcm_messaging_sender_id,
-                    appId: this.setting.notification_fcm_app_id,
-                };
-                if (this.setting.notification_fcm_measurement_id) {
-                    firebaseConfig.measurementId = this.setting.notification_fcm_measurement_id;
-                }
-                initializeApp(firebaseConfig);
-                const messaging = getMessaging();
-
-                const permission = await Notification.requestPermission();
-                if (permission === "granted") {
-                    try {
-                        let swRegistration = null;
-                        if ("serviceWorker" in navigator) {
-                            swRegistration =
-                                (await navigator.serviceWorker.getRegistration("/firebase-messaging-sw.js")) ||
-                                (await navigator.serviceWorker.getRegistration()) ||
-                                (await navigator.serviceWorker.ready);
-                        }
-                        const tokenOptions = {
-                            vapidKey: this.setting.notification_fcm_public_vapid_key,
-                        };
-                        if (swRegistration) {
-                            tokenOptions.serviceWorkerRegistration = swRegistration;
-                        }
-                        const currentToken = await getToken(messaging, tokenOptions);
-                        if (currentToken) {
-                            localStorage.setItem("fcm_web_token", currentToken);
-                            axios.post("/frontend/device-token/web", {
-                                token: currentToken,
-                                platform: "web",
-                                device_id: appService.fcmDeviceId(),
-                                device_name: appService.fcmDeviceName(),
-                            }).catch((error) => {
-                                const status = error?.response?.status;
-                                const message = error?.response?.data?.message;
-                                if (status === 401 || message === "Unauthenticated.") {
-                                    this.$store.dispatch("loginDataReset");
-                                }
-                            });
-                        }
-                    } catch (e) {
-                        // Token fetch failures are non-fatal for admin UI.
-                    }
+                const { syncWebFcmToken, attachForegroundListener, hasFirebaseMessagingConfig } = await import(
+                    "../../../services/fcmClient"
+                );
+                if (!hasFirebaseMessagingConfig(this.setting)) {
+                    return;
                 }
 
-                onMessage(messaging, async (payload) => {
-                    const title = payload?.notification?.title || payload?.data?.title;
-                    const body = payload?.notification?.body || payload?.data?.body;
-                    const icon = payload?.data?.icon
-                        || this.setting?.theme_favicon_logo
-                        || this.setting?.theme_logo
-                        || "/images/required/theme-favicon-logo.png";
-                    if (title && "serviceWorker" in navigator) {
-                        try {
-                            const reg = await navigator.serviceWorker.ready;
-                            await reg.showNotification(title, {
-                                body: body || "",
-                                icon,
-                                badge: icon,
-                                tag: `app-${payload?.data?.notificationId || Date.now()}`,
-                                data: { url: payload?.data?.url || "/", ...(payload?.data || {}) },
-                            });
-                        } catch (e) {
-                            new Notification(title, { body: body || "", icon, badge: icon });
-                        }
-                    } else if (title) {
-                        new Notification(title, {
-                            body: body || "",
-                            icon,
-                            badge: icon,
-                        });
-                    }
+                const result = await syncWebFcmToken({
+                    settings: this.setting,
+                    onUnauthenticated: () => this.$store.dispatch("loginDataReset"),
+                });
+                if (!result?.messaging) {
+                    return;
+                }
 
-                    if (payload?.data?.topicName === "new-order-found" && this.orderNotification.permission) {
-                        this.orderNotificationStatus = true;
-                        this.orderNotificationMessage = body || "";
-                        if (this.setting?.notification_audio) {
-                            const audio = new Audio(this.setting.notification_audio);
-                            audio.play().catch(() => {});
+                attachForegroundListener(result.messaging, this.setting, {
+                    onPayload: (payload, { body }) => {
+                        if (payload?.data?.topicName === "new-order-found" && this.orderNotification.permission) {
+                            this.orderNotificationStatus = true;
+                            this.orderNotificationMessage = body || "";
+                            if (this.setting?.notification_audio) {
+                                const audio = new Audio(this.setting.notification_audio);
+                                audio.play().catch(() => {});
+                            }
                         }
-                    }
+                    },
                 });
             } catch (e) {
                 // Firebase optional — never block admin nav.

@@ -1,6 +1,58 @@
 // Increment VERSION whenever you deploy — forces clients to drop old caches
-const VERSION = 'v2.7';
+const VERSION = 'v2.8-fcm';
 const staticCacheName = 'pwa-' + VERSION;
+
+// Safety net: older FCM tokens may be bound to this PWA SW (root scope).
+// Without Firebase messaging here, those pushes are decrypted nowhere → silent drop.
+try {
+    importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js');
+    importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-messaging.js');
+    firebase.initializeApp({
+        apiKey: 'AIzaSyBGzuLCCMSABotWASYTSzYK3fAiQ39w5R8',
+        authDomain: 'shopperz-fe4ea.firebaseapp.com',
+        projectId: 'shopperz-fe4ea',
+        storageBucket: 'shopperz-fe4ea.appspot.com',
+        messagingSenderId: '308737311204',
+        appId: '1:308737311204:web:b7079c17fa6bf8d31bc7f1',
+        measurementId: 'G-T1CSXVXREN',
+    });
+    const __fcm = firebase.messaging();
+    __fcm.onBackgroundMessage((payload) => {
+        if (payload && payload.notification) {
+            return;
+        }
+        const data = payload?.data || {};
+        return self.registration.showNotification(data.title || 'Notification', {
+            body: data.body || '',
+            icon: data.icon || '/images/icons/icon-192x192.png',
+            badge: data.icon || '/images/icons/icon-192x192.png',
+            tag: `app-${data.notificationId || data.topicName || Date.now()}`,
+            data: { url: data.url || '/', ...data },
+        });
+    });
+} catch (e) {
+    // FCM optional inside PWA worker
+}
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const url = event.notification?.data?.url || '/';
+    event.waitUntil(
+        clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+            for (const client of list) {
+                if ('focus' in client) {
+                    if (typeof client.navigate === 'function') {
+                        client.navigate(url);
+                    }
+                    return client.focus();
+                }
+            }
+            if (clients.openWindow) {
+                return clients.openWindow(url);
+            }
+        })
+    );
+});
 
 const filesToCache = [
     '/offline.html',
