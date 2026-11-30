@@ -111,26 +111,64 @@ class PostExApiClient
 
     public function getAirwayBill(array $trackingNumbers): Response
     {
-        $query = ['trackingNumbers' => implode(',', array_values($trackingNumbers))];
+        $numbers = array_values(array_filter(array_map(
+            static fn ($n) => trim((string) $n),
+            $trackingNumbers
+        )));
 
-        // PDF v4.1.9 lists "get invoice" (with space); production often uses get-invoice.
-        $paths = ['/order/v1/get-invoice', '/order/v1/get invoice'];
-
-        $lastResponse = null;
-        foreach ($paths as $path) {
-            $response = $this->getRaw($path, [], $query);
-            $lastResponse = $response;
-
-            if ($this->isPdfResponse($response)) {
-                return $response;
-            }
+        if ($numbers === []) {
+            throw new PostExApiException('Tracking number is required for airway bill.');
         }
 
-        if ($lastResponse !== null) {
-            $this->decode($lastResponse);
+        if (count($numbers) > 10) {
+            throw new PostExApiException('PostEx allows at most 10 tracking numbers per airway bill.');
         }
 
-        throw new PostExApiException('Unable to generate PostEx airway bill.');
+        // Production endpoint is get-invoice only. Do NOT also hit "get invoice"
+        // (space) — a second 25s attempt commonly trips gateway 504.
+        $timeout = max(8, min(20, (int) config('postex.timeout', 25)));
+        $url = $this->baseUrl.'/order/v1/get-invoice';
+
+        try {
+            $response = Http::withHeaders([
+                'token'  => $this->token,
+                'Accept' => '*/*',
+            ])
+                ->connectTimeout(8)
+                ->timeout($timeout)
+                ->get($url, [
+                    'trackingNumbers' => implode(',', $numbers),
+                ]);
+        } catch (\Illuminate\Http\Client\ConnectionException $exception) {
+            throw new PostExApiException(
+                'PostEx airway bill timed out. Wait a moment after booking, then try again.'
+            );
+        }
+
+        if ($this->isPdfResponse($response)) {
+            return $response;
+        }
+
+        $message = $response->json('statusMessage')
+            ?? $response->json('message')
+            ?? null;
+
+        if (!is_string($message) || trim($message) === '') {
+            $body = trim((string) $response->body());
+            $message = $body !== ''
+                ? mb_substr($body, 0, 300)
+                : 'Unable to generate PostEx airway bill.';
+        }
+
+        if (
+            $response->status() === 404
+            || stripos($message, 'not found') !== false
+            || stripos($message, 'no record') !== false
+        ) {
+            $message = 'Airway bill is not ready yet for this tracking number. Wait 1–2 minutes after booking, then retry.';
+        }
+
+        throw new PostExApiException($message, (string) $response->status());
     }
 
     public function saveShipperAdvice(string $trackingNumber, int $statusId, string $remarks): array

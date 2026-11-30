@@ -154,23 +154,46 @@ class PostExOrderController extends AdminController implements HasMiddleware
         }
     }
 
-    public function airwayBill(Order $order): \Illuminate\Http\Response|\Symfony\Component\HttpFoundation\BinaryFileResponse|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory
+    public function airwayBill(Order $order): \Illuminate\Http\Response|\Illuminate\Http\JsonResponse|\Symfony\Component\HttpFoundation\BinaryFileResponse|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory
     {
         try {
-            $response = $this->postExOrderService->airwayBill($order);
-
-            if (!$response->successful() || !str_starts_with($response->body(), '%PDF')) {
-                $message = $response->json('statusMessage') ?? 'Unable to generate airway bill.';
-
-                return response(['status' => false, 'message' => $message], 422);
+            if (empty($order->postex_tracking_number)) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Book this order with PostEx first, then open the airway bill.',
+                ], 422);
             }
 
-            return response($response->body(), 200, [
-                'Content-Type'        => $response->header('Content-Type') ?? 'application/pdf',
-                'Content-Disposition' => 'inline; filename="postex-airway-bill-' . $order->order_serial_no . '.pdf"',
+            $response = $this->postExOrderService->airwayBill($order);
+            $body = $response->body();
+
+            if (!$response->successful() || !str_starts_with($body, '%PDF')) {
+                $message = $response->json('statusMessage')
+                    ?? $response->json('message')
+                    ?? 'Unable to generate airway bill.';
+
+                return response()->json(['status' => false, 'message' => $message], 422);
+            }
+
+            return response($body, 200, [
+                'Content-Type'        => 'application/pdf',
+                'Content-Length'      => (string) strlen($body),
+                'Content-Disposition' => 'inline; filename="postex-airway-bill-'.$order->order_serial_no.'.pdf"',
+                'Cache-Control'       => 'private, max-age=60',
             ]);
-        } catch (Exception $exception) {
-            return response(['status' => false, 'message' => $exception->getMessage()], 422);
+        } catch (Throwable $exception) {
+            Log::warning('PostEx airway bill failed', [
+                'order_id' => $order->id,
+                'tracking' => $order->postex_tracking_number,
+                'message'  => $exception->getMessage(),
+            ]);
+
+            $message = trim((string) $exception->getMessage());
+            if ($message === '') {
+                $message = 'Unable to generate airway bill. Please try again.';
+            }
+
+            return response()->json(['status' => false, 'message' => $message], 422);
         }
     }
 }

@@ -713,15 +713,40 @@ export default {
                 .catch((err) => alertService.error(err.response?.data?.message || err))
                 .finally(() => { this.postexLoading = false; });
         },
-        openPostExAirwayBill: function () {
+        openPostExAirwayBill: async function () {
             this.postexLoading = true;
-            axios.get(`admin/online-order/${this.$route.params.id}/postex/airway-bill`, { responseType: 'blob' })
-                .then((res) => {
-                    const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-                    window.open(url, '_blank');
-                })
-                .catch((err) => alertService.error(err.response?.data?.message || err))
-                .finally(() => { this.postexLoading = false; });
+            try {
+                const res = await axios.get(
+                    `admin/online-order/${this.$route.params.id}/postex/airway-bill`,
+                    { responseType: 'blob', timeout: 45000 }
+                );
+                const contentType = String(res.headers?.['content-type'] || '');
+                if (contentType.includes('application/json')) {
+                    const text = await res.data.text();
+                    const json = JSON.parse(text);
+                    throw new Error(json.message || 'Unable to open airway bill.');
+                }
+                const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+                window.open(url, '_blank');
+            } catch (err) {
+                let message = 'Unable to open airway bill.';
+                if (err?.response?.status === 504) {
+                    message = 'Server timed out fetching the airway bill. Wait a minute after booking, then retry.';
+                } else if (err?.response?.data instanceof Blob) {
+                    try {
+                        const text = await err.response.data.text();
+                        const json = JSON.parse(text);
+                        message = json.message || message;
+                    } catch (_) {
+                        message = err?.message || message;
+                    }
+                } else {
+                    message = err?.response?.data?.message || err?.message || message;
+                }
+                alertService.error(message);
+            } finally {
+                this.postexLoading = false;
+            }
         },
         fetchPostExPaymentStatus: function () {
             this.postexLoading = true;
