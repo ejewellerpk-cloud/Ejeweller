@@ -9,6 +9,8 @@ use App\Services\PostEx\PostExOrderService;
 use Exception;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class PostExOrderController extends AdminController implements HasMiddleware
 {
@@ -31,14 +33,31 @@ class PostExOrderController extends AdminController implements HasMiddleware
         ];
     }
 
-    public function create(Order $order): OrderDetailsResource|\Illuminate\Http\Response
+    public function create(Order $order): OrderDetailsResource|\Illuminate\Http\JsonResponse|\Illuminate\Http\Response
     {
         try {
             $result = $this->postExOrderService->createShipment($order);
+            $booked = $result['order'];
 
-            return new OrderDetailsResource($result['order']);
-        } catch (Exception $exception) {
-            return response(['status' => false, 'message' => $exception->getMessage()], 422);
+            return (new OrderDetailsResource($booked))->additional([
+                'status'  => true,
+                'message' => 'PostEx booked successfully'
+                    .(!empty($booked->postex_tracking_number)
+                        ? (' — '.$booked->postex_tracking_number)
+                        : '.'),
+            ]);
+        } catch (Throwable $exception) {
+            Log::warning('PostEx create failed', [
+                'order_id' => $order->id,
+                'message'  => $exception->getMessage(),
+            ]);
+
+            $message = trim((string) $exception->getMessage());
+            if ($message === '') {
+                $message = 'Unable to book PostEx shipment. Please try again.';
+            }
+
+            return response()->json(['status' => false, 'message' => $message], 422);
         }
     }
 

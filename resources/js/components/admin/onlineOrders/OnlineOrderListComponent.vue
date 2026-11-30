@@ -923,7 +923,13 @@ export default {
                         this.list(this.props.search.page);
                     })
                     .catch((err) => {
-                        alertService.error(err?.response?.data?.message || err?.message || this.$t('message.something_wrong'));
+                        const networkFail = !err?.response && (err?.code === 'ERR_NETWORK' || /HTTP2|Network Error|protocol/i.test(String(err?.message || '')));
+                        alertService.error(
+                            err?.response?.data?.message
+                            || (networkFail ? 'Connection dropped while booking PostEx. Refresh and check if tracking was created, then retry if needed.' : null)
+                            || err?.message
+                            || this.$t('message.something_wrong')
+                        );
                     })
                     .finally(() => {
                         this.bulkBusy = false;

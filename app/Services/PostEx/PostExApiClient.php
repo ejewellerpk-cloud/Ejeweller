@@ -234,11 +234,16 @@ class PostExApiClient
 
     protected function request()
     {
+        $timeout = max(5, (int) config('postex.timeout', 25));
+
         return Http::withHeaders([
             'token'        => $this->token,
             'Accept'       => 'application/json',
             'Content-Type' => 'application/json',
-        ])->timeout(config('postex.timeout', 30));
+        ])
+            ->connectTimeout(min(10, $timeout))
+            ->timeout($timeout)
+            ->retry(0, 0);
     }
 
     protected function decode(Response $response): array

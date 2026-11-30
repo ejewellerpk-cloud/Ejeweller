@@ -54,19 +54,37 @@ class PostExOrderService
             'postex_booked_at'       => now(),
         ]);
 
-        $freshOrder = $order->fresh(['shippingAddress', 'orderProducts.product']);
+        $freshOrder = $order->fresh([
+            'user',
+            'address',
+            'shippingAddress',
+            'outletAddress',
+            'orderProducts.product',
+            'paymentMethod',
+            'returnAndRefund',
+        ]);
 
-        try {
-            if (!empty($freshOrder->postex_tracking_number)) {
-                (new OrderTrackingNotificationBuilder($freshOrder))->send();
-            }
-        } catch (Exception $exception) {
-            Log::info('PostEx tracking notification failed: ' . $exception->getMessage());
+        // Never block the HTTP response on mail/push — SMTP hangs show up as
+        // browser ERR_HTTP2_PROTOCOL_ERROR / failed network requests.
+        if (!empty($freshOrder?->postex_tracking_number)) {
+            $orderId = (int) $freshOrder->id;
+            dispatch(function () use ($orderId) {
+                try {
+                    $booked = Order::query()
+                        ->with(['shippingAddress', 'user'])
+                        ->find($orderId);
+                    if ($booked && !empty($booked->postex_tracking_number)) {
+                        (new OrderTrackingNotificationBuilder($booked))->send();
+                    }
+                } catch (\Throwable $exception) {
+                    Log::info('PostEx tracking notification failed: '.$exception->getMessage());
+                }
+            })->afterResponse();
         }
 
         return [
-            'order'    => $freshOrder,
-            'postex'   => $response,
+            'order'  => $freshOrder,
+            'postex' => $response,
         ];
     }
 

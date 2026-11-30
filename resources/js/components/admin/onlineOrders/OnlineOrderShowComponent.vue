@@ -677,9 +677,17 @@ export default {
             axios.post(`admin/online-order/${this.$route.params.id}/postex/create`)
                 .then((res) => {
                     this.$store.commit('onlineOrder/show', res.data.data);
-                    alertService.success(this.$t('message.postex_booked'));
+                    alertService.success(res.data?.message || this.$t('message.postex_booked'));
                 })
-                .catch((err) => alertService.error(err.response?.data?.message || err))
+                .catch((err) => {
+                    const networkFail = !err?.response && (err?.code === 'ERR_NETWORK' || /HTTP2|Network Error|protocol/i.test(String(err?.message || '')));
+                    alertService.error(
+                        err?.response?.data?.message
+                        || (networkFail ? 'Connection dropped while booking PostEx. Refresh the order — if no tracking number, try again.' : null)
+                        || err?.message
+                        || this.$t('message.something_wrong')
+                    );
+                })
                 .finally(() => { this.postexLoading = false; });
         },
         trackPostEx: function () {
