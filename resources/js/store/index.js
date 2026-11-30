@@ -18,6 +18,7 @@ import { creditBalanceReport } from "./modules/creditBalanceReport";
 import { currency } from "./modules/currency";
 import { customer } from "./modules/customer";
 import { customerAddress } from "./modules/customerAddress";
+import { guest } from "./modules/guest";
 import { damage } from "./modules/damage";
 import { dashboard } from "./modules/dashboard";
 import { employee } from "./modules/employee";
@@ -159,6 +160,7 @@ export default new createStore({
         administratorAddress,
         customer,
         customerAddress,
+        guest,
         employee,
         employeeAddress,
         unit,

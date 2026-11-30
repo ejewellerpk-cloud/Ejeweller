@@ -28,6 +28,11 @@ class UserFcmTokenController extends Controller
         return $this->indexAll($request, 'customer');
     }
 
+    public function indexAllGuests(PaginateRequest $request): JsonResponse|\Illuminate\Http\Resources\Json\AnonymousResourceCollection
+    {
+        return $this->indexAll($request, 'guest');
+    }
+
     public function indexAllEmployees(PaginateRequest $request): JsonResponse|\Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         return $this->indexAll($request, 'employee');

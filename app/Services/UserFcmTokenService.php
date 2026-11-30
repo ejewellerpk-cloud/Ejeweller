@@ -198,7 +198,10 @@ class UserFcmTokenService
     {
         match ($group) {
             'administrator' => $query->role(Role::ADMIN),
-            'customer'      => $query->role(Role::CUSTOMER),
+            'customer'      => $query->role(Role::CUSTOMER)->where(function (Builder $guestQuery) {
+                $guestQuery->whereNull('is_guest')->orWhere('is_guest', '!=', \App\Enums\Ask::YES);
+            }),
+            'guest'         => $query->role(Role::CUSTOMER)->where('is_guest', \App\Enums\Ask::YES),
             'employee'      => $query->whereHas('roles', function (Builder $roleQuery) {
                 $roleQuery->whereNotIn('id', [Role::ADMIN, Role::CUSTOMER]);
             }),

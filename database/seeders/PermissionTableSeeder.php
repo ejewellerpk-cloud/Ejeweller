@@ -525,6 +525,40 @@ class PermissionTableSeeder extends Seeder
                 ]
             ],
             [
+                'title'      => 'Guests',
+                'name'       => 'guests',
+                'guard_name' => 'sanctum',
+                'url'        => 'guests',
+                'created_at' => now(),
+                'updated_at' => now(),
+                'children'   => [
+                    [
+                        'title'      => 'Guests Edit',
+                        'name'       => 'guests_edit',
+                        'guard_name' => 'sanctum',
+                        'url'        => 'guests/edit',
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ],
+                    [
+                        'title'      => 'Guests Delete',
+                        'name'       => 'guests_delete',
+                        'guard_name' => 'sanctum',
+                        'url'        => 'guests/delete',
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ],
+                    [
+                        'title'      => 'Guests Show',
+                        'name'       => 'guests_show',
+                        'guard_name' => 'sanctum',
+                        'url'        => 'guests/show',
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ],
+                ],
+            ],
+            [
                 'title'      => 'Employees',
                 'name'       => 'employees',
                 'guard_name' => 'sanctum',

@@ -38,6 +38,7 @@ use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\AnalyticController;
 use App\Http\Controllers\Admin\CurrencyController;
 use App\Http\Controllers\Admin\CustomerController;
+use App\Http\Controllers\Admin\GuestController;
 use App\Http\Controllers\Admin\EmployeeController;
 use App\Http\Controllers\Admin\LanguageController;
 use App\Http\Controllers\Admin\PosOrderController;
@@ -738,6 +739,26 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/address/{customer}', [CustomerAddressController::class, 'store']);
         Route::match(['put', 'patch'], '/address/{customer}/{address}', [CustomerAddressController::class, 'update']);
         Route::delete('/address/{customer}/{address}', [CustomerAddressController::class, 'destroy']);
+    });
+
+    Route::prefix('guest')->name('guest.')->group(function () {
+        Route::get('/', [GuestController::class, 'index']);
+        Route::get('/show/{guest}', [GuestController::class, 'show']);
+        Route::match(['post', 'put', 'patch'], '/{guest}', [GuestController::class, 'update']);
+        Route::delete('/{guest}', [GuestController::class, 'destroy']);
+        Route::get('/export', [GuestController::class, 'export']);
+        Route::post('/change-password/{guest}', [GuestController::class, 'changePassword']);
+        Route::post('/change-image/{guest}', [GuestController::class, 'changeImage']);
+        Route::post('/convert/{guest}', [GuestController::class, 'convertToCustomer']);
+        Route::get('/my-order/{guest}', [GuestController::class, 'myOrder']);
+        Route::get('/sessions', [UserSessionController::class, 'indexAllGuests']);
+        Route::get('/sessions/{user}', [UserSessionController::class, 'index']);
+        Route::delete('/sessions/{user}/{token}', [UserSessionController::class, 'destroy'])->whereNumber('token');
+        Route::delete('/sessions/{user}', [UserSessionController::class, 'destroyAll']);
+        Route::get('/fcm-tokens', [UserFcmTokenController::class, 'indexAllGuests']);
+        Route::get('/fcm-tokens/{user}', [UserFcmTokenController::class, 'index']);
+        Route::delete('/fcm-tokens/{user}/{token}', [UserFcmTokenController::class, 'destroy'])->whereNumber('token');
+        Route::delete('/fcm-tokens/{user}', [UserFcmTokenController::class, 'destroyAll']);
     });
 
     Route::prefix('employee')->name('employee.')->group(function () {

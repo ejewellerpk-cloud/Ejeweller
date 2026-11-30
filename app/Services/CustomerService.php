@@ -42,6 +42,9 @@ class CustomerService
                     $query->where('is_active', true);
                 }])
                 ->role(EnumRole::CUSTOMER)
+                ->where(function ($query) {
+                    $query->whereNull('is_guest')->orWhere('is_guest', '!=', Ask::YES);
+                })
                 ->where(function ($query) use ($requests) {
                     foreach ($requests as $key => $request) {
                         if (in_array($key, $this->userFilter)) {

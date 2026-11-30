@@ -29,6 +29,7 @@ class CustomerResource extends JsonResource
             "status"                    => $this->status,
             "image"                     => $this->image,
             "country_code"              => $this->country_code,
+            "is_guest"                  => (int) $this->is_guest,
             "push_notifications"        => $activeFcm > 0 || $legacyOn,
             "active_fcm_tokens_count"   => $activeFcm,
         ];

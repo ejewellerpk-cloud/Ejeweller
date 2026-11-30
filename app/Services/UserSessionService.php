@@ -59,7 +59,10 @@ class UserSessionService
     {
         match ($group) {
             'administrator' => $query->role(Role::ADMIN),
-            'customer'      => $query->role(Role::CUSTOMER),
+            'customer'      => $query->role(Role::CUSTOMER)->where(function (Builder $guestQuery) {
+                $guestQuery->whereNull('is_guest')->orWhere('is_guest', '!=', \App\Enums\Ask::YES);
+            }),
+            'guest'         => $query->role(Role::CUSTOMER)->where('is_guest', \App\Enums\Ask::YES),
             'employee'      => $query->whereHas('roles', function (Builder $roleQuery) {
                 $roleQuery->whereNotIn('id', [Role::ADMIN, Role::CUSTOMER]);
             }),
@@ -105,6 +108,7 @@ class UserSessionService
 
         $permission = match (true) {
             $target->hasRole(Role::ADMIN) => 'administrators_show',
+            $target->hasRole(Role::CUSTOMER) && (int) $target->is_guest === \App\Enums\Ask::YES => 'guests_show',
             $target->hasRole(Role::CUSTOMER) => 'customers_show',
             $target->hasRole([Role::MANAGER, Role::POS_OPERATOR, Role::STUFF]) => 'employees_show',
             default => null,
@@ -122,6 +126,7 @@ class UserSessionService
         $permission = match ($group) {
             'administrator' => 'administrators_show',
             'customer'      => 'customers_show',
+            'guest'         => 'guests_show',
             'employee'      => 'employees_show',
             default         => null,
         };

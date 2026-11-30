@@ -26,11 +26,11 @@ class CustomerAddressController extends AdminController implements HasMiddleware
     public static function middleware(): array
     {
         return [
-            new Middleware('permission:customers_show', only: ['index']),
-            new Middleware('permission:customers_show', only: ['store']),
-            new Middleware('permission:customers_show', only: ['update']),
-            new Middleware('permission:customers_show', only: ['destroy']),
-            new Middleware('permission:customers_show', only: ['show']),
+            new Middleware('permission:customers_show|guests_show', only: ['index']),
+            new Middleware('permission:customers_show|guests_show', only: ['store']),
+            new Middleware('permission:customers_show|guests_show', only: ['update']),
+            new Middleware('permission:customers_show|guests_show', only: ['destroy']),
+            new Middleware('permission:customers_show|guests_show', only: ['show']),
         ];
     }
 

@@ -355,6 +355,16 @@ class MenuTableSeeder extends Seeder
                         'updated_at' => now()
                     ],
                     [
+                        'name'       => 'Guests',
+                        'language'   => 'guests',
+                        'url'        => 'guests',
+                        'icon'       => 'lab lab-line-user',
+                        'priority'   => 100,
+                        'status'     => 1,
+                        'created_at' => now(),
+                        'updated_at' => now()
+                    ],
+                    [
                         'name'       => 'Employees',
                         'language'   => 'employees',
                         'url'        => 'employees',

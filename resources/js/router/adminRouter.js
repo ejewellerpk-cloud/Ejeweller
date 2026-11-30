@@ -8,6 +8,7 @@ import administratorRoutes from "./modules/administratorRoutes";
 import couponRoutes from "./modules/couponRoutes";
 import creditBalanceReportRoutes from "./modules/creditBalanceReportRoutes";
 import customerRoutes from "./modules/customerRoutes";
+import guestRoutes from "./modules/guestRoutes";
 import damageRoutes from "./modules/damageRoutes";
 import employeeRoutes from "./modules/employeeRoutes";
 import onlineOrderRoutes from "./modules/onlineOrderRoutes";
@@ -79,6 +80,7 @@ const routes = baseRoutes.concat(
     taxRoutes,
     administratorRoutes,
     customerRoutes,
+    guestRoutes,
     employeeRoutes,
     transactionRoutes,
     salesReportRoutes,
