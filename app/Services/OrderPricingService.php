@@ -346,11 +346,12 @@ class OrderPricingService
      */
     private function shippingCharge(array $lines, array $data, ?int $userId): float
     {
-        $setting = Settings::group('shipping_setup');
-        $method  = (int) $setting->get('shipping_setup_method');
+        // Settings::get() clears the group filter after each call, so reuse one all() snapshot.
+        $setting = Settings::group('shipping_setup')->all();
+        $method  = (int) ($setting['shipping_setup_method'] ?? 0);
 
         if ($method === ShippingMethod::FLAT_WISE) {
-            return max(round((float) $setting->get('shipping_setup_flat_rate_wise_cost'), $this->decimals), 0);
+            return max(round((float) ($setting['shipping_setup_flat_rate_wise_cost'] ?? 0), $this->decimals), 0);
         }
 
         if ($method === ShippingMethod::PRODUCT_WISE) {
@@ -369,7 +370,7 @@ class OrderPricingService
 
         if ($method === ShippingMethod::AREA_WISE) {
             $address = $this->resolveShippingAddress($data, $userId);
-            $default = max(round((float) $setting->get('shipping_setup_area_wise_default_cost'), $this->decimals), 0);
+            $default = max(round((float) ($setting['shipping_setup_area_wise_default_cost'] ?? 0), $this->decimals), 0);
             if (!$address) {
                 return $default;
             }
