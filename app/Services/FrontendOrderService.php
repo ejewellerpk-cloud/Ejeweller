@@ -478,20 +478,27 @@ class FrontendOrderService
     }
 
     /**
-     * Fire mail/SMS/push after the HTTP response so order placement stays fast.
+     * Push fires immediately; mail/SMS stay after the HTTP response so checkout stays fast.
      */
     private function dispatchOrderNotificationsAfterResponse(int $orderId, mixed $status, bool $includeGotNotifications): void
     {
+        try {
+            SendOrderPush::dispatch(['order_id' => $orderId, 'status' => $status]);
+            if ($includeGotNotifications) {
+                SendOrderGotPush::dispatch(['order_id' => $orderId]);
+            }
+        } catch (\Exception $e) {
+            Log::error('Order push notification error: ' . $e->getMessage());
+        }
+
         dispatch(function () use ($orderId, $status, $includeGotNotifications) {
             try {
                 SendOrderMail::dispatch(['order_id' => $orderId, 'status' => $status]);
                 SendOrderSms::dispatch(['order_id' => $orderId, 'status' => $status]);
-                SendOrderPush::dispatch(['order_id' => $orderId, 'status' => $status]);
 
                 if ($includeGotNotifications) {
                     SendOrderGotMail::dispatch(['order_id' => $orderId]);
                     SendOrderGotSms::dispatch(['order_id' => $orderId]);
-                    SendOrderGotPush::dispatch(['order_id' => $orderId]);
                 }
             } catch (\Exception $e) {
                 Log::error('Order Notification Dispatch Error: ' . $e->getMessage());

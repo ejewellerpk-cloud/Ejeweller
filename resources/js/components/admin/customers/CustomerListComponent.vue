@@ -25,6 +25,13 @@
                                 <option :value="enums.statusEnum.INACTIVE">{{ $t('label.inactive') }}</option>
                             </select>
 
+                            <label for="searchPush" class="db-field-title after:hidden">Push notifications</label>
+                            <select id="searchPush" v-model="props.search.push_notifications" class="db-field-control">
+                                <option :value="null">--</option>
+                                <option :value="1">Allowed</option>
+                                <option :value="0">Not allowed</option>
+                            </select>
+
                             <div class="db-card-filter-form-actions">
                                 <button type="submit" class="db-btn py-2 text-white bg-primary">
                                     <i class="lab lab-line-search lab-font-size-16"></i>
@@ -71,6 +78,7 @@
                             <th class="db-table-head-th">{{ $t("label.name") }}</th>
                             <th class="db-table-head-th">{{ $t("label.email") }}</th>
                             <th class="db-table-head-th">{{ $t("label.phone") }}</th>
+                            <th class="db-table-head-th">Push</th>
                             <th class="db-table-head-th">{{ $t("label.status") }}</th>
                             <th class="db-table-head-th hidden-print"
                                 v-if="permissionChecker('customers_show') || permissionChecker('customers_edit') || permissionChecker('customers_delete')">
@@ -88,6 +96,21 @@
                             <td class="db-table-body-td">
                                 <span dir="ltr">{{ customer.phone ? customer.country_code + '' + customer.phone :
                                     ''}}</span>
+                            </td>
+                            <td class="db-table-body-td">
+                                <span
+                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                                    :class="customer.push_notifications
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : 'bg-gray-100 text-gray-500'"
+                                    :title="customer.push_notifications ? 'Push notifications allowed' : 'Push notifications not allowed'"
+                                >
+                                    <i class="lab lab-line-notification text-sm"></i>
+                                    {{ customer.push_notifications ? 'Allowed' : 'Off' }}
+                                    <span v-if="customer.active_fcm_tokens_count > 0" class="opacity-70">
+                                        ({{ customer.active_fcm_tokens_count }})
+                                    </span>
+                                </span>
                             </td>
                             <td class="db-table-body-td">
                                 <span :class="statusClass(customer.status)">
@@ -110,7 +133,7 @@
                     </tbody>
                     <tbody class="db-table-body" v-else>
                         <tr class="db-table-body-tr">
-                            <td class="db-table-body-td text-center" colspan="5">
+                            <td class="db-table-body-td text-center" colspan="6">
                                 <div class="p-4">
                                     <div class="max-w-[300px] mx-auto mt-2">
                                         <img class="w-full h-full" :src="ENV.API_URL+'/images/default/not-found/not_found.png'" alt="Not Found">
@@ -228,6 +251,7 @@ export default {
                     email: "",
                     phone: "",
                     status: null,
+                    push_notifications: null,
                 },
                 flag: ""
             },
@@ -280,6 +304,7 @@ export default {
             this.props.search.email = "";
             this.props.search.phone = "";
             this.props.search.status = null;
+            this.props.search.push_notifications = null;
             this.list();
         },
         applyClear: function (close) {

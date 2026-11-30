@@ -37,15 +37,35 @@ class CustomerService
             $orderColumn = $request->get('order_column') ?? 'id';
             $orderType   = $request->get('order_type') ?? 'desc';
 
-            return User::with('media', 'addresses')->role(EnumRole::CUSTOMER)->where(function ($query) use ($requests) {
-                foreach ($requests as $key => $request) {
-                    if (in_array($key, $this->userFilter)) {
-                        $query->where($key, 'like', '%' . $request . '%');
+            return User::with('media', 'addresses')
+                ->withCount(['fcmTokens as active_fcm_tokens_count' => function ($query) {
+                    $query->where('is_active', true);
+                }])
+                ->role(EnumRole::CUSTOMER)
+                ->where(function ($query) use ($requests) {
+                    foreach ($requests as $key => $request) {
+                        if (in_array($key, $this->userFilter)) {
+                            $query->where($key, 'like', '%' . $request . '%');
+                        }
                     }
-                }
-            })->orderBy($orderColumn, $orderType)->$method(
-                $methodValue
-            );
+
+                    if (array_key_exists('push_notifications', $requests) && $requests['push_notifications'] !== null && $requests['push_notifications'] !== '') {
+                        $wantsPush = (int) $requests['push_notifications'] === 1;
+                        if ($wantsPush) {
+                            $query->where(function ($pushQuery) {
+                                $pushQuery->whereHas('fcmTokens', fn ($q) => $q->where('is_active', true))
+                                    ->orWhereNotNull('web_token')
+                                    ->orWhereNotNull('device_token');
+                            });
+                        } else {
+                            $query->whereDoesntHave('fcmTokens', fn ($q) => $q->where('is_active', true))
+                                ->whereNull('web_token')
+                                ->whereNull('device_token');
+                        }
+                    }
+                })->orderBy($orderColumn, $orderType)->$method(
+                    $methodValue
+                );
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);

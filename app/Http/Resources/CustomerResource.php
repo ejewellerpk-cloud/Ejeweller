@@ -17,15 +17,20 @@ class CustomerResource extends JsonResource
     {
 
 
+        $activeFcm = (int) ($this->active_fcm_tokens_count ?? 0);
+        $legacyOn  = !blank($this->web_token) || !blank($this->device_token);
+
         return [
-            "id"           => $this->id,
-            "name"         => $this->name,
-            "username"     => $this->username,
-            "email"        => $this->email,
-            "phone"        => $this->phone === null ? '' : $this->phone,
-            "status"       => $this->status,
-            "image"        => $this->image,
-            "country_code" => $this->country_code,
+            "id"                        => $this->id,
+            "name"                      => $this->name,
+            "username"                  => $this->username,
+            "email"                     => $this->email,
+            "phone"                     => $this->phone === null ? '' : $this->phone,
+            "status"                    => $this->status,
+            "image"                     => $this->image,
+            "country_code"              => $this->country_code,
+            "push_notifications"        => $activeFcm > 0 || $legacyOn,
+            "active_fcm_tokens_count"   => $activeFcm,
         ];
     }
 }

@@ -131,6 +131,7 @@ class OrderTrackingNotificationBuilder
                 }
             }
 
+            $fcmTokenArray = array_values(array_unique(array_filter($fcmTokenArray)));
             if (blank($fcmTokenArray)) {
                 return;
             }

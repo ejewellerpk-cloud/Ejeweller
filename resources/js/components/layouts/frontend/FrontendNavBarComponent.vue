@@ -790,12 +790,17 @@ export default {
                 });
 
                 onMessage(messaging, (payload) => {
-                    const title = payload?.notification?.title;
-                    const body = payload?.notification?.body;
+                    const title = payload?.notification?.title || payload?.data?.title;
+                    const body = payload?.notification?.body || payload?.data?.body;
+                    const icon = payload?.data?.icon
+                        || settings?.theme_favicon_logo
+                        || settings?.theme_logo
+                        || "/images/required/theme-favicon-logo.png";
                     if (title) {
                         new Notification(title, {
                             body: body || "",
-                            icon: "/images/required/firebase-logo.png",
+                            icon,
+                            badge: icon,
                         });
                     }
 

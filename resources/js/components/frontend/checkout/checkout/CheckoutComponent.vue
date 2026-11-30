@@ -165,7 +165,7 @@
 
         <div class="col-12 lg:col-4">
             <CouponComponent/>
-            <SummeryComponent/>
+            <SummeryComponent :allow-quantity-edit="true"/>
 
         </div>
     </div>

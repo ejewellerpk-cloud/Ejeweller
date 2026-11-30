@@ -19,9 +19,16 @@ class FirebaseService
 
         try {
             $notification = Settings::group('notification')->all();
+            $iconUrl      = $this->resolveNotificationIconUrl($data->image ?? null);
 
             $url = 'https://fcm.googleapis.com/v1/projects/' . $notification['notification_fcm_project_id'] . '/messages:send';
             $accessToken = $this->getAccessToken();
+
+            // Deduplicate tokens so the same device never gets two identical pushes.
+            $fcmTokens = array_values(array_unique(array_filter(array_map(
+                static fn ($token) => is_string($token) ? trim($token) : '',
+                is_array($fcmTokens) ? $fcmTokens : []
+            ))));
 
             $client  = new Client();
             $headers = [
@@ -35,20 +42,28 @@ class FirebaseService
                         'token' => $fcmToken,
                         'notification' => [
                             'title' => $data->title,
-                            'body' => $data->description,
+                            'body'  => $data->description,
                             'image' => $data->image ?? null,
                         ],
                         'data' => [
-                            'title' => $data->title,
-                            'body' => $data->description,
-                            'sound' => 'default',
-                            'image' => $data->image ?? null,
-                            'topicName' => $topicName,
+                            'title'     => (string) $data->title,
+                            'body'      => (string) $data->description,
+                            'sound'     => 'default',
+                            'image'     => (string) ($data->image ?? ''),
+                            'icon'      => (string) $iconUrl,
+                            'topicName' => (string) $topicName,
+                        ],
+                        'android' => [
+                            'priority' => 'high',
                         ],
                         'webpush' => [
-                            "headers" => [
-                                "Urgency" => "high"
-                            ]
+                            'headers' => [
+                                'Urgency' => 'high',
+                            ],
+                            'notification' => [
+                                'icon'  => $iconUrl,
+                                'badge' => $iconUrl,
+                            ],
                         ],
                     ],
                 ];
@@ -56,7 +71,8 @@ class FirebaseService
                 try {
                     $client->post($url, [
                         'headers' => $headers,
-                        "body"    => json_encode($payload)
+                        'body'    => json_encode($payload),
+                        'timeout' => 8,
                     ]);
                 } catch (\Throwable $th) {
                     $message = $th->getMessage();
@@ -70,6 +86,25 @@ class FirebaseService
             Log::info($e->getMessage());
             return $e->getMessage();
         }
+    }
+
+    private function resolveNotificationIconUrl(?string $image = null): string
+    {
+        if (!blank($image) && filter_var($image, FILTER_VALIDATE_URL)) {
+            return $image;
+        }
+
+        try {
+            $favicon = \App\Models\ThemeSetting::where('key', 'theme_favicon_logo')->first();
+            $url     = $favicon?->faviconLogo ?? null;
+            if (!blank($url) && is_string($url)) {
+                return str_starts_with($url, 'http') ? $url : url($url);
+            }
+        } catch (\Throwable) {
+            // fall through to default asset
+        }
+
+        return url('/images/required/theme-favicon-logo.png');
     }
 
     function getAccessToken()

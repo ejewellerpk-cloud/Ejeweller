@@ -41,6 +41,8 @@ class OrderPushNotificationBuilder
                 }
             }
 
+            $fcmTokenArray = array_values(array_unique(array_filter($fcmTokenArray)));
+
             if (!blank($fcmTokenArray)) {
                 $this->message($fcmTokenArray, $this->status, $this->orderId);
             }

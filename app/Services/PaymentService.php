@@ -74,14 +74,19 @@ class PaymentService
                 app(ProductSectionService::class)->clearHomeSectionsCache();
 
                 $orderId = (int) $order->id;
+                try {
+                    SendOrderPush::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
+                    SendOrderGotPush::dispatch(['order_id' => $orderId]);
+                } catch (\Exception $e) {
+                    Log::error('Payment push notification error: ' . $e->getMessage());
+                }
+
                 dispatch(function () use ($orderId) {
                     try {
                         SendOrderMail::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
                         SendOrderSms::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
-                        SendOrderPush::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
                         SendOrderGotMail::dispatch(['order_id' => $orderId]);
                         SendOrderGotSms::dispatch(['order_id' => $orderId]);
-                        SendOrderGotPush::dispatch(['order_id' => $orderId]);
                     } catch (\Exception $e) {
                         Log::error('Payment notification dispatch error: ' . $e->getMessage());
                     }
