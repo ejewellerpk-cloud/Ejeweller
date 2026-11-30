@@ -138,7 +138,72 @@
             </ListFilterPanel>
 
             <div class="px-4 pb-4 sm:px-5" v-if="pushNotifications.length > 0">
-                <div class="overflow-hidden rounded-xl border border-[#EFF0F6]" id="print">
+                <!-- Mobile cards -->
+                <div class="grid grid-cols-1 gap-3 md:hidden">
+                    <article
+                        v-for="pushNotification in pushNotifications"
+                        :key="'card-' + pushNotification.id"
+                        class="rounded-xl border border-[#EFF0F6] bg-white p-3.5 shadow-xs"
+                    >
+                        <div class="flex items-start gap-3">
+                            <div class="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[#EFF0F6] bg-[#F7F7FC]">
+                                <img
+                                    v-if="pushNotification.image"
+                                    :src="pushNotification.image"
+                                    alt=""
+                                    class="h-full w-full object-cover"
+                                />
+                                <div v-else class="flex h-full w-full items-center justify-center text-primary">
+                                    <i class="lab lab-line-notification text-lg"></i>
+                                </div>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <h4 class="text-sm font-semibold leading-5 text-heading">
+                                    {{ textShortener(pushNotification.title, 42) }}
+                                </h4>
+                                <p class="mt-1 text-xs leading-5 text-[#6E7191]">
+                                    {{ textShortener(pushNotification.description, 90) }}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div class="mt-3 flex flex-wrap gap-1.5">
+                            <span class="inline-flex rounded-full bg-[#F0F4FF] px-2.5 py-1 text-[11px] font-semibold text-[#1A56DB]">
+                                {{ pushNotification.role }}
+                            </span>
+                            <span class="inline-flex rounded-full bg-[#F3FAF7] px-2.5 py-1 text-[11px] font-semibold text-[#057A55]">
+                                {{ pushNotification.customer }}
+                            </span>
+                        </div>
+
+                        <div class="mt-3 flex items-center justify-between gap-2 border-t border-[#EFF0F6] pt-3">
+                            <span class="text-[11px] text-[#6E7191]">
+                                {{ formatDate(pushNotification.created_at) }}
+                            </span>
+                            <div
+                                class="flex items-center gap-1.5"
+                                v-if="permissionChecker('push-notifications_show') || permissionChecker('push-notifications_delete')"
+                            >
+                                <button
+                                    v-if="permissionChecker('push-notifications_show')"
+                                    type="button"
+                                    class="db-btn-outline h-[30px] text-xs"
+                                    @click="openView(pushNotification)"
+                                >
+                                    <i class="lab lab-line-eye"></i>
+                                    <span>View</span>
+                                </button>
+                                <SmIconDeleteComponent
+                                    @click="destroy(pushNotification.id)"
+                                    v-if="permissionChecker('push-notifications_delete')"
+                                />
+                            </div>
+                        </div>
+                    </article>
+                </div>
+
+                <!-- Desktop table -->
+                <div class="hidden overflow-hidden rounded-xl border border-[#EFF0F6] md:block" id="print">
                     <table class="db-table stripe !mb-0">
                         <thead class="db-table-head">
                             <tr class="db-table-head-tr">
