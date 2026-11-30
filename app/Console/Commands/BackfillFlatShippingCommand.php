@@ -16,6 +16,7 @@ class BackfillFlatShippingCommand extends Command
     protected $signature = 'orders:backfill-flat-shipping
                             {--apply : Write changes (default is dry-run)}
                             {--include-closed : Also fix canceled/rejected orders}
+                            {--include-postex : Also fix orders already booked on PostEx (COD stays old unless you cancel+rebook)}
                             {--since= : Only orders on/after this datetime (Y-m-d or Y-m-d H:i:s)}';
 
     protected $description = 'Add missing flat-rate shipping to Delivery orders that were saved with 0 shipping';
@@ -51,7 +52,7 @@ class BackfillFlatShippingCommand extends Command
             $query->where('order_datetime', '>=', $since);
         }
 
-        $orders = $query->orderBy('id')->get([
+        $all = $query->orderBy('id')->get([
             'id',
             'order_serial_no',
             'subtotal',
@@ -61,10 +62,38 @@ class BackfillFlatShippingCommand extends Command
             'total',
             'status',
             'order_datetime',
+            'postex_tracking_number',
         ]);
 
-        if ($orders->isEmpty()) {
+        if ($all->isEmpty()) {
             $this->info('No Delivery orders found with zero shipping.');
+
+            return self::SUCCESS;
+        }
+
+        $booked = $all->filter(fn (Order $o) => filled($o->postex_tracking_number))->values();
+        $orders = $this->option('include-postex')
+            ? $all
+            : $all->reject(fn (Order $o) => filled($o->postex_tracking_number))->values();
+
+        if ($booked->isNotEmpty() && !$this->option('include-postex')) {
+            $this->warn(sprintf(
+                '%d order(s) already booked on PostEx — skipped (COD/airway bill already locked). Use --include-postex only if you will cancel+rebook on PostEx.',
+                $booked->count()
+            ));
+            $this->table(
+                ['ID', 'Serial', 'PostEx tracking', 'Old total'],
+                $booked->map(fn (Order $o) => [
+                    $o->id,
+                    $o->order_serial_no,
+                    $o->postex_tracking_number,
+                    number_format((float) $o->total, 2, '.', ''),
+                ])->all()
+            );
+        }
+
+        if ($orders->isEmpty()) {
+            $this->info('Nothing left to update after skipping PostEx-booked orders.');
 
             return self::SUCCESS;
         }
@@ -83,6 +112,7 @@ class BackfillFlatShippingCommand extends Command
                 $order->id,
                 $order->order_serial_no,
                 (string) $order->order_datetime,
+                $order->postex_tracking_number ?: '-',
                 number_format((float) $order->shipping_charge, 2, '.', ''),
                 number_format($newShipping, 2, '.', ''),
                 number_format((float) $order->total, 2, '.', ''),
@@ -91,7 +121,7 @@ class BackfillFlatShippingCommand extends Command
         })->all();
 
         $this->table(
-            ['ID', 'Serial', 'Datetime', 'Old ship', 'New ship', 'Old total', 'New total'],
+            ['ID', 'Serial', 'Datetime', 'PostEx', 'Old ship', 'New ship', 'Old total', 'New total'],
             $rows
         );
 
