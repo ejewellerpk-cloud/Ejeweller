@@ -249,22 +249,22 @@
                             </p>
                         </div>
                         <div class="flex flex-wrap gap-2">
-                            <button v-if="!order.postex_tracking_number" type="button" :disabled="postexLoading"
+                            <button v-if="canBookPostEx" type="button" :disabled="postexLoading"
                                 @click="bookPostEx"
                                 class="db-btn py-2 text-white bg-primary">
                                 {{ $t('button.book_postex') }}
                             </button>
-                            <button v-if="order.postex_tracking_number" type="button" :disabled="postexLoading"
+                            <button v-if="order.postex_tracking_number && !isPostExAlreadyCancelled" type="button" :disabled="postexLoading"
                                 @click="trackPostEx"
                                 class="db-btn py-2 text-white bg-gray-700">
                                 {{ $t('button.track_postex') }}
                             </button>
-                            <button v-if="order.postex_tracking_number" type="button" :disabled="postexLoading"
+                            <button v-if="order.postex_tracking_number && !isPostExAlreadyCancelled" type="button" :disabled="postexLoading"
                                 @click="openPostExAirwayBill"
                                 class="db-btn py-2 text-white bg-gray-600">
                                 {{ $t('button.postex_airway_bill') }}
                             </button>
-                            <button v-if="order.postex_tracking_number" type="button" :disabled="postexLoading"
+                            <button v-if="order.postex_tracking_number && !isPostExAlreadyCancelled" type="button" :disabled="postexLoading"
                                 @click="fetchPostExPaymentStatus"
                                 class="db-btn py-2 text-white bg-gray-500">
                                 {{ $t('button.postex_payment_status') }}
@@ -539,6 +539,9 @@ export default {
         isPostExAlreadyCancelled: function () {
             const s = String(this.order?.postex_status || "").toLowerCase();
             return s.includes("cancel");
+        },
+        canBookPostEx: function () {
+            return !this.order?.postex_tracking_number || this.isPostExAlreadyCancelled;
         },
         orderCanceledWithActivePostEx: function () {
             const canceled = this.order?.status === orderStatusEnum.CANCELED

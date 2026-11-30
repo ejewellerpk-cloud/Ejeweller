@@ -223,10 +223,19 @@ class PostExOrderService
         $this->assertEnabled();
         $tracking = $this->trackingNumber($order);
 
+        $response = [];
         try {
             $response = $this->apiClient->cancelOrder($tracking);
         } catch (PostExApiException $exception) {
-            throw new Exception($exception->getMessage(), 422);
+            // Already cancelled on PostEx portal — still clear local booking so we can rebook.
+            $msg = strtolower($exception->getMessage());
+            $alreadyGone = str_contains($msg, 'cancel')
+                || str_contains($msg, 'not found')
+                || str_contains($msg, 'already');
+            if (!$alreadyGone) {
+                throw new Exception($exception->getMessage(), 422);
+            }
+            $response = ['statusMessage' => $exception->getMessage()];
         }
 
         // Clear booking fields so the order can be rebooked with a corrected COD total.
