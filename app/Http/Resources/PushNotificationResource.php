@@ -24,6 +24,7 @@ class PushNotificationResource extends JsonResource
             'role'        => $this->role_id == 0 ? trans('all.label.all_roles') : optional($this->role)->name,
             'user_id'     => $this->user_id,
             'customer'    => $this->user_id == 0 ? trans('all.label.all_users') : optional($this->customer)->name,
+            'created_at'  => optional($this->created_at)?->toIso8601String(),
         ];
     }
 }

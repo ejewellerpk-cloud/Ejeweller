@@ -1,23 +1,46 @@
 <template>
     <LoadingComponent :props="loading" />
-    <div class="col-12">
-        <div class="db-card">
-            <div class="db-card-header">
-                <h3 class="db-card-title">{{ $t('menu.push_notifications') }}</h3>
+    <div class="col-12" v-if="Object.keys(pushNotification || {}).length">
+        <div class="overflow-hidden rounded-2xl border border-[#EFF0F6] bg-white shadow-xs">
+            <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#EFF0F6] px-5 py-4 sm:px-6">
+                <div>
+                    <div class="text-[11px] font-semibold uppercase tracking-wide text-primary">Push notification</div>
+                    <h3 class="mt-1 text-xl font-semibold text-heading">{{ pushNotification.title }}</h3>
+                </div>
+                <router-link
+                    :to="{ name: 'admin.push-notification.list' }"
+                    class="modal-btn-outline"
+                >
+                    Back to list
+                </router-link>
             </div>
-            <div class="db-card-body">
-                <div class="row">
-                    <div v-if="pushNotification.image" class="col-12 sm:col-5">
-                        <img class="db-image" alt="push_notification" :src="pushNotification.image">
+
+            <div class="grid grid-cols-1 gap-6 p-5 sm:p-6 lg:grid-cols-5">
+                <div class="lg:col-span-2" v-if="pushNotification.image">
+                    <div class="overflow-hidden rounded-xl border border-[#EFF0F6] bg-[#F7F7FC]">
+                        <img class="w-full object-cover" alt="push_notification" :src="pushNotification.image" />
                     </div>
-                    <div class="col-12 sm:col-7" :class="pushNotification.image ? 'md:pl-8' : ''">
-                        <h3 class="text-lg font-medium capitalize mb-2 text-paragraph">{{ pushNotification.title }}</h3>
-                        <label class="db-badge mb-3 db-table-badge text-green-600 bg-green-100">
+                </div>
+                <div :class="pushNotification.image ? 'lg:col-span-3' : 'lg:col-span-5'">
+                    <p class="text-sm leading-6 text-[#4E4B66] whitespace-pre-wrap">
+                        {{ pushNotification.description }}
+                    </p>
+                    <div class="mt-5 flex flex-wrap gap-2">
+                        <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F0F4FF] px-3 py-1.5 text-xs font-semibold text-[#1A56DB]">
+                            <i class="lab lab-line-administrator"></i>
+                            {{ pushNotification.role }}
+                        </span>
+                        <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3FAF7] px-3 py-1.5 text-xs font-semibold text-[#057A55]">
+                            <i class="lab lab-line-user"></i>
                             {{ pushNotification.customer }}
-                        </label>
-                        <p class="db-light-text">
-                            {{ pushNotification.description }}
-                        </p>
+                        </span>
+                        <span
+                            v-if="pushNotification.created_at"
+                            class="inline-flex items-center gap-1.5 rounded-full bg-[#F7F7FC] px-3 py-1.5 text-xs font-semibold text-[#4E4B66]"
+                        >
+                            <i class="lab lab-line-calendar"></i>
+                            {{ formatDate(pushNotification.created_at) }}
+                        </span>
                     </div>
                 </div>
             </div>
@@ -27,38 +50,44 @@
 
 <script>
 import LoadingComponent from "../components/LoadingComponent";
-import appService from "../../../services/appService";
 
 export default {
     name: "PushNotificationShowComponent",
     components: {
-        LoadingComponent
+        LoadingComponent,
     },
     data() {
         return {
             loading: {
-                isActive: false
+                isActive: false,
             },
-        }
+        };
     },
     computed: {
-        pushNotification: function () {
-            return this.$store.getters['pushNotification/show'];
-        }
+        pushNotification() {
+            return this.$store.getters["pushNotification/show"];
+        },
     },
     mounted() {
         this.loading.isActive = true;
-        this.$store.dispatch('pushNotification/show', this.$route.params.id).then(res => {
-            this.loading.isActive = false;
-        }).catch((error) => {
-            this.loading.isActive = false;
-        });
+        this.$store
+            .dispatch("pushNotification/show", this.$route.params.id)
+            .then(() => {
+                this.loading.isActive = false;
+            })
+            .catch(() => {
+                this.loading.isActive = false;
+            });
     },
     methods: {
-        statusClass: function (status) {
-            return appService.statusClass(status);
-        }
-    }
-}
-
+        formatDate(value) {
+            if (!value) return "—";
+            try {
+                return new Date(value).toLocaleString();
+            } catch (e) {
+                return value;
+            }
+        },
+    },
+};
 </script>
