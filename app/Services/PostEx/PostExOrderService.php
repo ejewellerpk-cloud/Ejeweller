@@ -23,8 +23,21 @@ class PostExOrderService
     {
         $this->assertEnabled();
 
-        if (!empty($order->postex_tracking_number)) {
+        $postexStatus = strtolower(trim((string) ($order->postex_status ?? '')));
+        $isCancelled  = $postexStatus !== '' && (
+            str_contains($postexStatus, 'cancel') || str_contains($postexStatus, 'cancelled')
+        );
+
+        if (!empty($order->postex_tracking_number) && !$isCancelled) {
             throw new Exception('This order is already booked with PostEx.', 422);
+        }
+
+        // Previous PostEx cancel left tracking on the row — clear before rebook.
+        if (!empty($order->postex_tracking_number) && $isCancelled) {
+            $order->forceFill([
+                'postex_tracking_number' => null,
+                'postex_booked_at'       => null,
+            ])->save();
         }
 
         $order->loadMissing(['shippingAddress', 'orderProducts.product']);
@@ -216,8 +229,11 @@ class PostExOrderService
             throw new Exception($exception->getMessage(), 422);
         }
 
+        // Clear booking fields so the order can be rebooked with a corrected COD total.
         $order->update([
-            'postex_status' => 'Cancelled',
+            'postex_tracking_number' => null,
+            'postex_status'          => 'Cancelled',
+            'postex_booked_at'       => null,
         ]);
 
         return $response;
