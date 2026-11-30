@@ -68,14 +68,26 @@
                             <td class="db-table-body-td">{{ formatDate(token.last_used_at) }}</td>
                             <td class="db-table-body-td">{{ formatDate(token.created_at) }}</td>
                             <td class="db-table-body-td">
-                                <button
-                                    type="button"
-                                    @click="revokeDevice(token)"
-                                    class="db-btn-outline h-[30px] text-xs !text-[#FB4E4E] !border-[#FB4E4E]"
-                                >
-                                    <i class="lab lab-line-cross"></i>
-                                    <span>{{ $t("button.revoke_push_device") }}</span>
-                                </button>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <button
+                                        v-if="mode === 'admin'"
+                                        type="button"
+                                        @click="sendTest(token)"
+                                        class="db-btn-outline h-[30px] text-xs !text-primary !border-primary"
+                                        :disabled="sendingTokenId === token.id"
+                                    >
+                                        <i class="lab lab-line-notification"></i>
+                                        <span>{{ $t("button.send_test_push") || "Test" }}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="revokeDevice(token)"
+                                        class="db-btn-outline h-[30px] text-xs !text-[#FB4E4E] !border-[#FB4E4E]"
+                                    >
+                                        <i class="lab lab-line-cross"></i>
+                                        <span>{{ $t("button.revoke_push_device") }}</span>
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     </tbody>
@@ -111,6 +123,7 @@ export default {
                 isActive: false,
             },
             loadError: null,
+            sendingTokenId: null,
         };
     },
     computed: {
@@ -148,6 +161,24 @@ export default {
             } catch (e) {
                 return value;
             }
+        },
+        sendTest: function (token) {
+            this.sendingTokenId = token.id;
+            this.$store
+                .dispatch("pushNotification/test", {
+                    target: "token",
+                    token_id: token.id,
+                    title: "Test push",
+                    description: "Manual test push to this device from admin.",
+                })
+                .then((res) => {
+                    this.sendingTokenId = null;
+                    alertService.success(res.data.message || "Test push sent");
+                })
+                .catch((err) => {
+                    this.sendingTokenId = null;
+                    alertService.error(err.response?.data?.message || this.$t("error.something_wrong"));
+                });
         },
         revokeDevice: function (token) {
             appService.destroyConfirmation().then(() => {

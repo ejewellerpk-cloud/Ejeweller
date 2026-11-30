@@ -14,8 +14,14 @@ class FirebaseService
 {
     public $filePath;
 
-    public function sendNotification($data, $fcmTokens, $topicName)
+    public function sendNotification($data, $fcmTokens, $topicName): array|string
     {
+        $result = [
+            'tokens'  => 0,
+            'sent'    => 0,
+            'failed'  => 0,
+            'errors'  => [],
+        ];
 
         try {
             $notification = Settings::group('notification')->all();
@@ -29,6 +35,8 @@ class FirebaseService
                 static fn ($token) => is_string($token) ? trim($token) : '',
                 is_array($fcmTokens) ? $fcmTokens : []
             ))));
+
+            $result['tokens'] = count($fcmTokens);
 
             $client  = new Client();
             $headers = [
@@ -74,14 +82,21 @@ class FirebaseService
                         'body'    => json_encode($payload),
                         'timeout' => 8,
                     ]);
+                    $result['sent']++;
                 } catch (\Throwable $th) {
+                    $result['failed']++;
                     $message = $th->getMessage();
+                    if (count($result['errors']) < 5) {
+                        $result['errors'][] = $message;
+                    }
                     if (str_contains($message, 'NOT_FOUND') || str_contains($message, 'Unregistered') || str_contains($message, 'invalid-argument')) {
                         app(UserFcmTokenService::class)->deactivateByToken($fcmToken);
                     }
                     Log::info($message);
                 }
             }
+
+            return $result;
         } catch (Exception $e) {
             Log::info($e->getMessage());
             return $e->getMessage();

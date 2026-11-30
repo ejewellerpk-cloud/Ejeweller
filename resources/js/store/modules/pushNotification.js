@@ -108,6 +108,15 @@ export const pushNotification = {
                 });
             });
         },
+        test: function (context, payload) {
+            return new Promise((resolve, reject) => {
+                axios.post('/admin/push-notification/test', payload).then((res) => {
+                    resolve(res);
+                }).catch((err) => {
+                    reject(err);
+                });
+            });
+        },
     },
     mutations: {
         lists: function (state, payload) {

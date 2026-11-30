@@ -9,6 +9,7 @@ use App\Http\Requests\PaginateRequest;
 use App\Exports\PushNotificationExport;
 use App\Services\PushNotificationService;
 use App\Http\Requests\PushNotificationRequest;
+use App\Http\Requests\TestPushNotificationRequest;
 use Illuminate\Routing\Controllers\Middleware;
 use App\Http\Resources\PushNotificationResource;
 use Illuminate\Routing\Controllers\HasMiddleware;
@@ -28,11 +29,27 @@ class PushNotificationController extends AdminController implements HasMiddlewar
         return [
             new Middleware('permission:push-notifications', only: ['index']),
             new Middleware('permission:push-notifications', only: ['export']),
-            new Middleware('permission:push-notifications_create', only: ['store']),
+            new Middleware('permission:push-notifications_create', only: ['store', 'test']),
             new Middleware('permission:push-notifications_delete', only: ['destroy']),
             new Middleware('permission:push-notifications_show', only: ['show']),
 
         ];
+    }
+
+    public function test(
+        TestPushNotificationRequest $request
+    ): \Illuminate\Http\Response|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory|\Illuminate\Http\JsonResponse {
+        try {
+            $result = $this->pushNotificationService->sendTest($request, $request->user());
+
+            return response()->json([
+                'status'  => true,
+                'message' => $result['message'],
+                'data'    => $result,
+            ]);
+        } catch (Exception $exception) {
+            return response(['status' => false, 'message' => $exception->getMessage()], 422);
+        }
     }
     public function index(PaginateRequest $request): \Illuminate\Http\Response | \Illuminate\Http\Resources\Json\AnonymousResourceCollection | \Illuminate\Contracts\Foundation\Application | \Illuminate\Contracts\Routing\ResponseFactory
     {

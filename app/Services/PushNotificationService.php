@@ -92,6 +92,98 @@ class PushNotificationService
     }
 
     /**
+     * Send a one-off test push without saving a promotion record.
+     *
+     * @throws Exception
+     */
+    public function sendTest(\App\Http\Requests\TestPushNotificationRequest $request, User $admin): array
+    {
+        try {
+            $target = $request->input('target');
+            $tokens = [];
+
+            if ($target === 'me') {
+                $tokens = app(UserFcmTokenService::class)->getActiveTokenStrings([$admin->id]);
+                if (blank($tokens)) {
+                    if (!blank($admin->web_token)) {
+                        $tokens[] = $admin->web_token;
+                    }
+                    if (!blank($admin->device_token)) {
+                        $tokens[] = $admin->device_token;
+                    }
+                }
+            } elseif ($target === 'user') {
+                $userId = (int) $request->input('user_id');
+                $tokens = app(UserFcmTokenService::class)->getActiveTokenStrings([$userId]);
+                if (blank($tokens)) {
+                    $user = User::find($userId);
+                    if ($user) {
+                        if (!blank($user->web_token)) {
+                            $tokens[] = $user->web_token;
+                        }
+                        if (!blank($user->device_token)) {
+                            $tokens[] = $user->device_token;
+                        }
+                    }
+                }
+            } else {
+                $tokenString = trim((string) $request->input('fcm_token'));
+                if ($request->filled('token_id')) {
+                    $record = \App\Models\UserFcmToken::query()
+                        ->where('id', (int) $request->input('token_id'))
+                        ->where('is_active', true)
+                        ->first();
+                    if ($record) {
+                        $tokenString = $record->token;
+                    }
+                }
+                if ($tokenString !== '') {
+                    $tokens[] = $tokenString;
+                }
+            }
+
+            $tokens = array_values(array_unique(array_filter($tokens)));
+
+            if (blank($tokens)) {
+                throw new Exception('No active FCM tokens found for the selected target.', 422);
+            }
+
+            $payload              = new \stdClass();
+            $payload->title       = $request->input('title');
+            $payload->description = strip_tags((string) $request->input('description'));
+            $payload->image       = null;
+
+            $firebase = new FirebaseService();
+            $result   = $firebase->sendNotification($payload, $tokens, 'test');
+
+            if (is_string($result)) {
+                throw new Exception($result, 422);
+            }
+
+            return [
+                'target'      => $target,
+                'user_id'     => $target === 'user' ? (int) $request->input('user_id') : ($target === 'me' ? $admin->id : null),
+                'tokens'      => (int) ($result['tokens'] ?? count($tokens)),
+                'sent'        => (int) ($result['sent'] ?? 0),
+                'failed'      => (int) ($result['failed'] ?? 0),
+                'errors'      => $result['errors'] ?? [],
+                'message'     => sprintf(
+                    'Test push sent to %d device(s) (%d ok, %d failed).',
+                    (int) ($result['tokens'] ?? count($tokens)),
+                    (int) ($result['sent'] ?? 0),
+                    (int) ($result['failed'] ?? 0)
+                ),
+            ];
+        } catch (Exception $exception) {
+            Log::info($exception->getMessage());
+            throw new Exception(
+                $exception->getCode() === 422 ? $exception->getMessage() : QueryExceptionLibrary::message($exception),
+                422
+            );
+        }
+    }
+
+    /**
      * @throws Exception
      */
     public function show(PushNotification $pushNotification): PushNotification

@@ -17,6 +17,7 @@
                             <ExcelComponent :method="xls" />
                         </div>
                     </div>
+                    <PushNotificationTestComponent v-if="permissionChecker('push-notifications_create')" />
                     <PushNotificationCreateComponent :props="props" v-if="permissionChecker('push-notifications_create')" />
                 </div>
             </div>
@@ -121,6 +122,7 @@
 <script>
 import LoadingComponent from "../components/LoadingComponent";
 import PushNotificationCreateComponent from "./PushNotificationCreateComponent";
+import PushNotificationTestComponent from "./PushNotificationTestComponent";
 import alertService from "../../../services/alertService";
 import PaginationTextComponent from "../components/pagination/PaginationTextComponent";
 import PaginationBox from "../components/pagination/PaginationBox";
@@ -145,6 +147,7 @@ export default {
         PaginationBox,
         PaginationTextComponent,
         PushNotificationCreateComponent,
+        PushNotificationTestComponent,
         LoadingComponent,
         SmIconDeleteComponent,
         SmModalEditComponent,
