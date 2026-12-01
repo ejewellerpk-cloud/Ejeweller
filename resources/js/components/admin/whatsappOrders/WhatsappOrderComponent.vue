@@ -373,7 +373,10 @@ export default {
                 return;
             }
             this.$store
-                .dispatch("city/citiesByState", stateName)
+                .dispatch("city/citiesByState", {
+                    state: stateName,
+                    country: this.shippingForm.shipping_country,
+                })
                 .then((res) => {
                     this.cities = res.data?.data || [];
                 })
@@ -409,7 +412,10 @@ export default {
             }
 
             try {
-                const cityRes = await this.$store.dispatch("city/citiesByState", state);
+                const cityRes = await this.$store.dispatch("city/citiesByState", {
+                    state,
+                    country,
+                });
                 this.cities = cityRes.data?.data || [];
                 this.shippingForm.shipping_city = city;
             } catch (e) {

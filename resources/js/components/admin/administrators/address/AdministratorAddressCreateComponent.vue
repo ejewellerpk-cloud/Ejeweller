@@ -211,7 +211,10 @@ export default {
             this.props.form.city = null;
             this.props.cities = [];
 
-            this.$store.dispatch('city/citiesByState', stateName)
+            this.$store.dispatch('city/citiesByState', {
+                state: stateName,
+                country: this.props.form.country,
+            })
                 .then((res) => {
                     this.props.cities = res.data.data;
                 })

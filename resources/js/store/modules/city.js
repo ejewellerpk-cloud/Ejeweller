@@ -110,12 +110,23 @@ export const city = {
             context.commit("reset");
         },
         citiesByState: function (context, payload) {
+            let stateName = payload;
+            let countryName = "";
+            if (typeof payload === "object" && payload !== null) {
+                stateName = payload.state;
+                countryName = payload.country || "";
+            }
             return new Promise((resolve, reject) => {
-                axios.get(`admin/city/cities/${payload}`).then((res) => {
-                    resolve(res);
-                }).catch((err) => {
-                    reject(err);
-                });
+                axios
+                    .get(`admin/city/cities/${stateName}`, {
+                        params: { country: countryName },
+                    })
+                    .then((res) => {
+                        resolve(res);
+                    })
+                    .catch((err) => {
+                        reject(err);
+                    });
             });
         }
     },

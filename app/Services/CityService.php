@@ -8,6 +8,7 @@ use App\Enums\Status;
 use Carbon\Carbon;
 use Exception;
 use App\Models\City;
+use App\Models\Country;
 use App\Models\State;
 use App\Libraries\AppLibrary;
 use Illuminate\Support\Facades\DB;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use App\Http\Requests\CityRequest;
 use App\Http\Requests\PaginateRequest;
 use App\Libraries\QueryExceptionLibrary;
+use Dipokhalder\Settings\Facades\Settings;
 
 class CityService
 {
@@ -122,19 +124,67 @@ class CityService
         }
     }
 
-    public function citiesByState($state_name)
+    public function citiesByState($state_name, $country_name = null)
     {
-        $state = State::where('name', '=', $state_name)->first();
+        $state = $this->resolveStateByName((string) $state_name, $country_name);
+
         if (!$state) {
             return [];
         }
+
         try {
             return City::with('state')
                 ->where('status', Status::ACTIVE)
-                ->where('state_id', $state->id)->orderBy('name', 'asc')->get();
+                ->where('state_id', $state->id)
+                ->orderBy('name', 'asc')
+                ->get();
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
+    }
+
+    /**
+     * Prefer country-scoped state (Pakistan Punjab ≠ India Punjab).
+     */
+    private function resolveStateByName(string $stateName, $countryName = null): ?State
+    {
+        $stateName = trim($stateName);
+        if ($stateName === '') {
+            return null;
+        }
+
+        $countryName = is_string($countryName) ? trim($countryName) : '';
+        if ($countryName === '') {
+            $countryName = trim((string) request('country', ''));
+        }
+
+        if ($countryName !== '') {
+            $country = Country::where('name', '=', $countryName)->first();
+            if ($country) {
+                $state = State::where('name', '=', $stateName)
+                    ->where('country_id', $country->id)
+                    ->first();
+                if ($state) {
+                    return $state;
+                }
+            }
+        }
+
+        $companyCountryCode = Settings::group('company')->get('company_country_code');
+        if ($companyCountryCode) {
+            $companyCountry = Country::where('code', '=', $companyCountryCode)->first();
+            if ($companyCountry) {
+                $state = State::where('name', '=', $stateName)
+                    ->where('country_id', $companyCountry->id)
+                    ->first();
+                if ($state) {
+                    return $state;
+                }
+            }
+        }
+
+        // Last resort — ambiguous names like "Punjab" may pick the wrong country.
+        return State::where('name', '=', $stateName)->orderBy('id')->first();
     }
 }

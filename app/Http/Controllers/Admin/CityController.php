@@ -79,7 +79,9 @@ class CityController extends AdminController implements HasMiddleware
     public function citiesByState($stateName)
     {
         try {
-            return CityResource::collection($this->cityService->citiesByState($stateName));
+            return CityResource::collection(
+                $this->cityService->citiesByState($stateName, request('country'))
+            );
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception($exception->getMessage(), 422);

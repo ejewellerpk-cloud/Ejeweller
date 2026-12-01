@@ -167,7 +167,10 @@ export default {
                         .then((res) => {
                             this.props.states = res.data.data;
                         })
-                    await this.$store.dispatch('city/citiesByState', supplier.state)
+                    await this.$store.dispatch('city/citiesByState', {
+                        state: supplier.state,
+                        country: supplier.country,
+                    })
                         .then((res) => {
                             this.props.cities = res.data.data;
                         })
