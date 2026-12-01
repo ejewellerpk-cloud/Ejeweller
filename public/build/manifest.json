@@ -128,6 +128,15 @@
       "_vendor-vuex-CleJmO-I.js"
     ]
   },
+  "_OrderWhatsappMessagesModal-C3egKKJj.js": {
+    "file": "assets/OrderWhatsappMessagesModal-C3egKKJj.js",
+    "name": "OrderWhatsappMessagesModal",
+    "imports": [
+      "_appZone-CHYFy79a.js",
+      "_addressTypeEnum-B8tmtoFX.js",
+      "_vendor-vuex-CleJmO-I.js"
+    ]
+  },
   "_PaginationComponent-BHnZR1nY.js": {
     "file": "assets/PaginationComponent-BHnZR1nY.js",
     "name": "PaginationComponent",
@@ -731,12 +740,12 @@
     "src": "public/themes/default/fonts/urbanist/Urbanist-SemiBold.ttf"
   },
   "resources/css/app.css": {
-    "file": "assets/app-Cqekm4bD.css",
+    "file": "assets/app-BBIJBM0q.css",
     "src": "resources/css/app.css",
     "isEntry": true
   },
   "resources/js/admin.js": {
-    "file": "assets/admin-CHSzL_Ar.js",
+    "file": "assets/admin-D2IXTu8K.js",
     "name": "admin",
     "src": "resources/js/admin.js",
     "isEntry": true,
@@ -1610,7 +1619,7 @@
     ]
   },
   "resources/js/components/admin/onlineOrders/OnlineOrderListComponent.vue": {
-    "file": "assets/OnlineOrderListComponent-Dr7KWycq.js",
+    "file": "assets/OnlineOrderListComponent-BIBJpYWL.js",
     "name": "OnlineOrderListComponent",
     "src": "resources/js/components/admin/onlineOrders/OnlineOrderListComponent.vue",
     "isDynamicEntry": true,
@@ -1635,12 +1644,12 @@
       "_addressTypeEnum-B8tmtoFX.js"
     ],
     "css": [
-      "assets/OnlineOrderListComponent-DiIf-oM-.css",
+      "assets/OnlineOrderListComponent-H9G5EfBv.css",
       "assets/main-SNBWRz00.css"
     ]
   },
   "resources/js/components/admin/onlineOrders/OnlineOrderShowComponent.vue": {
-    "file": "assets/OnlineOrderShowComponent-DBNoMZCY.js",
+    "file": "assets/OnlineOrderShowComponent-CEsLeuqH.js",
     "name": "OnlineOrderShowComponent",
     "src": "resources/js/components/admin/onlineOrders/OnlineOrderShowComponent.vue",
     "isDynamicEntry": true,
@@ -1653,6 +1662,7 @@
       "_vendor-vuex-CleJmO-I.js",
       "_vue3-print-nb.es-rq70L8IB.js",
       "_OnlineOrderCancelModal-BCzHjtN_.js",
+      "_OrderWhatsappMessagesModal-C3egKKJj.js",
       "_orderAddresses-D7Q8EwQZ.js",
       "_index-ClVfxsQP.js",
       "_vendor-toast-DoMV14bu.js",
@@ -4135,12 +4145,13 @@
     ]
   },
   "resources/js/components/admin/whatsappOrders/WhatsappOrderShowComponent.vue": {
-    "file": "assets/WhatsappOrderShowComponent-8E1qFpDe.js",
+    "file": "assets/WhatsappOrderShowComponent-Bx90ZFww.js",
     "name": "WhatsappOrderShowComponent",
     "src": "resources/js/components/admin/whatsappOrders/WhatsappOrderShowComponent.vue",
     "isDynamicEntry": true,
     "imports": [
       "_LoadingComponent-DP6O-Uf7.js",
+      "_OrderWhatsappMessagesModal-C3egKKJj.js",
       "_appZone-CHYFy79a.js",
       "_paymentStatusEnum-BFZ-8Kbc.js",
       "_addressTypeEnum-B8tmtoFX.js",

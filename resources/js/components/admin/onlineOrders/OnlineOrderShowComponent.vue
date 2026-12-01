@@ -49,6 +49,14 @@
                     </button>
                     <button
                         type="button"
+                        @click="openWhatsappMessages"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-[#25D366] text-white"
+                    >
+                        <i class="fa-brands fa-whatsapp"></i>
+                        <span class="text-sm capitalize text-white">WhatsApp</span>
+                    </button>
+                    <button
+                        type="button"
                         :disabled="slipPrintLoading"
                         @click="printShippingSlip"
                         class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-gray-700"
@@ -60,6 +68,14 @@
 
                 <div class="flex flex-wrap gap-3"
                     v-else-if="order.status !== enums.orderStatusEnum.REJECTED && order.status !== enums.orderStatusEnum.CANCELED">
+                    <button
+                        type="button"
+                        @click="openWhatsappMessages"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-[#25D366] text-white"
+                    >
+                        <i class="fa-brands fa-whatsapp"></i>
+                        <span class="text-sm capitalize text-white">WhatsApp</span>
+                    </button>
                     <div class="relative">
                         <select v-model="payment_status" @change="changePaymentStatus($event)"
                             class="text-sm capitalize appearance-none pl-4 pr-10 h-[38px] rounded border border-primary bg-white text-primary">
@@ -114,6 +130,14 @@
 
                 <div class="flex flex-wrap gap-3"
                     v-else-if="order.id && (order.status === enums.orderStatusEnum.REJECTED || order.status === enums.orderStatusEnum.CANCELED)">
+                    <button
+                        type="button"
+                        @click="openWhatsappMessages"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-[#25D366] text-white"
+                    >
+                        <i class="fa-brands fa-whatsapp"></i>
+                        <span class="text-sm capitalize text-white">WhatsApp</span>
+                    </button>
                     <button
                         v-if="order.postex_tracking_number && !isPostExAlreadyCancelled"
                         type="button"
@@ -429,6 +453,7 @@
         @loading="loading.isActive = $event"
         @saved="onAddressSaved"
     />
+    <OrderWhatsappMessagesModal ref="whatsappMessagesModal" />
 </template>
 
 <script>
@@ -446,6 +471,7 @@ import OnlineOrderReceiptComponent from "./OnlineOrderReceiptComponent";
 import OnlineOrderShippingSlipPrintComponent from "./OnlineOrderShippingSlipPrintComponent.vue";
 import OnlineOrderCancelModal from "./OnlineOrderCancelModal.vue";
 import OnlineOrderAddressEditModal from "./OnlineOrderAddressEditModal.vue";
+import OrderWhatsappMessagesModal from "../components/OrderWhatsappMessagesModal.vue";
 import { addressKindTitleKey, getDisplayOrderAddresses } from "../../../utils/orderAddresses";
 
 export default {
@@ -455,6 +481,7 @@ export default {
         OnlineOrderShippingSlipPrintComponent,
         OnlineOrderCancelModal,
         OnlineOrderAddressEditModal,
+        OrderWhatsappMessagesModal,
         LoadingComponent,
         OnlineOrderReasonComponent
     },
@@ -597,6 +624,12 @@ export default {
                 return;
             }
             this.$refs.addressEditModal?.open(this.order.id, address || {});
+        },
+        openWhatsappMessages: function () {
+            if (!this.order?.id) {
+                return;
+            }
+            this.$refs.whatsappMessagesModal?.open(this.order);
         },
         onAddressSaved: function () {
             if (this.order?.postex_tracking_number && !this.isPostExAlreadyCancelled) {

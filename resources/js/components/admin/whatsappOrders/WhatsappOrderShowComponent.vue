@@ -44,9 +44,25 @@
                         <i class="lab lab-fill-save"></i>
                         <span class="text-sm capitalize text-white">{{ $t('button.accept') }}</span>
                     </button>
+                    <button
+                        type="button"
+                        @click="openWhatsappMessages"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-[#25D366] text-white"
+                    >
+                        <i class="fa-brands fa-whatsapp"></i>
+                        <span class="text-sm capitalize text-white">WhatsApp</span>
+                    </button>
                 </div>
 
                 <div class="flex flex-wrap gap-3" v-else-if="order.status !== enums.orderStatusEnum.REJECTED && order.status !== enums.orderStatusEnum.CANCELED">
+                    <button
+                        type="button"
+                        @click="openWhatsappMessages"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-[#25D366] text-white"
+                    >
+                        <i class="fa-brands fa-whatsapp"></i>
+                        <span class="text-sm capitalize text-white">WhatsApp</span>
+                    </button>
                     <div class="relative">
                         <select v-model="payment_status" @change="changePaymentStatus($event)"
                             class="text-sm capitalize appearance-none pl-4 pr-10 h-[38px] rounded border border-primary bg-white text-primary">
@@ -65,6 +81,20 @@
                         </select>
                         <i class="lab lab-line-chevron-down lab-font-size-16 absolute top-1/2 right-3.5 -translate-y-1/2 text-primary"></i>
                     </div>
+                </div>
+
+                <div
+                    class="flex flex-wrap gap-3"
+                    v-else-if="order.id && (order.status === enums.orderStatusEnum.REJECTED || order.status === enums.orderStatusEnum.CANCELED)"
+                >
+                    <button
+                        type="button"
+                        @click="openWhatsappMessages"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-[#25D366] text-white"
+                    >
+                        <i class="fa-brands fa-whatsapp"></i>
+                        <span class="text-sm capitalize text-white">WhatsApp</span>
+                    </button>
                 </div>
             </div>
         </div>
@@ -192,10 +222,13 @@
             </div>
         </div>
     </div>
+
+    <OrderWhatsappMessagesModal ref="whatsappMessagesModal" />
 </template>
 
 <script>
 import LoadingComponent from "../components/LoadingComponent";
+import OrderWhatsappMessagesModal from "../components/OrderWhatsappMessagesModal.vue";
 import alertService from "../../../services/alertService";
 import appService from "../../../services/appService";
 import orderStatusEnum from "../../../enums/modules/orderStatusEnum";
@@ -207,6 +240,7 @@ export default {
     name: "WhatsappOrderShowComponent",
     components: {
         LoadingComponent,
+        OrderWhatsappMessagesModal,
     },
     data() {
         return {
@@ -271,6 +305,12 @@ export default {
     methods: {
         addressTitle: function (kind) {
             return this.$t(addressKindTitleKey(kind));
+        },
+        openWhatsappMessages: function () {
+            if (!this.order?.id) {
+                return;
+            }
+            this.$refs.whatsappMessagesModal?.open(this.order);
         },
         statusClass: function (status) {
             return appService.statusClass(status);
