@@ -23,9 +23,17 @@ class PushNotification extends Model implements HasMedia
 
     public function getImageAttribute()
     {
-        if (!empty($this->getFirstMediaUrl('pushNotifications'))) {
-            return asset($this->getFirstMediaUrl('pushNotifications'));
+        $url = $this->getFirstMediaUrl('pushNotifications');
+        if (blank($url)) {
+            return null;
         }
+
+        // Spatie may already return an absolute URL — never wrap that in asset().
+        if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
+            return $url;
+        }
+
+        return asset(ltrim($url, '/'));
     }
 
     public function role()

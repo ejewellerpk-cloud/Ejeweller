@@ -282,16 +282,17 @@ UI: `UserFcmTokensComponent.vue`, `AllUserFcmTokensComponent.vue`.
 
 ## 12. Design rules / gotchas (for ChatGPT)
 
-1. **Never** pass the PWA `/serviceworker.js` registration into `getToken`. Use dedicated messaging SW.  
-2. **Serialize** `getToken` (one in-flight promise).  
-3. Audience targeting must **not** fall back from role → everyone.  
-4. Empty audience or 0 successful sends must return **422**, not fake success.  
-5. Prefer `user_fcm_tokens`; keep legacy columns only as fallback.  
-6. Deactivate dead tokens on FCM `UNREGISTERED` / `NOT_FOUND`.  
-7. `measurement_id` is optional; VAPID + core Firebase web config are required.  
+1. **Never** pass the PWA `/serviceworker.js` registration into `getToken`. Use dedicated messaging SW; abort if that SW is missing.  
+2. **Serialize** `getToken` (one in-flight promise); always clear the lock in `finally` so retries work.  
+3. Audience targeting must **not** fall back from role → everyone. Role sends may still merge **that role’s** legacy tokens.  
+4. Empty audience or 0 FCM-accepted sends must return **422**, not fake success.  
+5. Prefer `user_fcm_tokens`; merge legacy columns (deduped) via `getSendableTokenStrings*`.  
+6. Deactivate dead tokens only on FCM `UNREGISTERED` / `NOT_FOUND` / `SENDER_ID_MISMATCH` — **never** on `INVALID_ARGUMENT` (payload bugs).  
+7. `measurement_id` is optional; VAPID + core Firebase web config are required. Admin FCM init must wait for settings load.  
 8. Page + messaging SW Firebase **project** must match.  
 9. Payload uses **both** `notification` and `data` for reliable web display + app hooks.  
-10. Admin “device count” = active structured tokens + non-duplicate legacy tokens.
+10. Admin “device count” = active structured tokens + non-duplicate legacy tokens.  
+11. Server “sent/accepted” means **FCM accepted the HTTP message**, not that the OS tray displayed it.
 
 ---
 

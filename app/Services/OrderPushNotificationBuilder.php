@@ -7,7 +7,6 @@ use App\Enums\OrderStatus;
 use App\Enums\SwitchBox;
 use App\Models\NotificationAlert;
 use App\Models\Order;
-use App\Models\User;
 use Exception;
 use Illuminate\Support\Facades\Log;
 
@@ -26,26 +25,26 @@ class OrderPushNotificationBuilder
 
     public function send(): void
     {
-        if (!blank($this->order)) {
-            $fcmTokenArray = app(UserFcmTokenService::class)->getActiveTokenStrings([$this->order->user_id]);
+        if (blank($this->order)) {
+            Log::warning('fcm.order.skip', [
+                'order_id' => $this->orderId,
+                'reason'   => 'order_not_found',
+                'status'   => $this->status,
+            ]);
+            return;
+        }
 
-            if (blank($fcmTokenArray)) {
-                $user = User::find($this->order->user_id);
-                if (!blank($user)) {
-                    if (!blank($user->web_token)) {
-                        $fcmTokenArray[] = $user->web_token;
-                    }
-                    if (!blank($user->device_token)) {
-                        $fcmTokenArray[] = $user->device_token;
-                    }
-                }
-            }
+        $fcmTokenArray = app(UserFcmTokenService::class)->getSendableTokenStrings([(int) $this->order->user_id]);
 
-            $fcmTokenArray = array_values(array_unique(array_filter($fcmTokenArray)));
+        Log::info('fcm.order.customer_event', [
+            'order_id'    => $this->orderId,
+            'status'      => $this->status,
+            'user_id'     => $this->order->user_id,
+            'token_count' => count($fcmTokenArray),
+        ]);
 
-            if (!blank($fcmTokenArray)) {
-                $this->message($fcmTokenArray, $this->status, $this->orderId);
-            }
+        if (!blank($fcmTokenArray)) {
+            $this->message($fcmTokenArray, $this->status, $this->orderId);
         }
     }
 
@@ -77,9 +76,27 @@ class OrderPushNotificationBuilder
             ];
 
             $firebase = new FirebaseService();
-            $firebase->sendNotification($pushNotification, $fcmTokenArray, "Order Notification");
+            $result   = $firebase->sendNotification($pushNotification, $fcmTokenArray, "Order Notification");
+
+            if (is_string($result)) {
+                Log::warning('fcm.order.send_aborted', [
+                    'order_id' => $orderId,
+                    'message'  => $result,
+                ]);
+                return;
+            }
+
+            Log::info('fcm.order.send_result', [
+                'order_id'  => $orderId,
+                'accepted'  => $result['accepted'] ?? $result['sent'] ?? 0,
+                'failed'    => $result['failed'] ?? 0,
+                'tokens'    => $result['tokens'] ?? 0,
+            ]);
         } catch (Exception $e) {
-            Log::info($e->getMessage());
+            Log::warning('fcm.order.send_exception', [
+                'order_id' => $orderId,
+                'message'  => $e->getMessage(),
+            ]);
         }
     }
 

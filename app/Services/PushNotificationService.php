@@ -69,29 +69,14 @@ class PushNotificationService
 
             $tokenService = app(UserFcmTokenService::class);
             if ((int) $pushNotification->role_id === 0 && (int) $pushNotification->user_id === 0) {
-                // Everyone: prefer structured tokens, then legacy columns as last resort.
-                $fcmTokenArray = $tokenService->getActiveTokenStrings();
-                if (blank($fcmTokenArray)) {
-                    $fcmWebDeviceToken    = User::whereNotNull('web_token')->pluck('web_token')->toArray();
-                    $fcmMobileDeviceToken = User::whereNotNull('device_token')->pluck('device_token')->toArray();
-                    $fcmTokenArray        = array_values(array_unique(array_merge($fcmWebDeviceToken, $fcmMobileDeviceToken)));
-                }
+                $fcmTokenArray = $tokenService->getSendableTokenStrings();
             } elseif ((int) $pushNotification->user_id > 0) {
-                $userId = (int) $pushNotification->user_id;
-                $fcmTokenArray = $tokenService->getActiveTokenStrings([$userId]);
-                if (blank($fcmTokenArray)) {
-                    $user = User::find($userId);
-                    $fcmTokenArray = array_values(array_filter([
-                        $user?->web_token,
-                        $user?->device_token,
-                    ]));
-                }
+                $fcmTokenArray = $tokenService->getSendableTokenStrings([(int) $pushNotification->user_id]);
             } else {
-                // Role-targeted: never fall back to all users.
-                $fcmTokenArray = $tokenService->getActiveTokenStrings(null, (int) $pushNotification->role_id);
+                // Role-targeted: structured + legacy for that role only (never everyone).
+                $fcmTokenArray = $tokenService->getSendableTokenStrings(null, (int) $pushNotification->role_id);
             }
 
-            $fcmTokenArray = array_values(array_unique(array_filter($fcmTokenArray)));
             if (blank($fcmTokenArray)) {
                 throw new Exception('No active FCM devices found for the selected audience.', 422);
             }
@@ -101,16 +86,18 @@ class PushNotificationService
             if (is_string($result)) {
                 throw new Exception($result, 422);
             }
-            if (($result['sent'] ?? 0) < 1) {
+            if (($result['accepted'] ?? $result['sent'] ?? 0) < 1) {
                 $detail = ! empty($result['errors']) ? ' '.implode(' | ', array_slice($result['errors'], 0, 2)) : '';
                 throw new Exception('Push failed for all '.$result['tokens'].' device(s).'.$detail, 422);
             }
 
-            // Attach delivery stats for the API resource/message.
+            // Attach FCM acceptance stats (not browser-display proof).
             $pushNotification->setAttribute('delivery', [
-                'tokens' => (int) ($result['tokens'] ?? 0),
-                'sent'   => (int) ($result['sent'] ?? 0),
-                'failed' => (int) ($result['failed'] ?? 0),
+                'tokens'      => (int) ($result['tokens'] ?? 0),
+                'accepted'    => (int) ($result['accepted'] ?? $result['sent'] ?? 0),
+                'sent'        => (int) ($result['accepted'] ?? $result['sent'] ?? 0),
+                'failed'      => (int) ($result['failed'] ?? 0),
+                'deactivated' => (int) ($result['deactivated'] ?? 0),
             ]);
 
             return $pushNotification;
@@ -134,30 +121,13 @@ class PushNotificationService
             $target = $request->input('target');
             $tokens = [];
 
+            $tokenService = app(UserFcmTokenService::class);
+
             if ($target === 'me') {
-                $tokens = app(UserFcmTokenService::class)->getActiveTokenStrings([$admin->id]);
-                if (blank($tokens)) {
-                    if (!blank($admin->web_token)) {
-                        $tokens[] = $admin->web_token;
-                    }
-                    if (!blank($admin->device_token)) {
-                        $tokens[] = $admin->device_token;
-                    }
-                }
+                $tokens = $tokenService->getSendableTokenStrings([$admin->id]);
             } elseif ($target === 'user') {
                 $userId = (int) $request->input('user_id');
-                $tokens = app(UserFcmTokenService::class)->getActiveTokenStrings([$userId]);
-                if (blank($tokens)) {
-                    $user = User::find($userId);
-                    if ($user) {
-                        if (!blank($user->web_token)) {
-                            $tokens[] = $user->web_token;
-                        }
-                        if (!blank($user->device_token)) {
-                            $tokens[] = $user->device_token;
-                        }
-                    }
-                }
+                $tokens = $tokenService->getSendableTokenStrings([$userId]);
             } else {
                 $tokenString = trim((string) $request->input('fcm_token'));
                 if ($request->filled('token_id')) {
@@ -192,27 +162,31 @@ class PushNotificationService
                 throw new Exception($result, 422);
             }
 
-            $sent   = (int) ($result['sent'] ?? 0);
-            $failed = (int) ($result['failed'] ?? 0);
-            $total  = (int) ($result['tokens'] ?? count($tokens));
-            $errors = $result['errors'] ?? [];
+            $accepted    = (int) ($result['accepted'] ?? $result['sent'] ?? 0);
+            $failed      = (int) ($result['failed'] ?? 0);
+            $deactivated = (int) ($result['deactivated'] ?? 0);
+            $total       = (int) ($result['tokens'] ?? count($tokens));
+            $errors      = $result['errors'] ?? [];
 
-            if ($sent < 1) {
+            if ($accepted < 1) {
                 $detail = ! empty($errors) ? ' '.implode(' | ', array_slice($errors, 0, 2)) : '';
                 throw new Exception('Test push failed for all '.$total.' device(s).'.$detail, 422);
             }
 
             return [
-                'target'      => $target,
-                'user_id'     => $target === 'user' ? (int) $request->input('user_id') : ($target === 'me' ? $admin->id : null),
-                'tokens'      => $total,
-                'sent'        => $sent,
-                'failed'      => $failed,
-                'errors'      => $errors,
-                'message'     => sprintf(
-                    'Test push sent to %d device(s) (%d ok, %d failed).%s',
+                'target'       => $target,
+                'user_id'      => $target === 'user' ? (int) $request->input('user_id') : ($target === 'me' ? $admin->id : null),
+                'tokens'       => $total,
+                'accepted'     => $accepted,
+                'sent'         => $accepted,
+                'failed'       => $failed,
+                'deactivated'  => $deactivated,
+                'errors'       => $errors,
+                'display_note' => $result['display_note'] ?? null,
+                'message'      => sprintf(
+                    'FCM accepted %d of %d token(s) (%d failed). Tray display is confirmed only on the device.%s',
+                    $accepted,
                     $total,
-                    $sent,
                     $failed,
                     $failed > 0 && ! empty($errors) ? ' '.($errors[0] ?? '') : ''
                 ),

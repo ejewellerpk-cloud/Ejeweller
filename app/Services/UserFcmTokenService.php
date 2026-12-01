@@ -29,17 +29,28 @@ class UserFcmTokenService
     {
         try {
             $platform = $request->input('platform', FcmPlatform::WEB);
+            $token    = (string) $request->token;
 
             if ($request->device_id) {
-                UserFcmToken::where('user_id', $user->id)
+                $deactivated = UserFcmToken::where('user_id', $user->id)
                     ->where('platform', $platform)
                     ->where('device_id', $request->device_id)
-                    ->where('token', '!=', $request->token)
+                    ->where('token', '!=', $token)
+                    ->where('is_active', true)
                     ->update(['is_active' => false]);
+
+                if ($deactivated > 0) {
+                    Log::info('fcm.token.device_superseded', [
+                        'user_id'   => $user->id,
+                        'platform'  => $platform,
+                        'device_id' => $request->device_id,
+                        'count'     => $deactivated,
+                    ]);
+                }
             }
 
             $record = UserFcmToken::updateOrCreate(
-                ['token' => $request->token],
+                ['token' => $token],
                 [
                     'user_id'      => $user->id,
                     'platform'     => $platform,
@@ -52,11 +63,22 @@ class UserFcmTokenService
                 ]
             );
 
-            $this->syncLegacyUserToken($user, $platform, $request->token);
+            $this->syncLegacyUserToken($user, $platform, $token);
+
+            Log::info('fcm.token.registered', [
+                'user_id'   => $user->id,
+                'token_id'  => $record->id,
+                'platform'  => $platform,
+                'device_id' => $request->device_id,
+                'was_new'   => $record->wasRecentlyCreated,
+            ]);
 
             return $record;
         } catch (Exception $exception) {
-            Log::info($exception->getMessage());
+            Log::warning('fcm.token.register_failed', [
+                'user_id' => $user->id ?? null,
+                'message' => $exception->getMessage(),
+            ]);
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
     }
@@ -151,6 +173,12 @@ class UserFcmTokenService
 
         $token->update(['is_active' => false]);
         $this->clearLegacyTokenIfMatches($token->user, $token);
+
+        Log::info('fcm.token.deactivated', [
+            'token_id' => $token->id,
+            'user_id'  => $token->user_id,
+            'platform' => $token->platform,
+        ]);
     }
 
     public function getActiveTokenStrings(?array $userIds = null, ?int $roleId = null): array
@@ -168,6 +196,30 @@ class UserFcmTokenService
         return $query->pluck('token')->unique()->filter()->values()->all();
     }
 
+    /**
+     * Active structured tokens + non-duplicate legacy web/device tokens for the same audience.
+     * Role targeting never expands beyond that role (no "everyone" fallback).
+     */
+    public function getSendableTokenStrings(?array $userIds = null, ?int $roleId = null, bool $includeLegacy = true): array
+    {
+        $tokens = $this->getActiveTokenStrings($userIds, $roleId);
+
+        if ($includeLegacy) {
+            $tokens = array_merge($tokens, $this->getLegacyTokenStrings($userIds, $roleId, null));
+        }
+
+        $resolved = array_values(array_unique(array_filter($tokens)));
+
+        Log::info('fcm.audience.resolved', [
+            'user_ids'        => $userIds,
+            'role_id'         => $roleId,
+            'include_legacy'  => $includeLegacy,
+            'token_count'     => count($resolved),
+        ]);
+
+        return $resolved;
+    }
+
     public function getActiveTokenStringsForRoles(array $roleIds): array
     {
         if (blank($roleIds)) {
@@ -182,6 +234,71 @@ class UserFcmTokenService
             ->filter()
             ->values()
             ->all();
+    }
+
+    /**
+     * Structured + legacy tokens for users that have any of the given roles.
+     */
+    public function getSendableTokenStringsForRoles(array $roleIds, bool $includeLegacy = true): array
+    {
+        if (blank($roleIds)) {
+            return [];
+        }
+
+        $tokens = $this->getActiveTokenStringsForRoles($roleIds);
+
+        if ($includeLegacy) {
+            $tokens = array_merge($tokens, $this->getLegacyTokenStrings(null, null, $roleIds));
+        }
+
+        $resolved = array_values(array_unique(array_filter($tokens)));
+
+        Log::info('fcm.audience.resolved_roles', [
+            'role_ids'       => $roleIds,
+            'include_legacy' => $includeLegacy,
+            'token_count'    => count($resolved),
+        ]);
+
+        return $resolved;
+    }
+
+    /**
+     * @param  array<int>|null  $userIds
+     * @param  array<int>|null  $roleIds
+     */
+    private function getLegacyTokenStrings(?array $userIds = null, ?int $roleId = null, ?array $roleIds = null): array
+    {
+        $query = User::query()->where(function (Builder $q) {
+            $q->where(function (Builder $web) {
+                $web->whereNotNull('web_token')->where('web_token', '!=', '');
+            })->orWhere(function (Builder $device) {
+                $device->whereNotNull('device_token')->where('device_token', '!=', '');
+            });
+        });
+
+        if ($userIds !== null) {
+            $query->whereIn('id', $userIds);
+        }
+
+        if ($roleId !== null && $roleId > 0) {
+            $query->whereHas('roles', fn (Builder $roleQuery) => $roleQuery->where('id', $roleId));
+        }
+
+        if ($roleIds !== null) {
+            $query->whereHas('roles', fn (Builder $roleQuery) => $roleQuery->whereIn('id', $roleIds));
+        }
+
+        $legacy = [];
+        foreach ($query->get(['web_token', 'device_token']) as $user) {
+            if (!blank($user->web_token)) {
+                $legacy[] = $user->web_token;
+            }
+            if (!blank($user->device_token)) {
+                $legacy[] = $user->device_token;
+            }
+        }
+
+        return $legacy;
     }
 
     public function authorizeAdminCanManage(User $admin, User $target): void

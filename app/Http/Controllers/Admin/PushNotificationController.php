@@ -111,9 +111,9 @@ class PushNotificationController extends AdminController implements HasMiddlewar
             return response()->json([
                 'status'  => true,
                 'message' => sprintf(
-                    'Push sent to %d device(s) (%d ok, %d failed).',
+                    'FCM accepted %d of %d token(s) (%d failed). Confirm tray display on the device.',
+                    (int) ($delivery['accepted'] ?? $delivery['sent'] ?? 0),
                     (int) ($delivery['tokens'] ?? 0),
-                    (int) ($delivery['sent'] ?? 0),
                     (int) ($delivery['failed'] ?? 0)
                 ),
                 'data'    => $resource,

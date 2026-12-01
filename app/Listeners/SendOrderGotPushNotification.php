@@ -11,11 +11,14 @@ class SendOrderGotPushNotification
 {
     public function handle(SendOrderGotPush $event)
     {
-        try{
+        try {
+            Log::info('fcm.listener.order_got_push', [
+                'order_id' => $event->info['order_id'] ?? null,
+            ]);
             $orderPushNotificationBuilderService = new OrderGotPushNotificationBuilder($event->info['order_id']);
             $orderPushNotificationBuilderService->send();
-        } catch(\Exception $e) {
-            Log::info($e->getMessage());
+        } catch (\Exception $e) {
+            Log::warning('fcm.listener.order_got_push_failed', ['message' => $e->getMessage()]);
         }
     }
 }

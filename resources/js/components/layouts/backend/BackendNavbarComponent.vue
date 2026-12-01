@@ -244,42 +244,52 @@ export default {
                     display_mode: res.data.data.display_mode
                 });
             }).catch();
-        });
 
-        // Defer FCM off the critical admin shell path (dynamic import, not eager firebase bundle).
-        window.setTimeout(() => {
-            this.initFirebaseMessaging();
-        }, 5000);
+            // FCM only after settings are loaded (needs VAPID + Firebase web config).
+            // Short defer keeps Firebase off the critical admin shell path.
+            const settingsPayload = res.data.data || this.setting;
+            window.setTimeout(() => {
+                this.initFirebaseMessaging(settingsPayload);
+            }, 2500);
+        }).catch(() => {
+            // Retry once later if settings request failed on first paint.
+            window.setTimeout(() => {
+                this.initFirebaseMessaging(this.setting);
+            }, 8000);
+        });
     },
     methods: {
-        async initFirebaseMessaging() {
+        async initFirebaseMessaging(settings) {
             if (!this.$store.getters.authStatus) {
                 return;
             }
+
+            const fcmSettings = settings && Object.keys(settings).length ? settings : this.setting;
 
             try {
                 const { syncWebFcmToken, attachForegroundListener, hasFirebaseMessagingConfig } = await import(
                     "../../../services/fcmClient"
                 );
-                if (!hasFirebaseMessagingConfig(this.setting)) {
+                if (!hasFirebaseMessagingConfig(fcmSettings)) {
+                    console.warn("[FCM] Admin skip — Firebase settings not ready.");
                     return;
                 }
 
                 const result = await syncWebFcmToken({
-                    settings: this.setting,
+                    settings: fcmSettings,
                     onUnauthenticated: () => this.$store.dispatch("loginDataReset"),
                 });
                 if (!result?.messaging) {
                     return;
                 }
 
-                attachForegroundListener(result.messaging, this.setting, {
+                attachForegroundListener(result.messaging, fcmSettings, {
                     onPayload: (payload, { body }) => {
                         if (payload?.data?.topicName === "new-order-found" && this.orderNotification.permission) {
                             this.orderNotificationStatus = true;
                             this.orderNotificationMessage = body || "";
-                            if (this.setting?.notification_audio) {
-                                const audio = new Audio(this.setting.notification_audio);
+                            if (fcmSettings?.notification_audio) {
+                                const audio = new Audio(fcmSettings.notification_audio);
                                 audio.play().catch(() => {});
                             }
                         }

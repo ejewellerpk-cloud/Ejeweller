@@ -15,13 +15,27 @@ class FirebaseService
 {
     public $filePath;
 
+    /**
+     * Send FCM HTTP v1 messages.
+     *
+     * Result keys:
+     * - tokens: attempted unique token count
+     * - accepted: FCM HTTP 200 without error body (NOT proof of tray display)
+     * - sent: alias of accepted (backward compatible)
+     * - failed: rejected by FCM / transport
+     * - errors: sample error strings
+     * - deactivated: tokens soft-revoked as unregistered
+     */
     public function sendNotification($data, $fcmTokens, $topicName): array|string
     {
         $result = [
-            'tokens'  => 0,
-            'sent'    => 0,
-            'failed'  => 0,
-            'errors'  => [],
+            'tokens'       => 0,
+            'accepted'     => 0,
+            'sent'         => 0,
+            'failed'       => 0,
+            'deactivated'  => 0,
+            'errors'       => [],
+            'display_note' => 'accepted means FCM accepted the message; browser tray display is not measurable server-side',
         ];
 
         try {
@@ -34,7 +48,7 @@ class FirebaseService
             $iconUrl = $this->resolveNotificationIconUrl($data->image ?? null);
             $title   = (string) ($data->title ?? '');
             $body    = (string) ($data->description ?? '');
-            $image   = (string) ($data->image ?? '');
+            $image   = $this->normalizeAbsoluteUrl((string) ($data->image ?? ''));
             $click   = rtrim((string) config('app.url'), '/') . '/';
 
             $url         = 'https://fcm.googleapis.com/v1/projects/' . $projectId . '/messages:send';
@@ -51,6 +65,14 @@ class FirebaseService
                 return 'No FCM tokens provided.';
             }
 
+            Log::info('fcm.send.start', [
+                'project_id' => $projectId,
+                'topic'      => (string) $topicName,
+                'tokens'     => $result['tokens'],
+                'title'      => mb_substr($title, 0, 80),
+                'has_image'  => $image !== '',
+            ]);
+
             $client  = new Client();
             $headers = [
                 'Authorization' => 'Bearer ' . $accessToken,
@@ -61,13 +83,13 @@ class FirebaseService
                 // Include both `notification` + `data`:
                 // - notification: browser/OS can show tray even if SW is wrong/old
                 // - data: foreground onMessage + SW handlers still work
+                // All `data` values MUST be strings for FCM HTTP v1.
                 $payload = [
                     'message' => [
                         'token' => $fcmToken,
                         'notification' => [
                             'title' => $title,
                             'body'  => $body,
-                            'image' => $image !== '' ? $image : null,
                         ],
                         'data'  => [
                             'title'     => $title,
@@ -83,7 +105,6 @@ class FirebaseService
                             'notification' => [
                                 'title' => $title,
                                 'body'  => $body,
-                                'image' => $image !== '' ? $image : null,
                                 'sound' => 'default',
                             ],
                         ],
@@ -103,12 +124,9 @@ class FirebaseService
                     ],
                 ];
 
-                // FCM rejects null image fields — strip empties.
-                if (empty($payload['message']['notification']['image'])) {
-                    unset($payload['message']['notification']['image']);
-                }
-                if (empty($payload['message']['android']['notification']['image'])) {
-                    unset($payload['message']['android']['notification']['image']);
+                if ($image !== '') {
+                    $payload['message']['notification']['image'] = $image;
+                    $payload['message']['android']['notification']['image'] = $image;
                 }
 
                 try {
@@ -122,6 +140,7 @@ class FirebaseService
                     if (isset($decoded['error'])) {
                         throw new Exception($this->formatFcmError($decoded['error'], $fcmToken));
                     }
+                    $result['accepted']++;
                     $result['sent']++;
                 } catch (\Throwable $th) {
                     $result['failed']++;
@@ -129,24 +148,63 @@ class FirebaseService
                     if (count($result['errors']) < 5) {
                         $result['errors'][] = $message;
                     }
-                    if (
-                        str_contains($message, 'NOT_FOUND')
-                        || str_contains($message, 'UNREGISTERED')
-                        || str_contains($message, 'Unregistered')
-                        || str_contains($message, 'invalid-argument')
-                        || str_contains($message, 'INVALID_ARGUMENT')
-                    ) {
+
+                    // Only revoke tokens that FCM says are gone — NOT INVALID_ARGUMENT
+                    // (payload/config bugs must not wipe the token table).
+                    if ($this->isUnregisteredTokenError($message)) {
                         app(UserFcmTokenService::class)->deactivateByToken($fcmToken);
+                        $result['deactivated']++;
                     }
-                    Log::warning('FCM send failed', ['message' => $message]);
+
+                    Log::warning('fcm.send.token_failed', [
+                        'message' => $message,
+                        'topic'   => (string) $topicName,
+                    ]);
                 }
             }
 
+            Log::info('fcm.send.finished', [
+                'topic'       => (string) $topicName,
+                'tokens'      => $result['tokens'],
+                'accepted'    => $result['accepted'],
+                'failed'      => $result['failed'],
+                'deactivated' => $result['deactivated'],
+            ]);
+
             return $result;
         } catch (Exception $e) {
-            Log::warning('FCM send aborted', ['message' => $e->getMessage()]);
+            Log::warning('fcm.send.aborted', ['message' => $e->getMessage()]);
             return $e->getMessage();
         }
+    }
+
+    private function isUnregisteredTokenError(string $message): bool
+    {
+        $haystack = strtoupper($message);
+
+        return str_contains($haystack, 'NOT_FOUND')
+            || str_contains($haystack, 'UNREGISTERED')
+            || str_contains($haystack, 'REGISTRATION-TOKEN-NOT-REGISTERED')
+            || str_contains($haystack, 'SENDER_ID_MISMATCH');
+    }
+
+    private function normalizeAbsoluteUrl(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return '';
+        }
+
+        if (filter_var($url, FILTER_VALIDATE_URL)) {
+            return $url;
+        }
+
+        if (str_starts_with($url, '/')) {
+            $absolute = url($url);
+            return filter_var($absolute, FILTER_VALIDATE_URL) ? $absolute : '';
+        }
+
+        return '';
     }
 
     private function extractExceptionMessage(\Throwable $th, string $token): string
@@ -176,15 +234,19 @@ class FirebaseService
 
     private function resolveNotificationIconUrl(?string $image = null): string
     {
-        if (!blank($image) && filter_var($image, FILTER_VALIDATE_URL)) {
-            return $image;
+        $normalized = $this->normalizeAbsoluteUrl((string) ($image ?? ''));
+        if ($normalized !== '') {
+            return $normalized;
         }
 
         try {
             $favicon = \App\Models\ThemeSetting::where('key', 'theme_favicon_logo')->first();
             $url     = $favicon?->faviconLogo ?? null;
             if (!blank($url) && is_string($url)) {
-                return str_starts_with($url, 'http') ? $url : url($url);
+                $candidate = str_starts_with($url, 'http') ? $url : url($url);
+                if (filter_var($candidate, FILTER_VALIDATE_URL)) {
+                    return $candidate;
+                }
             }
         } catch (\Throwable) {
             // fall through to default asset

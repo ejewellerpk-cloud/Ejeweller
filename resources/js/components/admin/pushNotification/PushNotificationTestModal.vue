@@ -117,7 +117,13 @@
                     <div v-if="lastResult" class="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800">
                         <div class="font-medium mb-1">{{ lastResult.message }}</div>
                         <div class="text-xs opacity-80">
-                            Tokens: {{ lastResult.tokens }} · Sent: {{ lastResult.sent }} · Failed: {{ lastResult.failed }}
+                            Tokens: {{ lastResult.tokens }}
+                            · FCM accepted: {{ lastResult.accepted ?? lastResult.sent }}
+                            · Failed: {{ lastResult.failed }}
+                            <span v-if="lastResult.deactivated"> · Deactivated: {{ lastResult.deactivated }}</span>
+                        </div>
+                        <div class="text-xs opacity-70 mt-1">
+                            Accepted ≠ tray shown. Confirm the system notification on the device.
                         </div>
                     </div>
                 </div>

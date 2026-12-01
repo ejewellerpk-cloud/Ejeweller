@@ -3,6 +3,8 @@ import appService from "./appService";
 
 /** Serialize getToken so one login does not mint many duplicate tokens. */
 let syncInFlight = null;
+/** Prevent stacking multiple onMessage handlers across remounts. */
+let foregroundUnsub = null;
 
 export function buildFirebaseConfig(settings = {}) {
     const config = {
@@ -32,8 +34,8 @@ export function hasFirebaseMessagingConfig(settings = {}) {
 
 /**
  * Always register the dedicated messaging SW.
- * Never reuse the PWA root `/serviceworker.js` — it has no FCM handlers, so
- * data-only pushes bound to it are silently dropped.
+ * Never reuse the PWA root `/serviceworker.js` — tokens bound there historically
+ * dropped data-only pushes; we still refuse to call getToken without this SW.
  */
 export async function registerMessagingServiceWorker(firebaseConfig = {}) {
     if (!("serviceWorker" in navigator)) {
@@ -45,13 +47,28 @@ export async function registerMessagingServiceWorker(firebaseConfig = {}) {
     );
     const scriptUrl = `/firebase-messaging-sw.js?${params.toString()}`;
 
-    return navigator.serviceWorker.register(scriptUrl, {
+    const registration = await navigator.serviceWorker.register(scriptUrl, {
         scope: "/firebase-cloud-messaging-push-scope",
     });
+
+    // Wait until the messaging worker is active enough for push subscription.
+    if (registration.installing) {
+        await new Promise((resolve) => {
+            const worker = registration.installing;
+            worker.addEventListener("statechange", () => {
+                if (worker.state === "activated" || worker.state === "redundant") {
+                    resolve();
+                }
+            });
+        });
+    }
+
+    return registration;
 }
 
 export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
     if (!hasFirebaseMessagingConfig(settings)) {
+        console.warn("[FCM] Incomplete Firebase web config — skip token sync.");
         return null;
     }
     if (!settings?.notification_fcm_public_vapid_key) {
@@ -59,6 +76,7 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
         return null;
     }
     if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+        console.warn("[FCM] Notification or ServiceWorker API unavailable.");
         return null;
     }
 
@@ -88,10 +106,23 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
             return null;
         }
 
-        const swRegistration = await registerMessagingServiceWorker(firebaseConfig);
+        let swRegistration;
+        try {
+            swRegistration = await registerMessagingServiceWorker(firebaseConfig);
+        } catch (swError) {
+            console.error("[FCM] Dedicated messaging SW registration failed:", swError);
+            throw swError;
+        }
+
+        if (!swRegistration) {
+            console.error("[FCM] Aborting getToken — messaging SW registration missing.");
+            return null;
+        }
+
+        // CRITICAL: always pass the dedicated SW. Never let Firebase default to PWA /serviceworker.js.
         const currentToken = await getToken(messaging, {
             vapidKey: settings.notification_fcm_public_vapid_key,
-            ...(swRegistration ? { serviceWorkerRegistration: swRegistration } : {}),
+            serviceWorkerRegistration: swRegistration,
         });
 
         if (!currentToken) {
@@ -100,6 +131,10 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
         }
 
         localStorage.setItem("fcm_web_token", currentToken);
+        console.info("[FCM] Token minted; saving to server…", {
+            device_id: appService.fcmDeviceId(),
+            token_tail: currentToken.slice(-8),
+        });
 
         try {
             await axios.post("/frontend/device-token/web", {
@@ -108,10 +143,12 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
                 device_id: appService.fcmDeviceId(),
                 device_name: appService.fcmDeviceName(),
             });
+            console.info("[FCM] Token registered on server.");
         } catch (error) {
             const status = error?.response?.status;
             const message = error?.response?.data?.message;
             if (status === 401 || message === "Unauthenticated.") {
+                console.warn("[FCM] Token save unauthenticated.");
                 if (typeof onUnauthenticated === "function") {
                     onUnauthenticated(error);
                 }
@@ -128,6 +165,7 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
             return null;
         })
         .finally(() => {
+            // Always clear so a failed attempt can retry later.
             syncInFlight = null;
         });
 
@@ -140,7 +178,16 @@ export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
     }
 
     import("firebase/messaging").then(({ onMessage }) => {
-        onMessage(messaging, (payload) => {
+        if (typeof foregroundUnsub === "function") {
+            try {
+                foregroundUnsub();
+            } catch (e) {
+                // ignore unsubscribe failures
+            }
+            foregroundUnsub = null;
+        }
+
+        foregroundUnsub = onMessage(messaging, (payload) => {
             const title = payload?.notification?.title || payload?.data?.title;
             const body = payload?.notification?.body || payload?.data?.body;
             const icon =
@@ -149,18 +196,27 @@ export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
                 settings?.theme_logo ||
                 "/images/required/theme-favicon-logo.png";
 
-            if (title) {
+            console.info("[FCM] Foreground message", {
+                topic: payload?.data?.topicName,
+                title,
+                hasNotificationBlock: Boolean(payload?.notification),
+            });
+
+            if (title && Notification.permission === "granted") {
                 try {
                     new Notification(title, {
                         body: body || "",
                         icon,
                         badge: icon,
-                        tag: `app-${payload?.data?.notificationId || Date.now()}`,
+                        tag: `app-${payload?.data?.notificationId || payload?.data?.topicName || Date.now()}`,
                         data: { url: payload?.data?.url || "/", ...(payload?.data || {}) },
                     });
+                    console.info("[FCM] Foreground tray Notification created.");
                 } catch (e) {
-                    // Ignore Notification constructor failures (e.g. insecure context).
+                    console.warn("[FCM] Foreground Notification constructor failed:", e);
                 }
+            } else if (title) {
+                console.warn("[FCM] Skipped tray Notification — permission:", Notification.permission);
             }
 
             if (typeof hooks.onPayload === "function") {

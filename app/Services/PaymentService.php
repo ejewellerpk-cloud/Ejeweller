@@ -25,6 +25,7 @@ class PaymentService
 {
 
     public object $transaction;
+    private ?int $pendingPushOrderId = null;
 
     /**
      * @throws Exception
@@ -32,6 +33,8 @@ class PaymentService
     public function payment($order, $gatewaySlug, $transactionNo): object
     {
         try {
+            $this->pendingPushOrderId = null;
+
             DB::transaction(function () use ($order, $gatewaySlug, $transactionNo) {
                 // Serialize concurrent callbacks / double submits for the same order.
                 $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->first();
@@ -73,7 +76,14 @@ class PaymentService
                 Stock::where(['model_id' => $order->id, 'model_type' => Order::class, 'status' => Status::INACTIVE])?->update(['status' => Status::ACTIVE]);
                 app(ProductSectionService::class)->clearHomeSectionsCache();
 
-                $orderId = (int) $order->id;
+                // Mark for post-commit notify — never call FCM inside the DB transaction.
+                $this->pendingPushOrderId = (int) $order->id;
+            });
+
+            if (!empty($this->pendingPushOrderId)) {
+                $orderId = $this->pendingPushOrderId;
+                $this->pendingPushOrderId = null;
+
                 try {
                     SendOrderPush::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
                     SendOrderGotPush::dispatch(['order_id' => $orderId]);
@@ -91,7 +101,8 @@ class PaymentService
                         Log::error('Payment notification dispatch error: ' . $e->getMessage());
                     }
                 })->afterResponse();
-            });
+            }
+
             return $this->transaction;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
