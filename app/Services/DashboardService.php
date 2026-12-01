@@ -26,24 +26,31 @@ class DashboardService
     public function orderStatistics(Request $request)
     {
         try {
-            if ($request->first_date && $request->last_date) {
-                $first_date = Date('Y-m-d', strtotime($request->first_date));
-                $last_date  = Date('Y-m-d', strtotime($request->last_date));
-            } else {
-                $first_date = Carbon::today()->toDateString();
-                $last_date  = Carbon::today()->toDateString();
-            }
+            $hasDateRange = $request->first_date && $request->last_date;
+            $first_date = $hasDateRange ? Date('Y-m-d', strtotime($request->first_date)) : null;
+            $last_date  = $hasDateRange ? Date('Y-m-d', strtotime($request->last_date)) : null;
+
+            $ordersQuery = fn () => Order::where('active', Ask::YES)
+                ->when($hasDateRange, function ($query) use ($first_date, $last_date) {
+                    $query->whereDate('order_datetime', '>=', $first_date)
+                        ->whereDate('order_datetime', '<=', $last_date);
+                });
 
             $orderStatisticsArray = [];
 
-            $orderStatisticsArray["total_order"]     = Order::where('active', Ask::YES)->whereDate('order_datetime', '>=', $first_date)->whereDate('order_datetime', '<=', $last_date)->count();
-            $orderStatisticsArray["pending_order"]   = Order::where('active', Ask::YES)->pending()->whereDate('order_datetime', '>=', $first_date)->whereDate('order_datetime', '<=', $last_date)->count();
-            $orderStatisticsArray["confirmed_order"] = Order::where('active', Ask::YES)->confirmed()->whereDate('order_datetime', '>=', $first_date)->whereDate('order_datetime', '<=', $last_date)->count();
-            $orderStatisticsArray["ongoing_order"]   = Order::where('active', Ask::YES)->ongoing()->whereDate('order_datetime', '>=', $first_date)->whereDate('order_datetime', '<=', $last_date)->count();
-            $orderStatisticsArray["delivered_order"] = Order::where('active', Ask::YES)->delivered()->whereDate('order_datetime', '>=', $first_date)->whereDate('order_datetime', '<=', $last_date)->count();
-            $orderStatisticsArray["canceled_order"]  = Order::where('active', Ask::YES)->canceled()->whereDate('order_datetime', '>=', $first_date)->whereDate('order_datetime', '<=', $last_date)->count();
-            $orderStatisticsArray["returned_order"]  = ReturnAndRefund::whereHas('order', function($q) { $q->where('active', Ask::YES); })->whereDate('created_at', '>=', $first_date)->whereDate('created_at', '<=', $last_date)->count();
-            $orderStatisticsArray["rejected_order"]  = Order::where('active', Ask::YES)->rejected()->whereDate('order_datetime', '>=', $first_date)->whereDate('order_datetime', '<=', $last_date)->count();
+            $orderStatisticsArray["total_order"]     = $ordersQuery()->count();
+            $orderStatisticsArray["pending_order"]   = $ordersQuery()->pending()->count();
+            $orderStatisticsArray["confirmed_order"] = $ordersQuery()->confirmed()->count();
+            $orderStatisticsArray["ongoing_order"]   = $ordersQuery()->ongoing()->count();
+            $orderStatisticsArray["delivered_order"] = $ordersQuery()->delivered()->count();
+            $orderStatisticsArray["canceled_order"]  = $ordersQuery()->canceled()->count();
+            $orderStatisticsArray["returned_order"]  = ReturnAndRefund::whereHas('order', function ($q) {
+                $q->where('active', Ask::YES);
+            })->when($hasDateRange, function ($query) use ($first_date, $last_date) {
+                $query->whereDate('created_at', '>=', $first_date)
+                    ->whereDate('created_at', '<=', $last_date);
+            })->count();
+            $orderStatisticsArray["rejected_order"]  = $ordersQuery()->rejected()->count();
 
             return $orderStatisticsArray;
         } catch (Exception $exception) {
