@@ -20,6 +20,52 @@ let messagingSwRegistration = null;
 
 const DEFAULT_ICON = "/images/required/theme-favicon-logo.png";
 const DEFAULT_BADGE = "/images/icons/icon-192x192.png";
+const DEFAULT_SOUND = "/audio/notification.mp3";
+
+let soundListenerBound = false;
+let lastSoundAt = 0;
+
+/**
+ * Web Notification API cannot play a custom mp3.
+ * DigiMap/OS tray only uses the system beep (if Windows allows it).
+ * Custom sound must be played in the page via HTMLAudioElement.
+ */
+export function playNotificationSound(soundUrl) {
+    const url = String(soundUrl || DEFAULT_SOUND).trim() || DEFAULT_SOUND;
+    const now = Date.now();
+    // Dedupe double-fire (foreground listener + SW postMessage).
+    if (now - lastSoundAt < 800) {
+        return;
+    }
+    lastSoundAt = now;
+
+    try {
+        const audio = new Audio(url);
+        audio.volume = 1;
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+            playPromise.catch((err) => {
+                console.warn("[FCM] Sound play blocked/failed:", err?.message || err, url);
+            });
+        }
+        console.info("[FCM] Notification sound playing:", url);
+    } catch (e) {
+        console.warn("[FCM] Sound error:", e);
+    }
+}
+
+function bindServiceWorkerSoundListener() {
+    if (soundListenerBound || !("serviceWorker" in navigator)) {
+        return;
+    }
+    soundListenerBound = true;
+    navigator.serviceWorker.addEventListener("message", (event) => {
+        const data = event?.data || {};
+        if (data.type === "SHOPPERZ_FCM_SOUND") {
+            playNotificationSound(data.sound || DEFAULT_SOUND);
+        }
+    });
+}
 
 export function buildFirebaseConfig(settings = {}) {
     const config = {
@@ -87,6 +133,7 @@ export async function registerMessagingServiceWorker(firebaseConfig = {}) {
     }
 
     messagingSwRegistration = registration;
+    bindServiceWorkerSoundListener();
     return registration;
 }
 
@@ -158,6 +205,8 @@ export async function showPushTray({ title, body, icon, image, data = {} } = {})
             notificationId,
             documentHidden: document.hidden,
         });
+        // Custom sound (OS tray cannot play /audio/notification.mp3 by itself).
+        playNotificationSound(options.data?.sound || DEFAULT_SOUND);
         return { ok: true, via: "serviceWorker", notificationId };
     } catch (e) {
         console.warn("[FCM] SW showNotification failed, trying Notification():", e);
@@ -168,6 +217,7 @@ export async function showPushTray({ title, body, icon, image, data = {} } = {})
         // eslint-disable-next-line no-new
         new Notification(title, options);
         console.info("[FCM] Tray shown via Notification()");
+        playNotificationSound(options.data?.sound || DEFAULT_SOUND);
         return { ok: true, via: "Notification", notificationId };
     } catch (e) {
         console.error("[FCM] All tray show paths failed:", e);
@@ -266,6 +316,8 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
             throw error;
         }
 
+        bindServiceWorkerSoundListener();
+
         return { messaging, token: currentToken, app, swRegistration };
     })()
         .catch((error) => {
@@ -324,8 +376,12 @@ export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
                     data: {
                         ...data,
                         url: data.url || "/",
+                        sound: data.sound || settings?.notification_audio || DEFAULT_SOUND,
                     },
                 });
+            } else {
+                // Even without title, still attempt configured sound if payload arrived.
+                playNotificationSound(data.sound || settings?.notification_audio || DEFAULT_SOUND);
             }
 
             if (typeof hooks.onPayload === "function") {

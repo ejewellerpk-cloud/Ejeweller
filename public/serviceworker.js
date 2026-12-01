@@ -24,6 +24,18 @@ try {
         const body = data.body || notif.body || '';
         const icon = data.icon || '/images/icons/icon-192x192.png';
         const notificationId = data.notificationId || String(Date.now());
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+            list.forEach((client) => {
+                try {
+                    client.postMessage({
+                        type: 'SHOPPERZ_FCM_SOUND',
+                        sound: data.sound || data.soundUrl || '/audio/notification.mp3',
+                    });
+                } catch (e) {
+                    // ignore
+                }
+            });
+        });
         return self.registration.showNotification(title, {
             body,
             icon,

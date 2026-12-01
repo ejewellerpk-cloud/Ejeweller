@@ -290,13 +290,10 @@ export default {
                         if (title) {
                             alertService.info([title, body].filter(Boolean).join(" — "));
                         }
+                        // Sound is handled centrally in fcmClient (every topic).
                         if (topic === "new-order-found" && this.orderNotification.permission) {
                             this.orderNotificationStatus = true;
                             this.orderNotificationMessage = body || "";
-                            if (fcmSettings?.notification_audio) {
-                                const audio = new Audio(fcmSettings.notification_audio);
-                                audio.play().catch(() => {});
-                            }
                         }
                     },
                 });

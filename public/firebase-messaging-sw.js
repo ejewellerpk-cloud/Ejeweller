@@ -69,7 +69,27 @@ async function showTray(title, body, icon, data, image) {
     }
 
     console.log('[FCM SW] Showing tray:', { title, notificationId });
+
+    // Ask any open page to play custom mp3 (Web Notifications cannot).
+    const soundUrl = (data && (data.sound || data.soundUrl)) || '/audio/notification.mp3';
+    eventWaitClientsPlaySound(soundUrl);
+
     return self.registration.showNotification(title || 'Notification', options);
+}
+
+function eventWaitClientsPlaySound(soundUrl) {
+    self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((list) => {
+            list.forEach((client) => {
+                try {
+                    client.postMessage({ type: 'SHOPPERZ_FCM_SOUND', sound: soundUrl });
+                } catch (e) {
+                    // ignore
+                }
+            });
+        })
+        .catch(() => {});
 }
 
 function extractFromPayload(payload) {

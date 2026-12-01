@@ -87,6 +87,7 @@ class FirebaseService
                 // - Android still gets a native notification block for mobile trays.
                 // All `data` values MUST be strings for FCM HTTP v1.
                 $notificationId = (string) (int) round(microtime(true) * 1000);
+                $soundUrl = rtrim((string) config('app.url'), '/') . '/audio/notification.mp3';
 
                 $payload = [
                     'message' => [
@@ -94,7 +95,8 @@ class FirebaseService
                         'data'  => [
                             'title'          => $title,
                             'body'           => $body,
-                            'sound'          => 'default',
+                            // Web cannot use FCM "default" sound; page plays this mp3.
+                            'sound'          => $soundUrl,
                             'image'          => $image,
                             'icon'           => (string) $iconUrl,
                             'topicName'      => (string) $topicName,
