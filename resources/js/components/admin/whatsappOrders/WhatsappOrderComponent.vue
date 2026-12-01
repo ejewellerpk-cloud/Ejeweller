@@ -55,16 +55,51 @@
                                 <textarea v-model="shippingForm.shipping_address" rows="2" class="db-field-control"></textarea>
                             </div>
                             <div class="w-full sm:w-1/2 px-1 py-2">
-                                <label class="db-field-title">{{ $t('label.city') }}</label>
-                                <input v-model="shippingForm.shipping_city" type="text" class="db-field-control" />
+                                <label class="db-field-title required">{{ $t('label.country') }}</label>
+                                <vue-select
+                                    class="db-field-control f-b-custom-select"
+                                    v-model="shippingForm.shipping_country"
+                                    :options="countries"
+                                    label-by="name"
+                                    value-by="name"
+                                    :closeOnSelect="true"
+                                    :searchable="true"
+                                    :clearOnClose="true"
+                                    placeholder="--"
+                                    search-placeholder="--"
+                                    @update:modelValue="onCountryChange"
+                                />
                             </div>
                             <div class="w-full sm:w-1/2 px-1 py-2">
-                                <label class="db-field-title">{{ $t('label.state') }}</label>
-                                <input v-model="shippingForm.shipping_state" type="text" class="db-field-control" />
+                                <label class="db-field-title required">{{ $t('label.state') }}</label>
+                                <vue-select
+                                    class="db-field-control f-b-custom-select"
+                                    v-model="shippingForm.shipping_state"
+                                    :options="states"
+                                    label-by="name"
+                                    value-by="name"
+                                    :closeOnSelect="true"
+                                    :searchable="true"
+                                    :clearOnClose="true"
+                                    placeholder="--"
+                                    search-placeholder="--"
+                                    @update:modelValue="onStateChange"
+                                />
                             </div>
                             <div class="w-full sm:w-1/2 px-1 py-2">
-                                <label class="db-field-title">{{ $t('label.country') }}</label>
-                                <input v-model="shippingForm.shipping_country" type="text" class="db-field-control" />
+                                <label class="db-field-title required">{{ $t('label.city') }}</label>
+                                <vue-select
+                                    class="db-field-control f-b-custom-select"
+                                    v-model="shippingForm.shipping_city"
+                                    :options="cities"
+                                    label-by="name"
+                                    value-by="name"
+                                    :closeOnSelect="true"
+                                    :searchable="true"
+                                    :clearOnClose="true"
+                                    placeholder="--"
+                                    search-placeholder="--"
+                                />
                             </div>
                             <div class="w-full sm:w-1/2 px-1 py-2">
                                 <label class="db-field-title">{{ $t('label.zip_code') }}</label>
@@ -222,13 +257,15 @@ export default {
                 shipping_email: "",
                 shipping_country_code: "",
                 shipping_address: "",
-                shipping_city: "",
-                shipping_state: "",
-                shipping_country: "",
+                shipping_city: null,
+                shipping_state: null,
+                shipping_country: null,
                 shipping_zip_code: "",
                 shipping_charge: "",
                 note: "",
             },
+            states: [],
+            cities: [],
             props: {
                 search: {
                     paginate: 0,
@@ -292,14 +329,93 @@ export default {
         orderGrandTotal() {
             return this.total + this.shippingChargeAmount;
         },
+        countries() {
+            return this.$store.getters["country/lists"] || [];
+        },
     },
     mounted() {
+        this.loadCountries();
         this.productCategories();
         this.productBrands();
         this.productList();
         this.customerList();
     },
     methods: {
+        loadCountries() {
+            this.$store.dispatch("country/lists", {
+                paginate: 0,
+                order_column: "id",
+                order_type: "asc",
+                status: statusEnum.ACTIVE,
+            }).catch(() => {});
+        },
+        onCountryChange(countryName) {
+            this.states = [];
+            this.cities = [];
+            this.shippingForm.shipping_state = null;
+            this.shippingForm.shipping_city = null;
+            if (!countryName) {
+                return;
+            }
+            this.$store
+                .dispatch("state/statesByCountry", countryName)
+                .then((res) => {
+                    this.states = res.data?.data || [];
+                })
+                .catch(() => {
+                    this.states = [];
+                });
+        },
+        onStateChange(stateName) {
+            this.cities = [];
+            this.shippingForm.shipping_city = null;
+            if (!stateName) {
+                return;
+            }
+            this.$store
+                .dispatch("city/citiesByState", stateName)
+                .then((res) => {
+                    this.cities = res.data?.data || [];
+                })
+                .catch(() => {
+                    this.cities = [];
+                });
+        },
+        async hydrateLocationDropdowns(address = {}) {
+            const country = address.country || null;
+            const state = address.state || null;
+            const city = address.city || null;
+
+            this.shippingForm.shipping_country = country;
+            this.shippingForm.shipping_state = null;
+            this.shippingForm.shipping_city = null;
+            this.states = [];
+            this.cities = [];
+
+            if (!country) {
+                return;
+            }
+
+            try {
+                const stateRes = await this.$store.dispatch("state/statesByCountry", country);
+                this.states = stateRes.data?.data || [];
+                this.shippingForm.shipping_state = state;
+            } catch (e) {
+                this.states = [];
+            }
+
+            if (!state) {
+                return;
+            }
+
+            try {
+                const cityRes = await this.$store.dispatch("city/citiesByState", state);
+                this.cities = cityRes.data?.data || [];
+                this.shippingForm.shipping_city = city;
+            } catch (e) {
+                this.cities = [];
+            }
+        },
         onlyNumber(e) {
             return appService.onlyNumber(e);
         },
@@ -364,6 +480,28 @@ export default {
             this.shippingForm.shipping_phone = customer.phone || "";
             this.shippingForm.shipping_email = customer.email || "";
             this.shippingForm.shipping_country_code = customer.country_code || "";
+
+            this.$store
+                .dispatch("customerAddress/lists", {
+                    id: customerId,
+                    search: { paginate: 0, order_column: "id", order_type: "desc" },
+                    vuex: false,
+                })
+                .then((res) => {
+                    const addresses = res.data?.data || [];
+                    const address = addresses[0];
+                    if (!address) {
+                        return;
+                    }
+                    this.shippingForm.shipping_full_name = address.full_name || this.shippingForm.shipping_full_name;
+                    this.shippingForm.shipping_phone = address.phone || this.shippingForm.shipping_phone;
+                    this.shippingForm.shipping_email = address.email || this.shippingForm.shipping_email;
+                    this.shippingForm.shipping_country_code = address.country_code || this.shippingForm.shipping_country_code;
+                    this.shippingForm.shipping_address = address.address || "";
+                    this.shippingForm.shipping_zip_code = address.zip_code || "";
+                    this.hydrateLocationDropdowns(address);
+                })
+                .catch(() => {});
         },
         productList() {
             this.loading.isActive = true;
@@ -446,6 +584,18 @@ export default {
             }
             if (!this.shippingForm.shipping_address?.trim()) {
                 alertService.error(this.$t("label.address"));
+                return false;
+            }
+            if (!this.shippingForm.shipping_country) {
+                alertService.error(this.$t("label.country"));
+                return false;
+            }
+            if (!this.shippingForm.shipping_state) {
+                alertService.error(this.$t("label.state"));
+                return false;
+            }
+            if (!this.shippingForm.shipping_city) {
+                alertService.error(this.$t("label.city"));
                 return false;
             }
             if (this.carts.length === 0) {
