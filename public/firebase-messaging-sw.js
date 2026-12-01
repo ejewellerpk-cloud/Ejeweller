@@ -1,4 +1,6 @@
-/* Dedicated FCM worker — must stay separate from the PWA /serviceworker.js */
+/* Dedicated FCM worker — DigiMap-style: always paint tray via showNotification.
+ * Must stay separate from the PWA /serviceworker.js
+ */
 importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js');
 importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-messaging.js');
 
@@ -27,27 +29,65 @@ firebase.initializeApp(config);
 const messaging = firebase.messaging();
 
 const DEFAULT_ICON = '/images/required/theme-favicon-logo.png';
+const DEFAULT_BADGE = '/images/icons/icon-192x192.png';
 
-messaging.onBackgroundMessage((payload) => {
-    // Browser already paints system tray for notification payloads.
-    if (payload && payload.notification) {
+function generateUniqueId() {
+    return `shop-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Always show a system tray notification (DigiMap pattern).
+ * Backend should send data-only so this handler owns display in background.
+ */
+async function showTray(title, body, icon, data, image) {
+    const notificationId = String(data?.notificationId || generateUniqueId());
+    const existing = await self.registration.getNotifications();
+    const isDuplicate = existing.some((n) => String(n.data?.notificationId || '') === notificationId);
+    if (isDuplicate) {
+        console.log('[FCM SW] Duplicate skipped:', notificationId);
         return;
     }
 
-    const data = payload?.data || {};
-    const title = data.title || 'Notification';
     const options = {
-        body: data.body || '',
-        icon: data.icon || DEFAULT_ICON,
-        badge: data.icon || DEFAULT_ICON,
-        tag: `app-${data.notificationId || data.topicName || Date.now()}`,
+        body: body || '',
+        icon: icon || DEFAULT_ICON,
+        badge: DEFAULT_BADGE,
+        vibrate: [200, 100, 200],
+        tag: `shopperz-${notificationId}`,
+        renotify: false,
+        requireInteraction: false,
+        silent: false,
+        timestamp: Date.now(),
         data: {
-            url: data.url || '/',
-            ...data,
+            ...(data || {}),
+            notificationId,
+            url: (data && data.url) || '/',
         },
     };
+    if (image) {
+        options.image = image;
+    }
 
-    return self.registration.showNotification(title, options);
+    console.log('[FCM SW] Showing tray:', { title, notificationId });
+    return self.registration.showNotification(title || 'Notification', options);
+}
+
+function extractFromPayload(payload) {
+    const data = payload?.data || {};
+    const notif = payload?.notification || {};
+    return {
+        title: data.title || notif.title || 'Notification',
+        body: data.body || notif.body || '',
+        icon: data.icon || notif.icon || DEFAULT_ICON,
+        image: data.image || notif.image || '',
+        data,
+    };
+}
+
+messaging.onBackgroundMessage((payload) => {
+    console.log('[FCM SW] Background message:', payload);
+    const parsed = extractFromPayload(payload);
+    return showTray(parsed.title, parsed.body, parsed.icon, parsed.data, parsed.image);
 });
 
 self.addEventListener('notificationclick', (event) => {

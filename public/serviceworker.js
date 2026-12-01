@@ -1,9 +1,9 @@
 // Increment VERSION whenever you deploy — forces clients to drop old caches
-const VERSION = 'v2.8-fcm';
+const VERSION = 'v2.9-fcm-data-only';
 const staticCacheName = 'pwa-' + VERSION;
 
 // Safety net: older FCM tokens may be bound to this PWA SW (root scope).
-// Without Firebase messaging here, those pushes are decrypted nowhere → silent drop.
+// DigiMap-aligned: always showNotification from data (data-only payloads).
 try {
     importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js');
     importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-messaging.js');
@@ -18,16 +18,20 @@ try {
     });
     const __fcm = firebase.messaging();
     __fcm.onBackgroundMessage((payload) => {
-        if (payload && payload.notification) {
-            return;
-        }
         const data = payload?.data || {};
-        return self.registration.showNotification(data.title || 'Notification', {
-            body: data.body || '',
-            icon: data.icon || '/images/icons/icon-192x192.png',
-            badge: data.icon || '/images/icons/icon-192x192.png',
-            tag: `app-${data.notificationId || data.topicName || Date.now()}`,
-            data: { url: data.url || '/', ...data },
+        const notif = payload?.notification || {};
+        const title = data.title || notif.title || 'Notification';
+        const body = data.body || notif.body || '';
+        const icon = data.icon || '/images/icons/icon-192x192.png';
+        const notificationId = data.notificationId || String(Date.now());
+        return self.registration.showNotification(title, {
+            body,
+            icon,
+            badge: '/images/icons/icon-192x192.png',
+            vibrate: [200, 100, 200],
+            tag: `shopperz-${notificationId}`,
+            silent: false,
+            data: { url: data.url || '/', ...data, notificationId },
         });
     });
 } catch (e) {

@@ -1,10 +1,25 @@
 import axios from "axios";
 import appService from "./appService";
 
+/**
+ * Shopperzz web FCM client — DigiMap-aligned.
+ *
+ * Display contract:
+ * - Server sends data-only for web (no web `notification` block).
+ * - Background → firebase-messaging-sw.js → registration.showNotification
+ * - Foreground → this file → same SW registration.showNotification (always)
+ * - In-app toast via hooks.onPayload (navbar)
+ */
+
 /** Serialize getToken so one login does not mint many duplicate tokens. */
 let syncInFlight = null;
 /** Prevent stacking multiple onMessage handlers across remounts. */
 let foregroundUnsub = null;
+/** Keep the messaging SW registration used for getToken / showNotification. */
+let messagingSwRegistration = null;
+
+const DEFAULT_ICON = "/images/required/theme-favicon-logo.png";
+const DEFAULT_BADGE = "/images/icons/icon-192x192.png";
 
 export function buildFirebaseConfig(settings = {}) {
     const config = {
@@ -34,8 +49,7 @@ export function hasFirebaseMessagingConfig(settings = {}) {
 
 /**
  * Always register the dedicated messaging SW.
- * Never reuse the PWA root `/serviceworker.js` — tokens bound there historically
- * dropped data-only pushes; we still refuse to call getToken without this SW.
+ * Never reuse the PWA root `/serviceworker.js` for getToken.
  */
 export async function registerMessagingServiceWorker(firebaseConfig = {}) {
     if (!("serviceWorker" in navigator)) {
@@ -51,7 +65,6 @@ export async function registerMessagingServiceWorker(firebaseConfig = {}) {
         scope: "/firebase-cloud-messaging-push-scope",
     });
 
-    // Wait until the messaging worker is active enough for push subscription.
     if (registration.installing) {
         await new Promise((resolve) => {
             const worker = registration.installing;
@@ -63,7 +76,103 @@ export async function registerMessagingServiceWorker(firebaseConfig = {}) {
         });
     }
 
+    // Force activate latest SW so showNotification uses new handler immediately.
+    if (registration.waiting) {
+        registration.waiting.postMessage?.({ type: "SKIP_WAITING" });
+    }
+    try {
+        await registration.update();
+    } catch (e) {
+        // ignore update race
+    }
+
+    messagingSwRegistration = registration;
     return registration;
+}
+
+async function resolveShowRegistration() {
+    if (messagingSwRegistration) {
+        return messagingSwRegistration;
+    }
+    if (!("serviceWorker" in navigator)) {
+        return null;
+    }
+    try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        const messagingReg =
+            regs.find((r) => String(r.scope || "").includes("firebase-cloud-messaging-push-scope")) ||
+            regs.find((r) => String(r.active?.scriptURL || "").includes("firebase-messaging-sw")) ||
+            null;
+        if (messagingReg) {
+            messagingSwRegistration = messagingReg;
+            return messagingReg;
+        }
+        return await navigator.serviceWorker.ready;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * DigiMap-style: ALWAYS paint OS tray via ServiceWorkerRegistration.showNotification.
+ * Do not rely on `new Notification()` — Windows/Chrome often suppress that while focused.
+ */
+export async function showPushTray({ title, body, icon, image, data = {} } = {}) {
+    if (!title) {
+        return { ok: false, reason: "empty-title" };
+    }
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") {
+        return { ok: false, reason: "permission" };
+    }
+
+    const notificationId = String(
+        data.notificationId || `fg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    );
+    const options = {
+        body: body || "",
+        icon: icon || DEFAULT_ICON,
+        badge: DEFAULT_BADGE,
+        vibrate: [200, 100, 200],
+        tag: `shopperz-${notificationId}`,
+        renotify: false,
+        requireInteraction: false,
+        silent: false,
+        timestamp: Date.now(),
+        data: {
+            ...data,
+            notificationId,
+            url: data.url || "/",
+        },
+    };
+    if (image) {
+        options.image = image;
+    }
+
+    try {
+        const registration = await resolveShowRegistration();
+        if (!registration || typeof registration.showNotification !== "function") {
+            throw new Error("No service worker registration for showNotification");
+        }
+        await registration.showNotification(title, options);
+        console.info("[FCM] Tray shown via SW showNotification", {
+            notificationId,
+            documentHidden: document.hidden,
+        });
+        return { ok: true, via: "serviceWorker", notificationId };
+    } catch (e) {
+        console.warn("[FCM] SW showNotification failed, trying Notification():", e);
+    }
+
+    try {
+        // Last resort — may be silent on focused Windows Chrome tabs.
+        // eslint-disable-next-line no-new
+        new Notification(title, options);
+        console.info("[FCM] Tray shown via Notification()");
+        return { ok: true, via: "Notification", notificationId };
+    } catch (e) {
+        console.error("[FCM] All tray show paths failed:", e);
+        return { ok: false, reason: "show-failed" };
+    }
 }
 
 export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
@@ -119,7 +228,6 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
             return null;
         }
 
-        // CRITICAL: always pass the dedicated SW. Never let Firebase default to PWA /serviceworker.js.
         const currentToken = await getToken(messaging, {
             vapidKey: settings.notification_fcm_public_vapid_key,
             serviceWorkerRegistration: swRegistration,
@@ -158,14 +266,13 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
             throw error;
         }
 
-        return { messaging, token: currentToken, app };
+        return { messaging, token: currentToken, app, swRegistration };
     })()
         .catch((error) => {
             console.error("[FCM] Token sync failed:", error);
             return null;
         })
         .finally(() => {
-            // Always clear so a failed attempt can retry later.
             syncInFlight = null;
         });
 
@@ -173,57 +280,8 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
 }
 
 /**
- * Show an OS tray notification while the page is focused.
- * Prefer SW registration.showNotification — `new Notification()` often creates
- * an object (and logs success) but Windows/Chrome suppress the toast when the
- * originating tab has focus.
+ * Foreground listener — DigiMap pattern: always show tray via SW.
  */
-async function showForegroundTrayNotification(title, options = {}) {
-    if (!title || typeof Notification === "undefined" || Notification.permission !== "granted") {
-        return { ok: false, via: null };
-    }
-
-    const opts = {
-        body: options.body || "",
-        icon: options.icon,
-        badge: options.badge || options.icon,
-        tag: options.tag || `app-${Date.now()}`,
-        data: options.data || {},
-        requireInteraction: true,
-        silent: false,
-    };
-
-    try {
-        if ("serviceWorker" in navigator) {
-            const regs = await navigator.serviceWorker.getRegistrations();
-            const messagingReg =
-                regs.find((r) => String(r.scope || "").includes("firebase-cloud-messaging-push-scope")) ||
-                regs.find((r) => String(r.active?.scriptURL || "").includes("firebase-messaging-sw")) ||
-                null;
-            if (messagingReg) {
-                await messagingReg.showNotification(title, opts);
-                console.info("[FCM] Foreground tray via SW showNotification.");
-                return { ok: true, via: "serviceWorker" };
-            }
-        }
-    } catch (e) {
-        console.warn("[FCM] SW showNotification failed:", e);
-    }
-
-    try {
-        const n = new Notification(title, opts);
-        console.info("[FCM] Foreground tray Notification created.", {
-            // Chrome may still hide toast while document has focus.
-            documentHidden: document.hidden,
-            visibilityState: document.visibilityState,
-        });
-        return { ok: true, via: "Notification", notification: n };
-    } catch (e) {
-        console.warn("[FCM] Foreground Notification constructor failed:", e);
-        return { ok: false, via: null };
-    }
-}
-
 export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
     if (!messaging) {
         return;
@@ -234,46 +292,40 @@ export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
             try {
                 foregroundUnsub();
             } catch (e) {
-                // ignore unsubscribe failures
+                // ignore
             }
             foregroundUnsub = null;
         }
 
         foregroundUnsub = onMessage(messaging, (payload) => {
-            const title = payload?.notification?.title || payload?.data?.title;
-            const body = payload?.notification?.body || payload?.data?.body;
+            // Prefer data (data-only payload). Fall back to notification block if present.
+            const data = payload?.data || {};
+            const title = data.title || payload?.notification?.title || "";
+            const body = data.body || payload?.notification?.body || "";
             const icon =
-                payload?.data?.icon ||
+                data.icon ||
                 settings?.theme_favicon_logo ||
                 settings?.theme_logo ||
-                "/images/required/theme-favicon-logo.png";
+                DEFAULT_ICON;
+            const image = data.image || payload?.notification?.image || "";
 
-            console.info("[FCM] Foreground message", {
-                topic: payload?.data?.topicName,
+            console.info("[FCM] Foreground message — forcing tray show", {
+                topic: data.topicName,
                 title,
-                hasNotificationBlock: Boolean(payload?.notification),
                 documentHidden: document.hidden,
-                visibilityState: document.visibilityState,
             });
 
-            if (title && Notification.permission === "granted") {
-                showForegroundTrayNotification(title, {
-                    body: body || "",
+            if (title) {
+                showPushTray({
+                    title,
+                    body,
                     icon,
-                    badge: icon,
-                    tag: `app-${payload?.data?.notificationId || payload?.data?.topicName || Date.now()}`,
-                    data: { url: payload?.data?.url || "/", ...(payload?.data || {}) },
-                }).then((result) => {
-                    if (!result.ok) {
-                        console.warn("[FCM] Could not show foreground tray notification.");
-                    } else if (!document.hidden) {
-                        console.info(
-                            "[FCM] Tab is focused — Windows/Chrome may hide the OS toast. Check Action Center, or switch tab and retest. In-app toast should still appear."
-                        );
-                    }
+                    image,
+                    data: {
+                        ...data,
+                        url: data.url || "/",
+                    },
                 });
-            } else if (title) {
-                console.warn("[FCM] Skipped tray Notification — permission:", Notification.permission);
             }
 
             if (typeof hooks.onPayload === "function") {

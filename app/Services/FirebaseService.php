@@ -80,25 +80,26 @@ class FirebaseService
             ];
 
             foreach ($fcmTokens as $fcmToken) {
-                // Include both `notification` + `data`:
-                // - notification: browser/OS can show tray even if SW is wrong/old
-                // - data: foreground onMessage + SW handlers still work
+                // DigiMap-aligned web strategy: DATA-ONLY for web.
+                // - No top-level / webpush `notification` block, so Chrome does not
+                //   auto-paint (and skip our SW) or silently suppress focused-tab toasts.
+                // - SW (background) + fcmClient (foreground) always call showNotification.
+                // - Android still gets a native notification block for mobile trays.
                 // All `data` values MUST be strings for FCM HTTP v1.
+                $notificationId = (string) (int) round(microtime(true) * 1000);
+
                 $payload = [
                     'message' => [
                         'token' => $fcmToken,
-                        'notification' => [
-                            'title' => $title,
-                            'body'  => $body,
-                        ],
                         'data'  => [
-                            'title'     => $title,
-                            'body'      => $body,
-                            'sound'     => 'default',
-                            'image'     => $image,
-                            'icon'      => (string) $iconUrl,
-                            'topicName' => (string) $topicName,
-                            'url'       => $click,
+                            'title'          => $title,
+                            'body'           => $body,
+                            'sound'          => 'default',
+                            'image'          => $image,
+                            'icon'           => (string) $iconUrl,
+                            'topicName'      => (string) $topicName,
+                            'url'            => $click,
+                            'notificationId' => $notificationId,
                         ],
                         'android' => [
                             'priority'     => 'high',
@@ -112,11 +113,7 @@ class FirebaseService
                             'headers' => [
                                 'Urgency' => 'high',
                             ],
-                            'notification' => [
-                                'title' => $title,
-                                'body'  => $body,
-                                'icon'  => $iconUrl,
-                            ],
+                            // Intentionally NO webpush.notification — SW owns display.
                             'fcm_options' => [
                                 'link' => $click,
                             ],
@@ -125,7 +122,6 @@ class FirebaseService
                 ];
 
                 if ($image !== '') {
-                    $payload['message']['notification']['image'] = $image;
                     $payload['message']['android']['notification']['image'] = $image;
                 }
 
