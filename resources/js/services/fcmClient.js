@@ -172,6 +172,58 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
     return syncInFlight;
 }
 
+/**
+ * Show an OS tray notification while the page is focused.
+ * Prefer SW registration.showNotification — `new Notification()` often creates
+ * an object (and logs success) but Windows/Chrome suppress the toast when the
+ * originating tab has focus.
+ */
+async function showForegroundTrayNotification(title, options = {}) {
+    if (!title || typeof Notification === "undefined" || Notification.permission !== "granted") {
+        return { ok: false, via: null };
+    }
+
+    const opts = {
+        body: options.body || "",
+        icon: options.icon,
+        badge: options.badge || options.icon,
+        tag: options.tag || `app-${Date.now()}`,
+        data: options.data || {},
+        requireInteraction: true,
+        silent: false,
+    };
+
+    try {
+        if ("serviceWorker" in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            const messagingReg =
+                regs.find((r) => String(r.scope || "").includes("firebase-cloud-messaging-push-scope")) ||
+                regs.find((r) => String(r.active?.scriptURL || "").includes("firebase-messaging-sw")) ||
+                null;
+            if (messagingReg) {
+                await messagingReg.showNotification(title, opts);
+                console.info("[FCM] Foreground tray via SW showNotification.");
+                return { ok: true, via: "serviceWorker" };
+            }
+        }
+    } catch (e) {
+        console.warn("[FCM] SW showNotification failed:", e);
+    }
+
+    try {
+        const n = new Notification(title, opts);
+        console.info("[FCM] Foreground tray Notification created.", {
+            // Chrome may still hide toast while document has focus.
+            documentHidden: document.hidden,
+            visibilityState: document.visibilityState,
+        });
+        return { ok: true, via: "Notification", notification: n };
+    } catch (e) {
+        console.warn("[FCM] Foreground Notification constructor failed:", e);
+        return { ok: false, via: null };
+    }
+}
+
 export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
     if (!messaging) {
         return;
@@ -200,21 +252,26 @@ export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
                 topic: payload?.data?.topicName,
                 title,
                 hasNotificationBlock: Boolean(payload?.notification),
+                documentHidden: document.hidden,
+                visibilityState: document.visibilityState,
             });
 
             if (title && Notification.permission === "granted") {
-                try {
-                    new Notification(title, {
-                        body: body || "",
-                        icon,
-                        badge: icon,
-                        tag: `app-${payload?.data?.notificationId || payload?.data?.topicName || Date.now()}`,
-                        data: { url: payload?.data?.url || "/", ...(payload?.data || {}) },
-                    });
-                    console.info("[FCM] Foreground tray Notification created.");
-                } catch (e) {
-                    console.warn("[FCM] Foreground Notification constructor failed:", e);
-                }
+                showForegroundTrayNotification(title, {
+                    body: body || "",
+                    icon,
+                    badge: icon,
+                    tag: `app-${payload?.data?.notificationId || payload?.data?.topicName || Date.now()}`,
+                    data: { url: payload?.data?.url || "/", ...(payload?.data || {}) },
+                }).then((result) => {
+                    if (!result.ok) {
+                        console.warn("[FCM] Could not show foreground tray notification.");
+                    } else if (!document.hidden) {
+                        console.info(
+                            "[FCM] Tab is focused — Windows/Chrome may hide the OS toast. Check Action Center, or switch tab and retest. In-app toast should still appear."
+                        );
+                    }
+                });
             } else if (title) {
                 console.warn("[FCM] Skipped tray Notification — permission:", Notification.permission);
             }

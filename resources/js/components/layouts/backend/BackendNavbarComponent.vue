@@ -284,8 +284,13 @@ export default {
                 }
 
                 attachForegroundListener(result.messaging, fcmSettings, {
-                    onPayload: (payload, { body }) => {
-                        if (payload?.data?.topicName === "new-order-found" && this.orderNotification.permission) {
+                    onPayload: (payload, { title, body }) => {
+                        const topic = payload?.data?.topicName;
+                        // Focused tab: OS toast is often suppressed — always show in-app feedback.
+                        if (title) {
+                            alertService.info([title, body].filter(Boolean).join(" — "));
+                        }
+                        if (topic === "new-order-found" && this.orderNotification.permission) {
                             this.orderNotificationStatus = true;
                             this.orderNotificationMessage = body || "";
                             if (fcmSettings?.notification_audio) {

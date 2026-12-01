@@ -425,6 +425,7 @@ import statusEnum from "../../../enums/modules/statusEnum";
 import { onMounted, onBeforeUnmount, ref } from "vue";
 import targetService from "../../../services/targetService";
 import appService from "../../../services/appService";
+import alertService from "../../../services/alertService";
 import activityEnum from "../../../enums/modules/activityEnum";
 import roleEnum from "../../../enums/modules/roleEnum";
 import HeaderCategoryMegaMenu from "./HeaderCategoryMegaMenu.vue";
@@ -758,8 +759,13 @@ export default {
                 }
 
                 attachForegroundListener(result.messaging, settings, {
-                    onPayload: (payload, { body }) => {
-                        if (payload?.data?.topicName === "new-order-found" && this.orderNotification.permission) {
+                    onPayload: (payload, { title, body }) => {
+                        const topic = payload?.data?.topicName;
+                        // Focused tab: OS toast is often suppressed — always show in-app feedback.
+                        if (title) {
+                            alertService.info([title, body].filter(Boolean).join(" — "));
+                        }
+                        if (topic === "new-order-found" && this.orderNotification.permission) {
                             this.orderNotificationStatus = true;
                             this.orderNotificationMessage = body || "";
                             if (settings?.notification_audio) {
