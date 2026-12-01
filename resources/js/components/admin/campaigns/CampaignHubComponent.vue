@@ -3888,11 +3888,17 @@ export default {
             }
             return '/';
         },
+        isHomepageLandingPath(path) {
+            const raw = String(path || '').trim();
+            return !raw || raw === '/';
+        },
         adsetLandingPath(adset) {
             const override = String(adset?.targeting?.landing_path || '').trim();
-            if (override) return override.startsWith('/') || /^https?:\/\//i.test(override)
-                ? override
-                : `/${override}`;
+            if (override && !this.isHomepageLandingPath(override)) {
+                return override.startsWith('/') || /^https?:\/\//i.test(override)
+                    ? override
+                    : `/${override}`;
+            }
             const products = adset?.products || [];
             if (products.length === 1) {
                 return this.defaultProductLandingPath(products[0]);
@@ -3904,7 +3910,11 @@ export default {
         },
         adsetProductLandingPath(adset, product) {
             const override = String(adset?.targeting?.landing_path || '').trim();
-            if (override && (adset?.products || []).length <= 1) {
+            if (
+                override
+                && !this.isHomepageLandingPath(override)
+                && (adset?.products || []).length <= 1
+            ) {
                 return override.startsWith('/') || /^https?:\/\//i.test(override)
                     ? override
                     : `/${override}`;
@@ -4235,8 +4245,15 @@ export default {
                     return;
                 }
             }
-            const landingPath = String(this.plannerEditForm.landing_path || '').trim()
+            let landingPath = String(this.plannerEditForm.landing_path || '').trim()
                 || this.adsetLandingPath(a);
+            // Never save homepage "/" for product ad sets — use the product page.
+            if (!landingPath || landingPath === '/') {
+                landingPath = this.adsetLandingPath({
+                    ...a,
+                    targeting: { ...(a.targeting || {}), landing_path: '' },
+                });
+            }
             const targeting = {
                 ...(a.targeting || {}),
                 geo_locations: { countries: [(this.plannerEditForm.country || 'PK').toUpperCase()] },

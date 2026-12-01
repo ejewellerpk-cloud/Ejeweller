@@ -376,6 +376,8 @@ class MarketingCampaignService
         $primary = $products[0];
         $economics = $this->aggregateAdsetEconomics($products, $campaignCap);
         $targeting = $this->autoTargetingForProducts($products);
+        // Single-product ad sets: land on that product page (never homepage "/").
+        // Multi-product: leave unset so each creative uses its own /product/{slug}.
         if (count($products) === 1 && ! empty($primary->slug)) {
             $targeting['landing_path'] = '/product/' . ltrim((string) $primary->slug, '/');
         }
@@ -3648,12 +3650,13 @@ class MarketingCampaignService
                 $creativeLabel = count($videoIds) > 1
                     ? ($product->name . ' · video ' . ($videoIndex + 1))
                     : ($product->name . ' · video');
+                // Meta ad/creative names = product title only (not campaign/ad set name).
                 $createdAd = $this->createMetaLinkAd(
                     $token,
                     $accountId,
                     $pageId,
                     $adSetId,
-                    $draft->name . ' - ' . $creativeLabel,
+                    $creativeLabel,
                     $creativeLabel,
                     $this->metaVideoCreativeAttempts(
                         $pageId,
@@ -3698,12 +3701,13 @@ class MarketingCampaignService
                 $creativeLabel = count($mediaIds) > 1
                     ? ($product->name . ' · img ' . ($mediaIndex + 1))
                     : $product->name;
+                // Meta ad/creative names = product title only (not campaign/ad set name).
                 $createdAd = $this->createMetaLinkAd(
                     $token,
                     $accountId,
                     $pageId,
                     $adSetId,
-                    $draft->name . ' - ' . $creativeLabel,
+                    $creativeLabel,
                     $creativeLabel,
                     $this->metaCreativeLinkDataAttempts(
                         $pageId,
@@ -3981,16 +3985,19 @@ class MarketingCampaignService
         $firstAdId = null;
         $firstCreativeId = null;
         $adsCreated = 0;
-        $primaryMessage = $this->sanitizeMetaAdText(
-            (string) ($draft->name ?: 'Shop our collection'),
-            200
+        $primaryProduct = $products instanceof \Illuminate\Support\Collection
+            ? $products->first()
+            : (is_array($products) ? ($products[0] ?? null) : null);
+        $productTitle = $this->sanitizeMetaAdText(
+            (string) ($primaryProduct->name ?? $draft->product?->name ?? 'Product'),
+            100
         );
-        $seeMoreParams = [];
-        parse_str((string) ($campaign->utm_query ?? ''), $seeMoreParams);
-        $seeMoreQ = http_build_query(array_filter($seeMoreParams, fn ($v) => $v !== null && $v !== ''));
-        $seeMoreLink = $base !== ''
-            ? ($base . ($seeMoreQ !== '' ? ('?' . $seeMoreQ) : ''))
-            : ($cards[0]['link'] ?? '');
+        $primaryMessage = $productTitle !== '' ? $productTitle : 'Shop our collection';
+        // Parent carousel link = first product card (never homepage).
+        $seeMoreLink = (string) ($cards[0]['link'] ?? '');
+        if ($seeMoreLink === '' && $primaryProduct) {
+            $seeMoreLink = $this->productTrackingLink($campaign, $primaryProduct, $base, $draft);
+        }
 
         foreach ($chunks as $chunkIndex => $chunk) {
             if (count($chunk) < 2) {
@@ -3998,8 +4005,8 @@ class MarketingCampaignService
                 continue;
             }
             $label = count($chunks) > 1
-                ? ($draft->name . ' · carousel ' . ($chunkIndex + 1))
-                : ($draft->name . ' · carousel');
+                ? ($productTitle . ' · carousel ' . ($chunkIndex + 1))
+                : ($productTitle . ' · carousel');
             $createdAd = $this->createMetaLinkAd(
                 $token,
                 $accountId,
@@ -4017,7 +4024,7 @@ class MarketingCampaignService
                 ),
                 $errors,
                 $billingBlocked,
-                $draft->name,
+                $productTitle,
                 $urlTags
             );
             if ($billingBlocked) {
@@ -4123,7 +4130,8 @@ class MarketingCampaignService
 
     /**
      * Product landing URL with campaign UTM params (for analytics).
-     * Ad set targeting.landing_path overrides the default /product/{slug} path when set.
+     * Always prefer /product/{slug}. Ad set landing_path may override only for
+     * single-product ad sets — homepage "/" (and site root URLs) are ignored.
      */
     private function productTrackingLink(
         MarketingCampaign $campaign,
@@ -4131,20 +4139,35 @@ class MarketingCampaignService
         string $base,
         ?MarketingCampaignAdset $draft = null
     ): string {
+        $productPath = '/product/' . ltrim((string) ($product->slug ?? ''), '/');
+        $link = ($product->slug ?? '') !== ''
+            ? ($base . $productPath)
+            : ($base . '/');
+
         $override = '';
+        $singleProductAdset = true;
         if ($draft) {
             $targeting = is_array($draft->targeting) ? $draft->targeting : [];
             $override = trim((string) ($targeting['landing_path'] ?? ''));
+            if ($draft->relationLoaded('products')) {
+                $relatedCount = $draft->products->count();
+                if ($relatedCount === 0 && $draft->product_id) {
+                    $relatedCount = 1;
+                }
+                $singleProductAdset = $relatedCount <= 1;
+            }
         }
 
-        if ($override !== '') {
+        if (
+            $singleProductAdset
+            && $override !== ''
+            && ! $this->isHomepageLandingPath($override, $base)
+        ) {
             if (preg_match('#^https?://#i', $override) === 1) {
                 $link = $override;
             } else {
                 $link = $base . '/' . ltrim($override, '/');
             }
-        } else {
-            $link = $base . '/product/' . ltrim((string) $product->slug, '/');
         }
 
         $params = [];
@@ -4160,6 +4183,27 @@ class MarketingCampaignService
         $sep = str_contains($link, '?') ? '&' : '?';
 
         return $link . $sep . $q;
+    }
+
+    /**
+     * True when path/URL is empty, "/", or the site root (homepage).
+     */
+    private function isHomepageLandingPath(string $pathOrUrl, string $base): bool
+    {
+        $trim = trim($pathOrUrl);
+        if ($trim === '' || $trim === '/') {
+            return true;
+        }
+
+        if (preg_match('#^https?://#i', $trim) === 1) {
+            $normalized = rtrim($trim, '/');
+            $baseNorm = rtrim($base, '/');
+
+            return strcasecmp($normalized, $baseNorm) === 0;
+        }
+
+        // Paths like "/index" / "/home" are uncommon; only treat bare root as homepage.
+        return rtrim($trim, '/') === '';
     }
 
     /**
