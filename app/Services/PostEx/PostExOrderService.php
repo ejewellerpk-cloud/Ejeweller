@@ -300,6 +300,16 @@ class PostExOrderService
             $orderType = 'Reverse';
         }
 
+        $cityName = $this->resolveCityName($address);
+        if ($cityName === '') {
+            throw new Exception(
+                'Shipping city is missing. Edit the order address and set a city before booking PostEx.',
+                422
+            );
+        }
+
+        $cityName = $this->matchOperationalCityName($cityName);
+
         $payload = [
             'orderRefNumber'  => (string) $order->order_serial_no,
             // Prepaid orders must not be collected as COD by the courier.
@@ -307,12 +317,14 @@ class PostExOrderService
             'orderDetail'     => $this->buildOrderDetail($order),
             'customerName'    => (string) $address->full_name,
             'customerPhone'   => $this->normalizePhone((string) $address->phone, (string) $address->country_code),
+            // Include city in the street line too — PostEx airway bill often prints this block.
             'deliveryAddress' => trim(implode(', ', array_filter([
                 $address->address,
+                $cityName,
                 $address->state,
                 $address->zip_code,
             ]))),
-            'cityName'        => (string) $address->city,
+            'cityName'        => $cityName,
             'invoiceDivision' => (int) ($settings['postex_invoice_division'] ?? 1),
             'items'           => $items,
             'orderType'       => $orderType,
@@ -331,6 +343,107 @@ class PostExOrderService
         }
 
         return $payload;
+    }
+
+    /**
+     * Prefer dedicated city field; fall back to parsing free-text address.
+     */
+    protected function resolveCityName($address): string
+    {
+        $city = trim((string) ($address->city ?? ''));
+        if ($city !== '') {
+            return $city;
+        }
+
+        $haystack = trim(implode(' ', array_filter([
+            $address->address ?? '',
+            $address->state ?? '',
+        ])));
+
+        if ($haystack === '') {
+            return '';
+        }
+
+        // Last comma-separated token often holds the city when city field was left blank.
+        $parts = array_values(array_filter(array_map('trim', explode(',', $haystack))));
+        if (count($parts) >= 2) {
+            $candidate = $parts[count($parts) - 1];
+            if ($candidate !== '' && !preg_match('/^\d+$/', $candidate)) {
+                return $candidate;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Map storefront city names onto PostEx operational city labels when possible.
+     */
+    protected function matchOperationalCityName(string $cityName): string
+    {
+        try {
+            $raw = $this->apiClient->getOperationalCities();
+        } catch (\Throwable $e) {
+            Log::info('PostEx operational cities unavailable: '.$e->getMessage());
+
+            return $cityName;
+        }
+
+        $names = $this->extractCityNames($raw);
+        if ($names === []) {
+            return $cityName;
+        }
+
+        $needle = mb_strtolower(trim($cityName));
+        foreach ($names as $name) {
+            if (mb_strtolower(trim($name)) === $needle) {
+                return $name;
+            }
+        }
+
+        foreach ($names as $name) {
+            $hay = mb_strtolower(trim($name));
+            if ($hay !== '' && (str_contains($hay, $needle) || str_contains($needle, $hay))) {
+                return $name;
+            }
+        }
+
+        return $cityName;
+    }
+
+    /**
+     * @param  mixed  $raw
+     * @return array<int, string>
+     */
+    protected function extractCityNames($raw): array
+    {
+        $rows = [];
+        if (is_array($raw)) {
+            if (isset($raw['dist']) && is_array($raw['dist'])) {
+                $rows = $raw['dist'];
+            } elseif (array_is_list($raw)) {
+                $rows = $raw;
+            }
+        }
+
+        $names = [];
+        foreach ($rows as $row) {
+            if (is_string($row) && trim($row) !== '') {
+                $names[] = trim($row);
+                continue;
+            }
+            if (!is_array($row)) {
+                continue;
+            }
+            foreach (['cityName', 'CityName', 'operationalCityName', 'name', 'city'] as $key) {
+                if (!empty($row[$key]) && is_string($row[$key])) {
+                    $names[] = trim($row[$key]);
+                    break;
+                }
+            }
+        }
+
+        return array_values(array_unique(array_filter($names)));
     }
 
     protected function buildOrderDetail(Order $order): string

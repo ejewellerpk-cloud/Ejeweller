@@ -18,6 +18,7 @@ class AddressResource extends JsonResource
         return [
             "id"           => $this->id,
             "user_id"      => $this->user_id,
+            "address_type" => (int) ($this->address_type ?? 0),
             "full_name"    => $this->full_name,
             "email"        => $this->email === null ? '' : $this->email,
             "country_code" => $this->country_code,

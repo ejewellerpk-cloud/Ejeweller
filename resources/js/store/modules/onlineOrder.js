@@ -110,6 +110,20 @@ export const onlineOrder = {
                 });
             });
         },
+        updateAddress: function (context, payload) {
+            return new Promise((resolve, reject) => {
+                axios.put(`admin/online-order/${payload.id}/address`, payload.form).then((res) => {
+                    context.commit('show', res.data.data);
+                    context.commit("orderProducts", res.data.data.order_products);
+                    context.commit("orderUser", res.data.data.user);
+                    context.commit("orderAddress", res.data.data.order_address);
+                    context.commit("outletAddress", res.data.data.outlet_address);
+                    resolve(res);
+                }).catch((err) => {
+                    reject(err);
+                });
+            });
+        },
         destroy: function (context, payload) {
             return new Promise((resolve, reject) => {
                 axios.delete(`admin/online-order/${payload.id}`).then((res) => {

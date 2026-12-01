@@ -393,6 +393,92 @@ class OrderService
     }
 
     /**
+     * Update shipping/billing address snapshot on an existing order.
+     *
+     * @throws Exception
+     */
+    public function updateAddress(Order $order, \App\Http\Requests\OrderAddressUpdateRequest $request): Order
+    {
+        try {
+            if ((int) $order->order_type !== OrderType::DELIVERY) {
+                throw new Exception('Address can only be edited on delivery orders.', 422);
+            }
+
+            $type = (int) ($request->input('address_type') ?: AddressType::SHIPPING);
+            if (!in_array($type, [AddressType::SHIPPING, AddressType::BILLING], true)) {
+                $type = AddressType::SHIPPING;
+            }
+
+            $payload = [
+                'full_name'    => trim((string) $request->input('full_name')),
+                'email'        => trim((string) $request->input('email', '')),
+                'country_code' => trim((string) $request->input('country_code', '')),
+                'phone'        => trim((string) $request->input('phone')),
+                'country'      => trim((string) $request->input('country', '')),
+                'address'      => trim((string) $request->input('address')),
+                'state'        => trim((string) $request->input('state', '')),
+                'city'         => trim((string) $request->input('city')),
+                'zip_code'     => trim((string) $request->input('zip_code', '')),
+            ];
+
+            if ($payload['city'] === '') {
+                throw new Exception('City is required for the order address.', 422);
+            }
+
+            DB::transaction(function () use ($order, $type, $payload, $request) {
+                $address = OrderAddress::query()
+                    ->where('order_id', $order->id)
+                    ->where('address_type', $type)
+                    ->first();
+
+                if ($address) {
+                    $address->update($payload);
+                } else {
+                    OrderAddress::create(array_merge($payload, [
+                        'order_id'     => $order->id,
+                        'user_id'      => $order->user_id,
+                        'address_type' => $type,
+                    ]));
+                }
+
+                $syncBilling = filter_var($request->input('sync_billing', false), FILTER_VALIDATE_BOOLEAN);
+                if ($syncBilling && $type === AddressType::SHIPPING) {
+                    $billing = OrderAddress::query()
+                        ->where('order_id', $order->id)
+                        ->where('address_type', AddressType::BILLING)
+                        ->first();
+
+                    if ($billing) {
+                        $billing->update($payload);
+                    } else {
+                        OrderAddress::create(array_merge($payload, [
+                            'order_id'     => $order->id,
+                            'user_id'      => $order->user_id,
+                            'address_type' => AddressType::BILLING,
+                        ]));
+                    }
+                }
+            });
+
+            return $order->fresh([
+                'user',
+                'address',
+                'shippingAddress',
+                'outletAddress',
+                'orderProducts.product',
+                'paymentMethod',
+                'returnAndRefund',
+            ]) ?? $order;
+        } catch (Exception $exception) {
+            Log::info($exception->getMessage());
+            throw new Exception(
+                $exception->getCode() === 422 ? $exception->getMessage() : QueryExceptionLibrary::message($exception),
+                422
+            );
+        }
+    }
+
+    /**
      * @throws Exception
      */
     public function orderDetails(User $user, Order $order): Order|array

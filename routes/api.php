@@ -937,6 +937,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/bulk-delete', [OnlineOrderController::class, 'bulkDestroy']);
         Route::post('/change-status/{order}', [OnlineOrderController::class, 'changeStatus']);
         Route::post('/change-payment-status/{order}', [OnlineOrderController::class, 'changePaymentStatus']);
+        Route::put('/{order}/address', [OnlineOrderController::class, 'updateAddress']);
         Route::post('/postex/bulk-create', [PostExOrderController::class, 'bulkCreate']);
         Route::post('/{order}/postex/create', [PostExOrderController::class, 'create']);
         Route::get('/{order}/postex/track', [PostExOrderController::class, 'track']);

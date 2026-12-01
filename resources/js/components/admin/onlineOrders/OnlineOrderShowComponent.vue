@@ -328,7 +328,7 @@
                 :key="'oa-' + addrIdx"
             >
                 <div class="db-card">
-                    <div class="db-card-header">
+                    <div class="db-card-header !items-center">
                         <h3 class="db-card-title">
                             {{ addressTitle(entry.kind) }}
                             <span
@@ -336,6 +336,15 @@
                                 class="ml-2 text-[10px] font-semibold uppercase tracking-wide text-emerald-600"
                             >{{ $t('label.same_as_billing') }}</span>
                         </h3>
+                        <button
+                            v-if="entry.kind !== 'billing'"
+                            type="button"
+                            class="db-btn text-xs h-8 px-3 bg-primary text-white"
+                            @click="openEditAddress(entry.address)"
+                        >
+                            <i class="lab lab-line-edit"></i>
+                            <span>Edit address</span>
+                        </button>
                     </div>
                     <div class="db-card-body">
                         <div class="flex items-center gap-3 mb-4">
@@ -358,7 +367,8 @@
                                 <i class="lab lab-line-location lab-font-size-14"></i>
                                 <span class="text-xs">
                                     <span v-if="entry.address.address">{{ entry.address.address }},</span>
-                                    <span v-if="entry.address.city">{{ entry.address.city }},</span>
+                                    <span v-if="entry.address.city" class="font-semibold text-heading">{{ entry.address.city }},</span>
+                                    <span v-else class="font-semibold text-amber-600">City missing,</span>
                                     <span v-if="entry.address.state">{{ entry.address.state }},</span>
                                     <span v-if="entry.address.country">{{ entry.address.country }},</span>
                                     <span v-if="entry.address.zip_code">{{ entry.address.zip_code }}</span>
@@ -414,6 +424,11 @@
 
     <OnlineOrderShippingSlipPrintComponent ref="shippingSlipPrint" />
     <OnlineOrderCancelModal ref="cancelModal" @done="onCancelModalDone" />
+    <OnlineOrderAddressEditModal
+        ref="addressEditModal"
+        @loading="loading.isActive = $event"
+        @saved="onAddressSaved"
+    />
 </template>
 
 <script>
@@ -430,6 +445,7 @@ import OnlineOrderReasonComponent from "./OnlineOrderReasonComponent";
 import OnlineOrderReceiptComponent from "./OnlineOrderReceiptComponent";
 import OnlineOrderShippingSlipPrintComponent from "./OnlineOrderShippingSlipPrintComponent.vue";
 import OnlineOrderCancelModal from "./OnlineOrderCancelModal.vue";
+import OnlineOrderAddressEditModal from "./OnlineOrderAddressEditModal.vue";
 import { addressKindTitleKey, getDisplayOrderAddresses } from "../../../utils/orderAddresses";
 
 export default {
@@ -438,6 +454,7 @@ export default {
         OnlineOrderReceiptComponent,
         OnlineOrderShippingSlipPrintComponent,
         OnlineOrderCancelModal,
+        OnlineOrderAddressEditModal,
         LoadingComponent,
         OnlineOrderReasonComponent
     },
@@ -574,6 +591,19 @@ export default {
     methods: {
         addressTitle: function (kind) {
             return this.$t(addressKindTitleKey(kind));
+        },
+        openEditAddress: function (address) {
+            if (!this.order?.id) {
+                return;
+            }
+            this.$refs.addressEditModal?.open(this.order.id, address || {});
+        },
+        onAddressSaved: function () {
+            if (this.order?.postex_tracking_number && !this.isPostExAlreadyCancelled) {
+                alertService.info(
+                    "Address saved. Cancel PostEx and book again so the airway bill picks up the new city."
+                );
+            }
         },
         statusClass: function (status) {
             return appService.statusClass(status);
