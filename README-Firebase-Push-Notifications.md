@@ -1,566 +1,322 @@
-# Firebase Cloud Messaging (FCM) — Push Notifications
+# Shopperzz / eJeweller — Push Notifications (Complete Logic)
 
-**Source reference project:** DigiMap (`d:\Data\G GPs\MAPS\Web Maps\Digimap New`)  
-**Purpose:** Replicate the same push-notification architecture in another web/PWA project.
-
-This README is an implementation guide, not DigiMap-specific business logic. Copy the **patterns**, then plug in your own Firebase project, VAPID key, and API routes.
+**Stack:** Laravel (API) + Vue 3 (admin/storefront) + Firebase Cloud Messaging HTTP v1  
+**Purpose of this doc:** Full current-system explanation for ChatGPT / developers. This describes **this project’s real code**, not DigiMap.
 
 ---
 
-## 1. Architecture overview
-
-DigiMap uses a **data-only FCM** design:
-
-| Layer | Responsibility |
-|--------|----------------|
-| **Frontend (PWA)** | Ask permission → get FCM token → save under `users/{uid}/fcmTokens` → show system notification in foreground + background |
-| **Service Worker** | Hosts Firebase Messaging; handles background messages + notification click |
-| **Backend (Express + firebase-admin)** | Reads tokens from RTDB → sends push via Admin SDK → removes invalid tokens |
+## 1. Big picture
 
 ```
-┌─────────────┐     getToken + save      ┌──────────────────────┐
-│  Web / PWA  │ ───────────────────────► │ RTDB                 │
-│  + SW       │                          │ users/{uid}/fcmTokens│
-└──────▲──────┘                          └──────────▲───────────┘
-       │ showNotification                            │ read tokens
-       │ (FG + BG)                                   │
-┌──────┴──────┐     admin.messaging().send   ┌───────┴───────────┐
-│ Browser OS  │ ◄─────────────────────────── │ Express Backend  │
-│ tray        │     data: { title, body… }   │ firebase-admin   │
-└─────────────┘                              └──────────────────┘
+Logged-in browser
+  → Notification.permission
+  → register /firebase-messaging-sw.js (dedicated FCM SW)
+  → getToken(vapidKey + that SW registration)
+  → POST /api/frontend/device-token/web  (Sanctum auth)
+  → save row in user_fcm_tokens (+ legacy users.web_token)
+
+Admin / Order events
+  → collect active tokens (by everyone / role / user)
+  → FirebaseService::sendNotification()  (FCM HTTP v1)
+  → each token gets notification + data payload
+  → invalid tokens deactivated
 ```
 
-### Critical design rule
+**Two service workers exist:**
 
-**Do not send a top-level `notification` block from the backend.**
+| File | Role |
+|------|------|
+| `/serviceworker.js` | PWA cache (offline). Has a **safety-net** FCM handler for old tokens wrongly bound to it. |
+| `/firebase-messaging-sw.js` | **Correct** FCM messaging worker. Tokens must be registered against this SW. |
 
-Put `title` / `body` inside `data` only. Then:
-
-- Foreground: your `onMessage` handler shows the tray notification
-- Background: SW `onBackgroundMessage` shows the tray notification
-- You avoid double-notifications and keep full UI control
+**Critical bug that was fixed:** binding `getToken` to the PWA root SW caused silent drops (no tray). Always register and pass `/firebase-messaging-sw.js` with scope `/firebase-cloud-messaging-push-scope`.
 
 ---
 
-## 2. Dependencies
+## 2. Configuration (Admin → Settings → Notification)
 
-### Frontend (`package.json`)
+Stored in settings / `notification_settings`. Exposed to frontend via settings API (`SettingResource`).
 
-```json
-{
-  "dependencies": {
-    "firebase": "^10.7.0"
-  }
-}
-```
+| Key | Use |
+|-----|-----|
+| `notification_fcm_api_key` | Firebase web config |
+| `notification_fcm_auth_domain` | Firebase web config |
+| `notification_fcm_project_id` | Web config + FCM v1 URL |
+| `notification_fcm_storage_bucket` | Firebase web config |
+| `notification_fcm_messaging_sender_id` | Firebase web config |
+| `notification_fcm_app_id` | Firebase web config |
+| `notification_fcm_measurement_id` | Optional Analytics id |
+| `notification_fcm_public_vapid_key` | Required for `getToken` |
+| `notification_fcm_json_file` | Service account JSON (server → OAuth access token) |
 
-### Backend (`package.json`)
-
-```json
-{
-  "dependencies": {
-    "firebase-admin": "^11.11.1",
-    "express": "^4.x"
-  }
-}
-```
-
-### Service Worker CDN (compat)
-
-Inside `public/service-worker.js`:
-
-```js
-importScripts('https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.7.0/firebase-messaging-compat.js');
-```
-
-Use the **same major Firebase version** on client, SW CDN, and (where practical) admin.
+Server OAuth scope: `https://www.googleapis.com/auth/firebase.messaging`  
+Send URL: `https://fcm.googleapis.com/v1/projects/{project_id}/messages:send`
 
 ---
 
-## 3. Firebase Console setup (once per project)
+## 3. Token storage
 
-1. Create / open a Firebase project.
-2. Enable **Cloud Messaging**.
-3. Add a **Web app** → copy `firebaseConfig`.
-4. Generate a **Web Push certificate (VAPID key)**  
-   Firebase Console → Project settings → Cloud Messaging → Web Push certificates.
-5. For backend: create a **service account** JSON  
-   Project settings → Service accounts → Generate new private key.
-6. Enable **Realtime Database** (or adapt paths if you use Firestore).
+### Table: `user_fcm_tokens`
 
-> DigiMap hardcodes config + VAPID in source. For a new project, prefer env vars (`VITE_*` / `.env`).
+| Column | Notes |
+|--------|--------|
+| `user_id` | FK users |
+| `token` | FCM registration token (unique, max 512) |
+| `platform` | `web` \| `android` \| `ios` (`App\Enums\FcmPlatform`) |
+| `device_id` | Browser/device fingerprint (`appService.fcmDeviceId()`) |
+| `device_name` | Friendly name |
+| `user_agent`, `ip_address` | Metadata |
+| `last_used_at` | Updated on register |
+| `is_active` | Soft revoke; send only `is_active = true` |
+
+### Legacy columns on `users`
+
+- `web_token` — mirrored for web
+- `device_token` — mirrored for mobile
+
+Still used as **fallback** when structured tokens are empty (everyone / single-user paths only).
+
+### Register flow (client)
+
+**File:** `resources/js/services/fcmClient.js`
+
+1. Check config + VAPID present  
+2. Single-flight lock (avoid parallel `getToken` → duplicate tokens)  
+3. `getApps()` / `initializeApp`  
+4. Ask `Notification.requestPermission()`  
+5. `registerMessagingServiceWorker(firebaseConfig)` → `/firebase-messaging-sw.js?...`  
+6. `getToken(messaging, { vapidKey, serviceWorkerRegistration })`  
+7. `POST /frontend/device-token/web` with `{ token, platform: "web", device_id, device_name }`  
+8. `attachForegroundListener` → `onMessage` → `new Notification(...)`
+
+Called from:
+
+- `BackendNavbarComponent.vue` (admin, delayed ~5s after load)
+- `FrontendNavBarComponent.vue` (storefront after settings load)
+
+### Register API
+
+```
+POST /api/frontend/device-token/web     (auth:sanctum)
+POST /api/frontend/device-token/mobile  (auth:sanctum)
+```
+
+**Controller:** `TokenStoreController` → `TokenStoreService` → `UserFcmTokenService::register`
+
+On same `device_id` + platform, older different tokens are deactivated.  
+`updateOrCreate` by `token`. Syncs legacy `users.web_token` / `device_token`.
 
 ---
 
-## 4. RTDB data model
+## 4. Admin push (promotions)
 
-```
-users/{uid}/fcmTokens/{tokenStorageKey}
-  token: string              # full FCM registration token
-  dateTime: string           # human readable
-  registeredAt: string       # ISO
-  userAgent: string
-  platform: string
-  language: string
-  source: 'web_app'
-  deviceId: string           # optional; helps prune duplicates
-```
+### Routes (`/api/admin/push-notification`)
 
-### Token storage key
+| Method | Path | Action |
+|--------|------|--------|
+| GET | `/` | List history |
+| POST | `/` | Create + send |
+| POST | `/test` | Test without saving history |
+| GET | `/user-devices/{user}` | Device/token count for modal |
+| GET | `/show/{id}` | Show one |
+| DELETE | `/{id}` | Delete history row |
+| GET | `/export` | Excel |
 
-Deterministic key (not `push()` random IDs):
+Permissions: `push-notifications`, `_create`, `_show`, `_delete`.
 
-```js
-function hashString(value) {
-  let hash = 0;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = ((hash << 5) - hash) + value.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash).toString(36);
-}
+### Audience targeting (`PushNotificationService::store`)
 
-function getTokenStorageKey(token) {
-  const normalized = String(token || '');
-  return `tok_${hashString(normalized)}_${normalized.length}`;
-}
-```
+| `role_id` | `user_id` | Behavior |
+|-----------|-----------|----------|
+| 0 | 0 | Everyone — all active tokens; if empty, legacy `web_token`/`device_token` |
+| 0 | >0 | That user only — active tokens; else that user’s legacy tokens |
+| >0 | 0 | Role only — **never** falls back to everyone |
 
-### Why multi-token map?
+If no tokens → **422** `"No active FCM devices found..."`.  
+If all FCM sends fail → **422** with error detail.  
+Success returns delivery counts: `{ tokens, sent, failed }`.
 
-One user can have phone + desktop. Each device gets its own entry. On send, fan-out to all valid tokens.
+### Admin UI
 
-### Optional slim index (admin UI speed)
+- `PushNotificationSendModal.vue` — audience cards (Everyone / Role / One user), image, device count when user selected  
+- `PushNotificationTestModal.vue` — Me / User / Raw token  
+- Device count API: `GET admin/push-notification/user-devices/{user}`  
+- User dropdown uses `active_fcm_tokens_count` from `SimpleUserResource` / `SimpleUserService`
 
-```
-usersList/{uid}
-  _hasFcmTokens: boolean
-  _fcmTokenCount: number
-```
+### Topic name on send
+
+Promotion sends use topicName string `'promotion'` inside FCM **data** (not an FCM topic subscription).
 
 ---
 
-## 5. Frontend implementation checklist
+## 5. Server send payload (`FirebaseService`)
 
-### 5.1 Firebase app + messaging instance
+For each token, FCM v1 message includes:
 
-**File idea:** `src/services/firebase.js`
+- Top-level `notification` `{ title, body, image? }` — OS tray reliability  
+- `data` — all string fields: `title`, `body`, `sound`, `image`, `icon`, `topicName`, `url`  
+- `android.notification` — Android  
+- `webpush.notification` + `webpush.fcm_options.link` — Web  
 
-```js
-import { initializeApp } from 'firebase/app';
-import { getDatabase } from 'firebase/database';
-import { getAuth } from 'firebase/auth';
-import { getMessaging, isSupported } from 'firebase/messaging';
+Empty `image` keys are stripped (FCM rejects null images).
 
-export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
-};
+On failure:
 
-const app = initializeApp(firebaseConfig);
-export const db = getDatabase(app);
-export const auth = getAuth(app);
+- Log warning  
+- Parse FCM error status/message  
+- If `NOT_FOUND` / `UNREGISTERED` / `INVALID_ARGUMENT` → `UserFcmTokenService::deactivateByToken`
 
-let messagingInstance = null;
-export const getMessagingInstance = async () => {
-  if (!messagingInstance) {
-    const supported = await isSupported();
-    if (supported) messagingInstance = getMessaging(app);
-  }
-  return messagingInstance;
-};
+Returns:
+
+```php
+[ 'tokens' => int, 'sent' => int, 'failed' => int, 'errors' => string[] ]
 ```
 
-### 5.2 FCM client module
-
-**File idea:** `src/utils/fcmClient.js`  
-**DigiMap source:** `Frontend/src/utils/fcmClient.js`
-
-Required behaviors:
-
-1. **Single-flight `getToken`** — never call `getToken` in parallel (creates 3–7 tokens per login).
-2. Request `Notification.permission` if not granted; abort if denied.
-3. Pass your **existing PWA service worker registration** into `getToken`:
-
-```js
-await getToken(messaging, {
-  vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY,
-  serviceWorkerRegistration: await navigator.serviceWorker.getRegistration('/service-worker.js')
-    || await navigator.serviceWorker.ready,
-});
-```
-
-4. Save under `users/{uid}/fcmTokens/{tok_*}`.
-5. **Prune duplicates** for same token / same `deviceId` / same `userAgent` without deviceId.
-6. **Foreground listener:**
-
-```js
-onMessage(messaging, async (payload) => {
-  const data = payload?.data || {};
-  const title = data.title || 'Notification';
-  const body = data.body || '';
-  const tag = `app-${data.notificationId || Date.now()}`;
-  const reg = await navigator.serviceWorker.ready;
-  await reg.showNotification(title, {
-    body,
-    icon: '/icon-192x192.png',
-    tag,
-    data: { url: data.url || '/', ...data },
-  });
-});
-```
-
-### 5.3 When to register the token
-
-DigiMap pattern (recommended):
-
-- After successful Firebase Auth (login **or** session restore)
-- Call once: `setupForegroundFcmListener()`
-- Call: `syncUserFcmToken(uid)`
-
-Do **not** require push permission before the user can use the app. Keep UX non-blocking.
-
-### 5.4 Service worker
-
-**File:** `public/service-worker.js`  
-**DigiMap source:** `Frontend/public/service-worker.js`
-
-DigiMap does **not** use a separate `firebase-messaging-sw.js`. FCM lives in the main SW.
-
-Minimal FCM pieces to add to your SW:
-
-```js
-importScripts('https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.7.0/firebase-messaging-compat.js');
-
-firebase.initializeApp({
-  apiKey: '...',
-  authDomain: '...',
-  projectId: '...',
-  messagingSenderId: '...',
-  appId: '...',
-  // storageBucket optional in SW
-});
-
-const messaging = firebase.messaging();
-
-messaging.onBackgroundMessage((payload) => {
-  const data = payload?.data || {};
-  const title = data.title || 'Notification';
-  const body = data.body || '';
-  const notificationId = data.notificationId || String(Date.now());
-  return self.registration.showNotification(title, {
-    body,
-    icon: '/icon-192x192.png',
-    tag: `app-${notificationId}`,
-    data: {
-      url: data.url || '/',
-      notificationId,
-      ...data,
-    },
-  });
-});
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const url = event.notification?.data?.url || '/';
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const client of list) {
-        if ('focus' in client) {
-          client.navigate?.(url);
-          return client.focus();
-        }
-      }
-      if (clients.openWindow) return clients.openWindow(url);
-    })
-  );
-});
-```
-
-Register SW from app entry (e.g. `index.jsx`):
-
-```js
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/service-worker.js');
-}
-```
-
-### 5.5 PWA icons
-
-Put at least:
-
-- `/icon-192x192.png`
-- `/icon-512x512.png`
-
-Reference them from `manifest.json` and notification `icon`.
+or a string error if aborted (missing project, missing JSON key file, etc.).
 
 ---
 
-## 6. Backend implementation checklist
+## 6. Automatic order pushes
 
-### 6.1 Admin SDK init
+Events:
 
-```js
-const admin = require('firebase-admin');
-const serviceAccount = require('./serviceAccountKey.json');
+- `SendOrderPush` → `SendOrderPushNotification` listener → `OrderPushNotificationBuilder`  
+- Also `SendOrderGotPushNotification` / `OrderGotPushNotificationBuilder` for “new order” admin alerts  
 
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
-  databaseURL: process.env.FIREBASE_DATABASE_URL,
-});
-```
+Triggered from order create/status change / payment flows (`FrontendOrderService`, `OrderService`, `PaymentService`).
 
-### 6.2 Extract tokens helper
+Typical `data.topicName` values include things like `new-order-found` (admin navbar plays sound / shows order modal when that topic arrives in foreground).
 
-**DigiMap source:** `Backend/utils/fcmTokenManager.js`
-
-```js
-function extractValidTokens(fcmTokens) {
-  if (!fcmTokens) return [];
-  const values = Array.isArray(fcmTokens) ? fcmTokens : Object.values(fcmTokens);
-  return values
-    .map((v) => {
-      if (v && typeof v === 'object' && v.token) return String(v.token);
-      if (typeof v === 'string' && v.trim()) return v.trim();
-      return null;
-    })
-    .filter(Boolean);
-}
-```
-
-### 6.3 Send one push (canonical)
-
-**DigiMap source:** `Backend/utils/notifications.js` → `sendPushNotification`
-
-```js
-async function sendPushNotification(token, title, body, data = {}) {
-  const notificationId = String(Date.now());
-  const message = {
-    token,
-    data: {
-      title: String(title),
-      body: String(body),
-      notificationId,
-      ...Object.fromEntries(
-        Object.entries(data).map(([k, v]) => [k, String(v)])
-      ),
-    },
-  };
-
-  try {
-    await admin.messaging().send(message);
-    return { success: true, notificationId };
-  } catch (error) {
-    if (
-      error.code === 'messaging/invalid-argument' ||
-      error.code === 'messaging/registration-token-not-registered'
-    ) {
-      return { success: false, invalidToken: true, error: error.message };
-    }
-    return { success: false, error: error.message };
-  }
-}
-```
-
-### 6.4 Send to a user (all devices)
-
-```js
-async function sendPushToUser(db, userId, title, body, data = {}) {
-  const snap = await db.ref(`users/${userId}/fcmTokens`).once('value');
-  if (!snap.exists()) return { sent: 0, failed: 0 };
-
-  const tokens = extractValidTokens(snap.val());
-  let sent = 0;
-  let failed = 0;
-
-  for (const token of tokens) {
-    const result = await sendPushNotification(token, title, body, data);
-    if (result.success) {
-      sent += 1;
-    } else {
-      failed += 1;
-      if (result.invalidToken) {
-        await removeInvalidToken(db, userId, token);
-      }
-    }
-  }
-  return { sent, failed };
-}
-```
-
-### 6.5 Remove invalid token
-
-Match either object `{ token }` or legacy string value; delete that map key under `users/{uid}/fcmTokens`.
-
-### 6.6 Optional: push to all admins
-
-DigiMap reads slim `usersList`, filters `role === 'admin'`, then fans out each admin’s `fcmTokens`.
+Tokens for order status usually come from the order’s customer (structured + legacy fallbacks), similar to push service patterns.
 
 ---
 
-## 7. Suggested API routes for a new project
+## 7. Service workers
 
-You can mirror DigiMap’s style:
+### `public/firebase-messaging-sw.js`
 
-| Method | Route | Purpose |
-|--------|--------|---------|
-| `POST` | `/send-push` | Send to one `userId` (title, body, data) |
-| `POST` | `/send-bulk-push` | Send to many `userIds` |
-| `POST` | `/delete-fcm-token` | Logout cleanup (optional) |
+- Compat Firebase 8.10.1 CDN  
+- Config from query string (page passes current settings) with hardcoded fallback for shopperz project  
+- `onBackgroundMessage`: if payload already has `notification`, do nothing (browser shows it); else `showNotification` from `data`  
+- `notificationclick` → focus/open URL from `data.url`
 
-Example body:
+### `public/serviceworker.js` (PWA)
 
-```json
-{
-  "userId": "abc123",
-  "title": "Payment received",
-  "body": "Rs. 3,000 confirmed",
-  "data": {
-    "type": "payment",
-    "url": "/dashboard"
-  }
-}
+- Versioned cache (`VERSION`)  
+- Also imports Firebase messaging as **safety net** for tokens accidentally bound to root scope  
+- Same background + click pattern  
+
+Saving Notification settings in admin unregisters all SWs (forces re-register on next visit).
+
+---
+
+## 8. Foreground receive
+
+`fcmClient.attachForegroundListener`:
+
+- Reads `payload.notification` or `payload.data` title/body  
+- Shows `new Notification(...)`  
+- Optional hook for `topicName === "new-order-found"` (admin order alert + audio)
+
+---
+
+## 9. Token management APIs (extra)
+
+Auth user:
+
+```
+GET    /api/auth/fcm-tokens
+POST   /api/auth/fcm-tokens/revoke-current
+DELETE /api/auth/fcm-tokens/others
+DELETE /api/auth/fcm-tokens/all
+DELETE /api/auth/fcm-tokens/{id}
 ```
 
-Always stringify every `data` value before Admin SDK send.
+Admin per role group (customers / guests / employees / administrators):
+
+```
+GET    .../fcm-tokens
+GET    .../fcm-tokens/{user}
+DELETE .../fcm-tokens/{user}/{token}
+DELETE .../fcm-tokens/{user}
+```
+
+UI: `UserFcmTokensComponent.vue`, `AllUserFcmTokensComponent.vue`.
 
 ---
 
-## 8. DigiMap trigger map (what they push for)
-
-Use this as a product checklist when wiring your own events:
-
-| Event | Audience | Notes |
-|-------|----------|--------|
-| Assignment add/remove | Target user | From Manage Halqas UI → API |
-| Halqa/mouza request | Admins | User request modal |
-| Request approve/reject | Target user | Admin action |
-| Payment received/updated | Target user | Admin / online payment |
-| Online payment success | Admins + payer | Subscription activation |
-| Account status Active/Disabled | Target user | Inside update-user |
-| Expiry reminders (7d/2d/1d/today/after) | Users | HTTP cron endpoint |
-| Daily/weekly/monthly revenue summary | Admins | HTTP cron endpoints |
-| Bulk admin notification | Selected users | Admin UI |
-| Welcome push | User | Optional (DigiMap often emails first) |
-| Force logout | — | **Not push** — RTDB realtime flag |
-
-**Separate concept:** DigiMap also has in-app `adminNotifications/{adminId}` (RTDB inbox). That is **not** FCM. Keep inbox and push as two channels.
-
----
-
-## 9. Foreground vs background (must get right)
-
-| App state | Handler | Action |
-|-----------|---------|--------|
-| Open / focused | `onMessage` in page JS | Call `registration.showNotification(...)` |
-| Background / killed | `messaging.onBackgroundMessage` in SW | `showNotification(...)` |
-| User clicks tray | `notificationclick` in SW | Focus existing tab or `openWindow(data.url)` |
-
-Use a unique `tag` / `notificationId` to reduce duplicate banners.
-
----
-
-## 10. Common pitfalls (learned from DigiMap)
-
-1. **Parallel `getToken()`** → many duplicate tokens per login. Serialize with a promise lock.
-2. **Sending `notification` + `data`** → browser auto-shows + your SW shows = doubles.
-3. **Separate `firebase-messaging-sw.js` while using a custom SW** → token attached to wrong SW. Prefer one SW and pass its registration into `getToken`.
-4. **Non-string `data` values** → Admin SDK rejects / fails. Always `String(value)`.
-5. **Never prune invalid tokens** → silent failures grow over time.
-6. **HTTPS required** for Web Push (localhost OK for dev).
-7. **Permission denied** → don’t spam re-prompts; teach user to enable in browser settings.
-8. **iOS Safari** needs Add to Home Screen / supported PWA conditions for reliable web push.
-
----
-
-## 11. DigiMap source file map
-
-Copy/adapt from these paths in DigiMap:
+## 10. Key source files
 
 | Area | Path |
 |------|------|
-| Client FCM | `Frontend/src/utils/fcmClient.js` |
-| Firebase init | `Frontend/src/services/firebase.js` |
-| Auth bootstrap (when token sync runs) | `Frontend/src/context/AuthContext.jsx` |
-| Permission UX helper | `Frontend/src/components/Common/NotificationGate.jsx` |
-| Service worker + background FCM | `Frontend/public/service-worker.js` |
-| Send + admin fan-out | `Backend/utils/notifications.js` |
-| Token extract / cleanup helpers | `Backend/utils/fcmTokenManager.js` |
-| HTTP notify routes | `Backend/routes/notifications.js` |
-| Admin SDK boot | `Backend/index.js` + `Backend/serviceAccountKey.json` |
-| Frontend API wrappers | `Frontend/src/services/api.js` |
-
-**Legacy / avoid copying:**
-
-- `Frontend/src/utils/fcmTokenUtils.js` (singular `fcmToken`, unused)
-- Unused login-notification client helpers that are not imported
+| Client FCM helper | `resources/js/services/fcmClient.js` |
+| Admin navbar init | `resources/js/components/layouts/backend/BackendNavbarComponent.vue` |
+| Storefront navbar init | `resources/js/components/layouts/frontend/FrontendNavBarComponent.vue` |
+| Messaging SW | `public/firebase-messaging-sw.js` |
+| PWA SW + FCM safety | `public/serviceworker.js` |
+| Token register API | `app/Http/Controllers/Frontend/TokenStoreController.php` |
+| Token service | `app/Services/UserFcmTokenService.php` |
+| FCM send | `app/Services/FirebaseService.php` |
+| Admin push + test | `app/Services/PushNotificationService.php` |
+| Admin controller | `app/Http/Controllers/Admin/PushNotificationController.php` |
+| Model | `app/Models/UserFcmToken.php`, `app/Models/PushNotification.php` |
+| Migration | `database/migrations/2026_06_07_150000_create_user_fcm_tokens_table.php` |
+| Send/Test modals | `resources/js/components/admin/pushNotification/*` |
 
 ---
 
-## 12. Minimal build order (new project)
+## 11. How to test (admin)
 
-1. Firebase project + VAPID + service account  
-2. Frontend Firebase init + SW register  
-3. Embed FCM in SW (`onBackgroundMessage` + click)  
-4. `fcmClient`: permission → getToken → save → prune  
-5. Call sync after login  
-6. Backend Admin SDK + `sendPushNotification`  
-7. One test route: send to current user’s tokens  
-8. Wire real product events  
-9. Add invalid-token cleanup  
-10. Optional: bulk send + admin fan-out + cron reminders  
+1. Deploy latest assets; hard refresh (`Ctrl+Shift+R`).  
+2. Allow notifications when prompted (wait ~5s for token sync).  
+3. Confirm device appears (customer/admin FCM devices UI or Send modal device count).  
+4. Push Notifications → **Test** → **Me** (or selected user with ≥1 device).  
+5. Expect toast with `sent/failed` counts; tray notification on device.  
+6. If fail: read red API message (VAPID / service account JSON / UNREGISTERED token).  
+7. Browser console: look for `[FCM]` warnings.
 
----
-
-## 13. Quick test plan
-
-1. Login on Chrome (HTTPS or localhost).  
-2. Allow notifications.  
-3. Confirm RTDB path `users/{uid}/fcmTokens` has one entry.  
-4. From backend, send data-only message to that token.  
-5. App **open** → tray notification appears (foreground path).  
-6. App **background** → tray notification appears (SW path).  
-7. Click notification → opens/focuses correct URL.  
-8. Delete token in Firebase Console / invalidate → next send removes bad token from RTDB.
+**Already booked PostEx / unrelated:** push does not depend on courier.  
+**HTTPS required** for service workers / push (except localhost).
 
 ---
 
-## 14. Env template (recommended for new project)
+## 12. Design rules / gotchas (for ChatGPT)
 
-```env
-# Frontend (.env)
-VITE_FIREBASE_API_KEY=
-VITE_FIREBASE_AUTH_DOMAIN=
-VITE_FIREBASE_PROJECT_ID=
-VITE_FIREBASE_DATABASE_URL=
-VITE_FIREBASE_STORAGE_BUCKET=
-VITE_FIREBASE_MESSAGING_SENDER_ID=
-VITE_FIREBASE_APP_ID=
-VITE_FIREBASE_VAPID_KEY=
+1. **Never** pass the PWA `/serviceworker.js` registration into `getToken`. Use dedicated messaging SW.  
+2. **Serialize** `getToken` (one in-flight promise).  
+3. Audience targeting must **not** fall back from role → everyone.  
+4. Empty audience or 0 successful sends must return **422**, not fake success.  
+5. Prefer `user_fcm_tokens`; keep legacy columns only as fallback.  
+6. Deactivate dead tokens on FCM `UNREGISTERED` / `NOT_FOUND`.  
+7. `measurement_id` is optional; VAPID + core Firebase web config are required.  
+8. Page + messaging SW Firebase **project** must match.  
+9. Payload uses **both** `notification` and `data` for reliable web display + app hooks.  
+10. Admin “device count” = active structured tokens + non-duplicate legacy tokens.
 
-# Backend
-FIREBASE_DATABASE_URL=
-# serviceAccountKey.json kept outside git
+---
+
+## 13. Minimal sequence diagram
+
+```
+User login (HTTPS)
+    → fcmClient.syncWebFcmToken
+        → SW register firebase-messaging-sw.js
+        → getToken
+        → POST device-token/web
+            → user_fcm_tokens.is_active=true
+
+Admin Send / Order event
+    → resolve tokens
+    → FirebaseService loop tokens
+        → FCM v1 messages:send
+        → success++ or deactivate bad token
+
+Browser
+    → foreground: onMessage → Notification API
+    → background: SW onBackgroundMessage / OS notification block
+    → click: open data.url
 ```
 
 ---
 
-## 15. Summary
-
-To reimplement DigiMap-style push in another project:
-
-1. **Data-only FCM** (`title`/`body` in `data`)  
-2. **One service worker** hosts messaging  
-3. **Multi-device tokens** under `users/{uid}/fcmTokens`  
-4. **Serialized getToken + prune**  
-5. **Backend fan-out + invalid token cleanup**  
-6. **Show notifications yourself** in both FG and BG  
-
-That is the complete reusable core. Business events (payments, assignments, expiry) are just callers of `sendPushToUser` / `sendPushToAdmins`.
+*End of Shopperzz push-notification logic doc. Safe to paste into ChatGPT as system/context.*
