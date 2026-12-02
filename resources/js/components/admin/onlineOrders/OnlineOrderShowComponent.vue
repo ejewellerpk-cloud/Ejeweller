@@ -66,6 +66,39 @@
                     </button>
                 </div>
 
+                <!-- Delivered: no cancel / status change / Book PostEx -->
+                <div class="flex flex-wrap gap-3" v-else-if="order.status === enums.orderStatusEnum.DELIVERED">
+                    <button
+                        type="button"
+                        @click="openWhatsappMessages"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-[#25D366] text-white"
+                    >
+                        <i class="fa-brands fa-whatsapp"></i>
+                        <span class="text-sm capitalize text-white">WhatsApp</span>
+                    </button>
+                    <div class="relative">
+                        <select v-model="payment_status" @change="changePaymentStatus($event)"
+                            class="text-sm capitalize appearance-none pl-4 pr-10 h-[38px] rounded border border-primary bg-white text-primary">
+                            <option v-for="paymentStatus in paymentStatusObject" :value="paymentStatus.value">
+                                {{ paymentStatus.name }}
+                            </option>
+                        </select>
+                        <i
+                            class="lab lab-line-chevron-down lab-font-size-16 absolute top-1/2 right-3.5 -translate-y-1/2 text-primary"></i>
+                    </div>
+                    <OnlineOrderReceiptComponent :order="order" :orderProducts="orderProducts" :orderUser="orderUser"
+                        :orderAddress="orderAddress" />
+                    <button
+                        type="button"
+                        :disabled="slipPrintLoading"
+                        @click="printShippingSlip"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-gray-700"
+                    >
+                        <i class="lab lab-line-printer lab-font-size-16 text-white"></i>
+                        <span class="text-sm capitalize text-white">{{ $t('button.print_shipping_slip') }}</span>
+                    </button>
+                </div>
+
                 <div class="flex flex-wrap gap-3"
                     v-else-if="order.status !== enums.orderStatusEnum.REJECTED && order.status !== enums.orderStatusEnum.CANCELED">
                     <button
@@ -293,13 +326,13 @@
                                 class="db-btn py-2 text-white bg-gray-500">
                                 {{ $t('button.postex_payment_status') }}
                             </button>
-                            <button v-if="order.postex_tracking_number && !isPostExAlreadyCancelled" type="button"
+                            <button v-if="canCancelPostEx" type="button"
                                 :disabled="postexLoading"
                                 @click="cancelPostEx"
                                 class="db-btn py-2 text-white bg-[#FB4E4E]">
                                 {{ $t('button.cancel_postex') }}
                             </button>
-                            <button v-if="order.postex_tracking_number" type="button"
+                            <button v-if="canClearPostExBooking" type="button"
                                 :disabled="postexLoading"
                                 @click="clearPostExBooking"
                                 class="db-btn py-2 text-white bg-amber-600">
@@ -590,14 +623,27 @@ export default {
             const s = String(this.order?.postex_status || "").toLowerCase();
             return s.includes("cancel");
         },
-        canBookPostEx: function () {
+        isOrderTerminal: function () {
             const status = Number(this.order?.status);
-            if (status === orderStatusEnum.DELIVERED
+            return status === orderStatusEnum.DELIVERED
                 || status === orderStatusEnum.CANCELED
-                || status === orderStatusEnum.REJECTED) {
+                || status === orderStatusEnum.REJECTED;
+        },
+        canBookPostEx: function () {
+            if (this.isOrderTerminal) {
                 return false;
             }
             return !this.order?.postex_tracking_number || this.isPostExAlreadyCancelled;
+        },
+        canCancelPostEx: function () {
+            // Delivered parcels should not be cancelled on PostEx from admin.
+            return !!this.order?.postex_tracking_number
+                && !this.isPostExAlreadyCancelled
+                && Number(this.order?.status) !== orderStatusEnum.DELIVERED;
+        },
+        canClearPostExBooking: function () {
+            return !!this.order?.postex_tracking_number
+                && Number(this.order?.status) !== orderStatusEnum.DELIVERED;
         },
         orderCanceledWithActivePostEx: function () {
             const canceled = this.order?.status === orderStatusEnum.CANCELED

@@ -912,7 +912,11 @@ export default {
             });
         },
         rowBookPostEx: function (order) {
-            if (!order?.id) {
+            if (!order?.id || !this.canBookPostEx(order)) {
+                alertService.error(
+                    this.$t('message.postex_not_allowed_terminal')
+                    || 'PostEx booking is not allowed for delivered, canceled, or rejected orders.'
+                );
                 return;
             }
             appService.submitConfirmation().then(() => {
@@ -965,11 +969,25 @@ export default {
             if (!this.selectedOrderIds.length) {
                 return;
             }
-            appService.submitConfirmation().then(() => {
+            const bookableIds = this.orders
+                .filter((o) => this.selectedOrderIds.includes(o.id) && this.canBookPostEx(o))
+                .map((o) => o.id);
+            const skipped = this.selectedOrderIds.length - bookableIds.length;
+            if (!bookableIds.length) {
+                alertService.error(
+                    this.$t('message.postex_bulk_none_bookable')
+                    || 'None of the selected orders can be booked on PostEx (already booked / delivered / canceled).'
+                );
+                return;
+            }
+            const confirmMsg = skipped > 0
+                ? `Book PostEx for ${bookableIds.length} order(s)? ${skipped} selected order(s) will be skipped.`
+                : null;
+            const run = () => {
                 this.bulkBusy = true;
                 this.loading.isActive = true;
                 axios.post('admin/online-order/postex/bulk-create', {
-                    ids: this.selectedOrderIds,
+                    ids: bookableIds,
                 }).then((res) => {
                     this.handleBulkResult(res, 'Booked');
                 }).catch((err) => {
@@ -978,7 +996,14 @@ export default {
                     this.bulkBusy = false;
                     this.loading.isActive = false;
                 });
-            }).catch(() => {});
+            };
+            if (confirmMsg) {
+                if (window.confirm(confirmMsg)) {
+                    run();
+                }
+                return;
+            }
+            appService.submitConfirmation().then(run).catch(() => {});
         },
         bulkSetStatus: function (status) {
             if (!this.selectedOrderIds.length || !status) {

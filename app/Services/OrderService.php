@@ -501,6 +501,16 @@ class OrderService
     public function changeStatus(Order $order, OrderStatusRequest $request, $auth = false): Order|array
     {
         try {
+            $currentStatus = (int) ($order->status ?? 0);
+            $nextStatus = (int) ($request->status ?? 0);
+            $terminal = [OrderStatus::DELIVERED, OrderStatus::CANCELED, OrderStatus::REJECTED];
+            if (in_array($currentStatus, $terminal, true) && $nextStatus !== $currentStatus) {
+                throw new Exception(
+                    'This order is already delivered/canceled/rejected and its status cannot be changed.',
+                    422
+                );
+            }
+
             if ($auth) {
                 if ($order->user_id == Auth::user()->id) {
                     if ($request->reason) {
