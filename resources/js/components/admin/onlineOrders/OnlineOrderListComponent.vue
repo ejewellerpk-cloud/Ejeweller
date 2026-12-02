@@ -171,12 +171,9 @@
                 <article
                     v-for="order in orders"
                     :key="'card-' + order.id"
-                    class="order-card rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
-                    :class="{
-                        'ring-2 ring-emerald-400/50 border-emerald-300 bg-emerald-50/40': selectedOrderIds.includes(order.id),
-                        'order-has-note border-amber-300 bg-amber-50/70 ring-1 ring-amber-200/80': hasCustomerNote(order) && !selectedOrderIds.includes(order.id),
-                        'order-has-note': hasCustomerNote(order) && selectedOrderIds.includes(order.id),
-                    }"
+                    class="order-card rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm cursor-pointer"
+                    :class="orderRowClass(order)"
+                    @click="openOrderView(order)"
                 >
                     <div class="flex items-start gap-3">
                         <input
@@ -185,6 +182,7 @@
                             class="mt-1 w-4 h-4 accent-emerald-600 shrink-0"
                             :value="order.id"
                             v-model="selectedOrderIds"
+                            @click.stop
                         />
                         <div class="min-w-0 flex-1">
                             <div class="flex items-start justify-between gap-2">
@@ -304,16 +302,13 @@
                     </thead>
                     <tbody class="db-table-body" v-if="orders.length > 0">
                         <tr
-                            class="db-table-body-tr"
-                            :class="{
-                                'bg-emerald-50/60': selectedOrderIds.includes(order.id),
-                                'order-has-note bg-amber-50/80': hasCustomerNote(order) && !selectedOrderIds.includes(order.id),
-                                'order-has-note': hasCustomerNote(order) && selectedOrderIds.includes(order.id),
-                            }"
+                            class="db-table-body-tr cursor-pointer hover:brightness-[0.98]"
+                            :class="orderRowClass(order)"
                             v-for="order in orders"
                             :key="order.id"
+                            @click="openOrderView(order)"
                         >
-                            <td class="db-table-body-td hidden-print" v-if="permissionChecker('online-orders')">
+                            <td class="db-table-body-td hidden-print" v-if="permissionChecker('online-orders')" @click.stop>
                                 <input
                                     type="checkbox"
                                     class="w-4 h-4 accent-emerald-600"
@@ -372,7 +367,7 @@
                                     {{ enums.paymentStatusEnumArray[order.payment_status] }}
                                 </span>
                             </td>
-                            <td class="db-table-body-td hidden-print">
+                            <td class="db-table-body-td hidden-print" @click.stop>
                                 <div class="inline-flex items-center gap-1.5">
                                     <router-link
                                         :to="{ name: 'admin.order.show', params: { id: order.id } }"
@@ -665,6 +660,26 @@ export default {
         },
         textShortener: function (text, number = 30) {
             return appService.textShortener(text, number);
+        },
+        openOrderView(order) {
+            if (!order?.id) {
+                return;
+            }
+            this.$router.push({ name: 'admin.order.show', params: { id: order.id } });
+        },
+        orderRowClass(order) {
+            const status = this.orderStatusInt(order);
+            const selected = this.selectedOrderIds.includes(order.id);
+            const hasNote = this.hasCustomerNote(order);
+
+            return {
+                'bg-emerald-50/60': selected && status !== orderStatusEnum.DELIVERED && status !== orderStatusEnum.CANCELED && status !== orderStatusEnum.REJECTED,
+                'order-row-delivered': status === orderStatusEnum.DELIVERED,
+                'order-row-canceled': status === orderStatusEnum.CANCELED || status === orderStatusEnum.REJECTED,
+                'order-has-note bg-amber-50/80': hasNote && !selected && status !== orderStatusEnum.DELIVERED && status !== orderStatusEnum.CANCELED && status !== orderStatusEnum.REJECTED,
+                'order-has-note': hasNote && (selected || status === orderStatusEnum.DELIVERED || status === orderStatusEnum.CANCELED || status === orderStatusEnum.REJECTED),
+                'ring-2 ring-emerald-400/50 border-emerald-300': selected && status !== orderStatusEnum.DELIVERED && status !== orderStatusEnum.CANCELED && status !== orderStatusEnum.REJECTED,
+            };
         },
         orderStatusInt(order) {
             return parseInt(order?.status, 10);
@@ -1197,5 +1212,25 @@ export default {
 
 .order-has-note {
     box-shadow: inset 3px 0 0 #f59e0b;
+}
+
+.order-row-delivered,
+.order-row-delivered > td {
+    background-color: #ecfdf5 !important;
+}
+
+.order-row-canceled,
+.order-row-canceled > td {
+    background-color: #fee2e2 !important;
+}
+
+.order-card.order-row-delivered {
+    border-color: #a7f3d0;
+    background-color: #ecfdf5;
+}
+
+.order-card.order-row-canceled {
+    border-color: #fecaca;
+    background-color: #fee2e2;
 }
 </style>
