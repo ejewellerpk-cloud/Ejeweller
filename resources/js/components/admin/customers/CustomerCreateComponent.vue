@@ -24,18 +24,18 @@
                     </div>
 
                     <div class="form-col-12 sm:form-col-6">
-                        <label for="email" class="db-field-title required">{{
+                        <label for="email" class="db-field-title">{{
                             $t("label.email")
                         }}</label>
                         <input v-model="props.form.email" v-bind:class="errors.email ? 'invalid' : ''" type="text"
-                            id="email" class="db-field-control" />
+                            id="email" class="db-field-control" placeholder="Optional" />
                         <small class="db-field-alert" v-if="errors.email">{{
                             errors.email[0]
                         }}</small>
                     </div>
 
                     <div class="form-col-12 sm:form-col-6">
-                        <label for="phone" class="db-field-title">{{ $t("label.phone") }}</label>
+                        <label for="phone" class="db-field-title required">{{ $t("label.phone") }}</label>
                         <div :class="errors.phone ? 'invalid' : ''" class="db-field-control flex items-center">
                             <div class="w-fit flex-shrink-0 dropdown-group">
                                 <button type="button" class="flex items-center gap-1 dropdown-btn">
@@ -94,22 +94,22 @@
                         }}</small>
                     </div>
                     <div class="form-col-12 sm:form-col-6">
-                        <label for="password" class="db-field-title required">{{
+                        <label for="password" class="db-field-title">{{
                             $t("label.password")
                         }}</label>
                         <input v-model="props.form.password" v-bind:class="errors.password ? 'invalid' : ''" type="password"
-                            id="password" class="db-field-control" autocomplete="off" />
+                            id="password" class="db-field-control" autocomplete="off" placeholder="Optional" />
                         <small class="db-field-alert" v-if="errors.password">{{
                             errors.password[0]
                         }}</small>
                     </div>
                     <div class="form-col-12 sm:form-col-6">
-                        <label for="password_confirmation" class="db-field-title required">{{
+                        <label for="password_confirmation" class="db-field-title">{{
                             $t("label.confirm_password")
                         }}</label>
                         <input v-model="props.form.password_confirmation" v-bind:class="errors.password_confirmation ? 'invalid' : ''
                                 " type="password" id="password_confirmation" class="db-field-control"
-                            autocomplete="off" />
+                            autocomplete="off" placeholder="Optional" />
                         <small class="db-field-alert" v-if="errors.password_confirmation">{{
                             errors.password_confirmation[0]
                         }}</small>

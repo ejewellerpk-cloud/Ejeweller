@@ -165,8 +165,8 @@
     "file": "assets/PosCustomerComponent-C-moucgN.css",
     "src": "_PosCustomerComponent-C-moucgN.css"
   },
-  "_PosCustomerComponent-CSe495yY.js": {
-    "file": "assets/PosCustomerComponent-CSe495yY.js",
+  "_PosCustomerComponent-C7moidvx.js": {
+    "file": "assets/PosCustomerComponent-C7moidvx.js",
     "name": "PosCustomerComponent",
     "imports": [
       "_appZone-B9o_lNC8.js",
@@ -745,7 +745,7 @@
     "isEntry": true
   },
   "resources/js/admin.js": {
-    "file": "assets/admin-C_M6BRjB.js",
+    "file": "assets/admin-BqU9EWEO.js",
     "name": "admin",
     "src": "resources/js/admin.js",
     "isEntry": true,
@@ -1166,7 +1166,7 @@
     ]
   },
   "resources/js/components/admin/customers/CustomerListComponent.vue": {
-    "file": "assets/CustomerListComponent-0xyfsEUM.js",
+    "file": "assets/CustomerListComponent-BGiXVJ84.js",
     "name": "CustomerListComponent",
     "src": "resources/js/components/admin/customers/CustomerListComponent.vue",
     "isDynamicEntry": true,
@@ -1673,7 +1673,7 @@
     ]
   },
   "resources/js/components/admin/pos/PosComponent.vue": {
-    "file": "assets/PosComponent-CUMDu0Fa.js",
+    "file": "assets/PosComponent-BwPoctvP.js",
     "name": "PosComponent",
     "src": "resources/js/components/admin/pos/PosComponent.vue",
     "isDynamicEntry": true,
@@ -1686,7 +1686,7 @@
       "_free-mode-B69KcPVf.js",
       "_appZone-B9o_lNC8.js",
       "_ProductListComponent-Cb_S4OUL.js",
-      "_PosCustomerComponent-CSe495yY.js",
+      "_PosCustomerComponent-C7moidvx.js",
       "_sourceEnum-CHkwoYQz.js",
       "_roleEnum-nXYftg-L.js",
       "_posPaymentMethodEnum-DgT3XdMW.js",
@@ -4093,13 +4093,13 @@
     ]
   },
   "resources/js/components/admin/whatsappOrders/WhatsappOrderComponent.vue": {
-    "file": "assets/WhatsappOrderComponent-BumX5E2i.js",
+    "file": "assets/WhatsappOrderComponent-B19VfEQk.js",
     "name": "WhatsappOrderComponent",
     "src": "resources/js/components/admin/whatsappOrders/WhatsappOrderComponent.vue",
     "isDynamicEntry": true,
     "imports": [
       "_LoadingComponent-BJISVTxL.js",
-      "_PosCustomerComponent-CSe495yY.js",
+      "_PosCustomerComponent-C7moidvx.js",
       "_appZone-B9o_lNC8.js",
       "_vendor-vuex-CleJmO-I.js",
       "_sourceEnum-CHkwoYQz.js",

@@ -17,6 +17,17 @@ class CustomerRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $email = trim((string) $this->input('email', ''));
+        $phone = trim((string) $this->input('phone', ''));
+
+        $this->merge([
+            'email' => $email !== '' ? $email : null,
+            'phone' => $phone !== '' ? $phone : null,
+        ]);
+    }
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -24,32 +35,42 @@ class CustomerRequest extends FormRequest
      */
     public function rules()
     {
+        $customerId = $this->route('customer')?->id ?? $this->route('customer.id');
+
         return [
             'name'                  => ['required', 'string', 'max:190'],
             'email'                 => [
-                'required',
+                'nullable',
+                'required_without:phone',
                 'email',
                 'max:190',
-                Rule::unique("users", "email")->ignore($this->route('customer.id'))->whereNull('deleted_at')
+                Rule::unique("users", "email")->ignore($customerId)->whereNull('deleted_at')
             ],
             'password'              => [
-                $this->route('customer.id') ? 'nullable' : 'required',
+                'nullable',
                 'string',
                 'min:6',
             ],
             'username'              => [
                 'nullable',
                 'max:190',
-                Rule::unique("users", "username")->ignore($this->route('customer.id'))->whereNull('deleted_at')
+                Rule::unique("users", "username")->ignore($customerId)->whereNull('deleted_at')
             ],
             'device_token'          => ['nullable', 'string'],
             'web_token'             => ['nullable', 'string'],
-            'password_confirmation' => [$this->route('customer.id') ? 'nullable' : 'required', 'string', 'min:6', 'same:password'],            
+            'password_confirmation' => [
+                'nullable',
+                'required_with:password',
+                'string',
+                'min:6',
+                'same:password',
+            ],
             'phone'                 => [
                 'nullable',
+                'required_without:email',
                 'string',
                 'max:20',
-                Rule::unique("users", "phone")->ignore($this->route('customer.id'))->whereNull('deleted_at')
+                Rule::unique("users", "phone")->ignore($customerId)->whereNull('deleted_at')
             ],
             'status'                => ['required', 'numeric', 'max:24'],
             'country_code'          => ['required', 'string', 'max:20'],
@@ -58,7 +79,9 @@ class CustomerRequest extends FormRequest
 
     public function messages(){
         return [
-            'password_confirmation.same' => 'Password confirmation does not match.'
+            'password_confirmation.same' => 'Password confirmation does not match.',
+            'email.required_without' => 'Email or phone is required.',
+            'phone.required_without' => 'Phone or email is required.',
         ];
     }
 }

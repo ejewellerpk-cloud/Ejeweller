@@ -9,6 +9,7 @@ use App\Enums\Role as EnumRole;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use App\Http\Requests\CustomerRequest;
 use App\Http\Requests\PaginateRequest;
 use App\Http\Requests\ChangeImageRequest;
@@ -82,14 +83,42 @@ class CustomerService
     {
         try {
             DB::transaction(function () use ($request) {
-                $user = User::withTrashed()->where('email', $request->email)->first();
+                $email = $request->email ? trim((string) $request->email) : null;
+                $phone = $request->phone ? trim((string) $request->phone) : null;
+                $password = $request->filled('password')
+                    ? (string) $request->password
+                    : Str::random(12);
+
+                $user = null;
+                if ($email) {
+                    $user = User::withTrashed()->where('email', $email)->first();
+                }
+                if (!$user && $phone) {
+                    $user = User::withTrashed()->where('phone', $phone)->first();
+                }
+
+                // Never reuse a staff account as a walk-in/customer record.
+                if ($user && !$user->hasRole(EnumRole::CUSTOMER) && !$user->trashed()) {
+                    $user = null;
+                    if ($email && User::where('email', $email)->exists()) {
+                        $email = null;
+                    }
+                    if ($phone && User::where('phone', $phone)->exists()) {
+                        $phone = null;
+                    }
+                    if (!$email && !$phone) {
+                        throw new Exception('A staff account already uses this contact. Use a different phone or email.', 422);
+                    }
+                }
+
                 if ($user) {
                     $user->restore();
                     $user->update([
                         'name'              => $request->name,
-                        'phone'             => $request->phone,
-                        'username'          => $this->username($request->email),
-                        'password'          => bcrypt($request->password),
+                        'email'             => $email ?: $user->email,
+                        'phone'             => $phone ?: $user->phone,
+                        'username'          => $this->username($email, $phone),
+                        'password'          => bcrypt($password),
                         'email_verified_at' => now(),
                         'status'            => $request->status,
                         'country_code'      => $request->country_code,
@@ -99,10 +128,10 @@ class CustomerService
                 } else {
                     $this->user = User::create([
                         'name'              => $request->name,
-                        'email'             => $request->email,
-                        'phone'             => $request->phone,
-                        'username'          => $this->username($request->email),
-                        'password'          => bcrypt($request->password),
+                        'email'             => $email,
+                        'phone'             => $phone,
+                        'username'          => $this->username($email, $phone),
+                        'password'          => bcrypt($password),
                         'email_verified_at' => now(),
                         'status'            => $request->status,
                         'country_code'      => $request->country_code,
@@ -133,6 +162,7 @@ class CustomerService
                     $this->user->phone        = $request->phone;
                     $this->user->status       = $request->status;
                     $this->user->country_code = $request->country_code;
+                    $this->user->is_guest     = Ask::NO;
                     if ($request->password) {
                         $this->user->password = Hash::make($request->password);
                     }
@@ -191,10 +221,18 @@ class CustomerService
         }
     }
 
-    private function username($email): string
+    private function username(?string $email = null, ?string $phone = null): string
     {
-        $emails = explode('@', $email);
-        return $emails[0] . mt_rand();
+        if ($email) {
+            return explode('@', $email)[0] . mt_rand();
+        }
+
+        $digits = preg_replace('/\D+/', '', (string) $phone);
+        if ($digits !== '') {
+            return 'c' . $digits . mt_rand(100, 999);
+        }
+
+        return 'customer' . mt_rand();
     }
 
     /**
