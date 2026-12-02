@@ -591,6 +591,12 @@ export default {
             return s.includes("cancel");
         },
         canBookPostEx: function () {
+            const status = Number(this.order?.status);
+            if (status === orderStatusEnum.DELIVERED
+                || status === orderStatusEnum.CANCELED
+                || status === orderStatusEnum.REJECTED) {
+                return false;
+            }
             return !this.order?.postex_tracking_number || this.isPostExAlreadyCancelled;
         },
         orderCanceledWithActivePostEx: function () {

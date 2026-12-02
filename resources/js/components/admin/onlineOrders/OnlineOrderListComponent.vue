@@ -690,6 +690,7 @@ export default {
         canBookPostEx(order) {
             const status = this.orderStatusInt(order);
             return !order?.postex_tracking_number
+                && status !== orderStatusEnum.DELIVERED
                 && status !== orderStatusEnum.CANCELED
                 && status !== orderStatusEnum.REJECTED;
         },

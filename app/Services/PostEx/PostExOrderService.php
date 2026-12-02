@@ -2,6 +2,7 @@
 
 namespace App\Services\PostEx;
 
+use App\Enums\OrderStatus;
 use App\Enums\OrderType;
 use App\Exceptions\PostExApiException;
 use App\Models\Order;
@@ -22,6 +23,15 @@ class PostExOrderService
     public function createShipment(Order $order): array
     {
         $this->assertEnabled();
+
+        $orderStatus = (int) ($order->status ?? 0);
+        if (in_array($orderStatus, [
+            OrderStatus::DELIVERED,
+            OrderStatus::CANCELED,
+            OrderStatus::REJECTED,
+        ], true)) {
+            throw new Exception('PostEx booking is not allowed for delivered, canceled, or rejected orders.', 422);
+        }
 
         $postexStatus = strtolower(trim((string) ($order->postex_status ?? '')));
         $isCancelled  = $postexStatus !== '' && (
