@@ -43,10 +43,28 @@
         }
 
         /*
-         * Hide boot chrome as soon as Vue mounts. SSR hero + Vue first slide share the
-         * same WebP URL so the browser cache prevents a blank gap / duplicate download.
+         * After Vue mounts: keep SSR hero as an overlay on the Vue hero slot until
+         * SliderComponent signals hero-lcp-ready — avoids "hero alone → then page pops in".
          */
-        html.app-ready #boot-chrome {
+        html.app-ready:not(.hero-lcp-ready) #boot-chrome {
+            display: block;
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 0;
+            z-index: 40;
+            pointer-events: none;
+        }
+
+        html.app-ready:not(.hero-lcp-ready) #boot-chrome .boot-header-spacer {
+            visibility: hidden; /* real Vue header shows underneath */
+        }
+
+        html.app-ready:not(.hero-lcp-ready) #app .hero-banner-section {
+            visibility: hidden; /* reserve space; overlay boot hero paints LCP */
+        }
+
+        html.app-ready.hero-lcp-ready #boot-chrome {
             display: none !important;
         }
 
@@ -91,18 +109,8 @@
         }
     </style>
 
-    {{-- Production: non-blocking app.css (boot CSS above paints LCP shell). Local: Vite HMR. --}}
-    @if (app()->environment('local'))
-        @vite('resources/css/app.css')
-    @else
-        <link
-            rel="preload"
-            href="{{ Vite::asset('resources/css/app.css') }}"
-            as="style"
-            onload="this.onload=null;this.rel='stylesheet'"
-        >
-        <noscript><link rel="stylesheet" href="{{ Vite::asset('resources/css/app.css') }}"></noscript>
-    @endif
+    {{-- Keep app.css render-blocking so Vue reveal is fully styled (avoids unstyled pop-in). --}}
+    @vite('resources/css/app.css')
     <link rel="stylesheet" href="{{ asset('themes/default/css/custom.css') }}" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="{{ asset('themes/default/css/custom.css') }}"></noscript>
     <!-- PAGE TITLE & SEO META -->

@@ -1,11 +1,8 @@
 <template>
     <div class="homepage-root relative" :class="homepageThemeClass">
-        <!-- Eager hero — LCP must not wait on async chunk -->
+        <!-- Eager hero + categories so first viewport is not hero-only -->
         <SliderComponent />
-        <!-- Categories after hero LCP — still near fold but not competing for bandwidth -->
-        <DeferUntilVisible class="homepage-deferred-section" min-height="140px" root-margin="100px 0px">
-            <CategoryComponent />
-        </DeferUntilVisible>
+        <CategoryComponent />
         <DeferUntilVisible class="homepage-deferred-section" min-height="120px" root-margin="80px 0px">
             <PromotionComponent />
         </DeferUntilVisible>

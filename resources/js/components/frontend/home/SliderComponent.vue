@@ -129,28 +129,33 @@ export default {
         });
     },
     mounted() {
-        // Upgrade to Swiper after first paint so LCP is the static (cacheable) hero.
+        // Reveal full Vue chrome as soon as this frame paints (nav + categories visible).
+        this.$nextTick(() => {
+            requestAnimationFrame(() => this.onLcpImageReady());
+        });
+        // Upgrade to Swiper after idle so static→carousel does not flash the first viewport.
         const enable = () => {
-            if (this.sliders.length > 0) {
+            if (this.sliders.length > 1) {
                 this.swiperReady = true;
+            } else if (this.sliders.length === 1) {
+                // Single slide: keep static image — no Swiper cost.
+                this.swiperReady = false;
             }
         };
-        if (typeof requestAnimationFrame === 'function') {
-            requestAnimationFrame(() => {
-                setTimeout(enable, 50);
-            });
+        if (typeof requestIdleCallback === 'function') {
+            requestIdleCallback(enable, { timeout: 1800 });
         } else {
-            setTimeout(enable, 80);
+            setTimeout(enable, 400);
         }
-        // Safety: never leave boot hero forever if image events are missed.
-        setTimeout(() => this.onLcpImageReady(), 2500);
+        // Safety: never leave boot overlay forever.
+        setTimeout(() => this.onLcpImageReady(), 2000);
     },
     beforeUnmount() {
         this.onLcpImageReady();
     },
     methods: {
         onSwiper() {
-            this.onLcpImageReady();
+            // Swiper ready — overlay already cleared on first paint.
         },
         onLcpImageReady() {
             if (this.lcpSignaled) {
