@@ -108,6 +108,7 @@ class SettingResource extends JsonResource
         if ($this->themeImagesByKey === null) {
             $this->themeImagesByKey = ThemeSetting::query()
                 ->whereIn('key', ['theme_logo', 'theme_footer_logo', 'theme_favicon_logo'])
+                ->with('media')
                 ->get()
                 ->keyBy('key');
         }

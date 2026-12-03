@@ -16,7 +16,7 @@ use App\Http\Requests\ProductCategoryRequest;
 
 class ProductCategoryService
 {
-    private const CATEGORY_TREE_CACHE_KEY = 'product_categories_tree';
+    private const CATEGORY_TREE_CACHE_KEY = 'product_categories_tree_with_media_v1';
     public const CATEGORY_DESCENDANT_IDS_VERSION_KEY = 'category_descendant_ids_version';
 
     protected array $productCateFilter = [
@@ -65,7 +65,8 @@ class ProductCategoryService
     {
         try {
             return Cache::remember(self::CATEGORY_TREE_CACHE_KEY, 3600, function () {
-                return ProductCategory::active()->tree()->get();
+                // Eager-load media so cover/thumb appends do not N+1 after cache hit.
+                return ProductCategory::active()->with('media')->tree()->get();
             });
         } catch (Exception $exception) {
             Log::info($exception->getMessage());

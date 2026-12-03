@@ -583,26 +583,23 @@ class ProductService
 
             $activeStatus = Status::ACTIVE;
 
-            $categories = [];
-            if ($request->filled('category')) {
-                if (!blank($request->input('category'))) {
-                    $categorySlug = (string) $request->input('category');
-                    // Nested-set expansion is stable; short file-cache avoids repeat tree walks on filter flips.
-                    $categories = Cache::remember(
-                        'frontend_category_descendants_v1_' . md5($categorySlug),
-                        300,
-                        function () use ($categorySlug) {
-                            $category = ProductCategory::where(['slug' => $categorySlug])->first();
-                            return $category ? $category->descendantsAndSelf->toArray() : [];
-                        }
-                    );
-                }
+            $categoryIds = [];
+            if ($request->filled('category') && !blank($request->input('category'))) {
+                $categorySlug = (string) $request->input('category');
+                // Nested-set expansion is stable; short file-cache avoids repeat tree walks on filter flips.
+                $categoryIds = Cache::remember(
+                    'frontend_category_descendant_ids_v2_' . md5($categorySlug),
+                    300,
+                    function () use ($categorySlug) {
+                        $category = ProductCategory::where(['slug' => $categorySlug])->first();
+                        // pluck ids only — avoid toArray() which serializes cover/thumb media appends.
+                        return $category
+                            ? $category->descendantsAndSelf->pluck('id')->map(fn ($id) => (int) $id)->values()->all()
+                            : [];
+                    }
+                );
+                $categoryIds = array_values(array_filter(array_map('intval', $categoryIds)));
             }
-
-            $categoryIds = array_values(array_filter(array_map(
-                static fn ($category) => (int) ($category['id'] ?? 0),
-                $categories
-            )));
 
             // Facet scope = category + text search only (same as legacy full-catalog facet set).
             $facetBase = Product::query()

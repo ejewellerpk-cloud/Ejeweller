@@ -1289,15 +1289,6 @@ export default {
                 }));
             } catch (e) {}
         },
-        preloadHeroImage: function (data) {
-            const hero = data?.image || (Array.isArray(data?.images) && data.images.length ? data.images[0] : null);
-            if (!hero) {
-                return;
-            }
-            const img = new Image();
-            img.decoding = 'async';
-            img.src = hero;
-        },
         getProductSoldCount: function () {
             if (this.product && (parseInt(this.product.use_random_sale) === 10 || parseInt(this.product.use_random_sale) === 0)) {
                 return this.product.actual_sales || 0;
@@ -2249,8 +2240,7 @@ export default {
             if (data.flash_sale && data.offer_end_date) {
                 this.startFlashSaleTimer(data.offer_end_date);
             }
-
-            this.preloadHeroImage(data);
+            // LCP image is SSR-preloaded + gallery <img>; do not race a second Image() fetch.
         },
         applyProductSeo: function (data) {
             if (!data.seo || !data.seo.title || !data.seo.description) {

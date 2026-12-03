@@ -1,4 +1,5 @@
 <template>
+    <!-- Skeleton replaces content (never sibling) to avoid double-layout CLS on bootstrap. -->
     <LoadingComponent v-if="loading.isActive && !confirmingOrder" :props="loading" skeleton="checkout" />
 
     <div v-if="confirmingOrder"
@@ -13,26 +14,28 @@
         </div>
     </div>
 
-    <div class="row pb-[11rem] lg:pb-0">
+    <div v-else-if="!loading.isActive" class="row pb-[11rem] lg:pb-0">
         <div class="col-12 lg:col-8">
-            <div class="flex items-center rounded-2xl w-fit mb-6 text-focus bg-[#EAF6FF]" v-if="outlets && outlets.length > 0">
-                <div class="relative cursor-pointer">
-                    <input @change="changeOrderType(orderTypeEnum.DELIVERY)" id="checkout-delivery"
-                           :checked="orderType === orderTypeEnum.DELIVERY"
-                           :value="orderTypeEnum.DELIVERY"
-                           class="cart-switch w-full h-full absolute top-0 left-0 opacity-0 cursor-pointer"
-                           type="radio">
-                    <label class="py-1.5 px-3.5 rounded-2xl text-sm font-semibold capitalize transition cursor-pointer"
-                           for="checkout-delivery">{{ $t('label.delivery') }}</label>
-                </div>
-                <div class="relative cursor-pointer">
-                    <input @change="changeOrderType(orderTypeEnum.PICK_UP)" id="checkout-pickup"
-                           :checked="orderType === orderTypeEnum.PICK_UP"
-                           :value="orderTypeEnum.PICK_UP"
-                           class="cart-switch w-full h-full absolute top-0 left-0 opacity-0 cursor-pointer"
-                           type="radio">
-                    <label class="py-1.5 px-3.5 rounded-2xl text-sm font-semibold capitalize transition cursor-pointer"
-                           for="checkout-pickup">{{ $t('label.pick_up') }}</label>
+            <div class="min-h-[34px] mb-6">
+                <div class="flex items-center rounded-2xl w-fit text-focus bg-[#EAF6FF]" v-if="outlets && outlets.length > 0">
+                    <div class="relative cursor-pointer">
+                        <input @change="changeOrderType(orderTypeEnum.DELIVERY)" id="checkout-delivery"
+                               :checked="orderType === orderTypeEnum.DELIVERY"
+                               :value="orderTypeEnum.DELIVERY"
+                               class="cart-switch w-full h-full absolute top-0 left-0 opacity-0 cursor-pointer"
+                               type="radio">
+                        <label class="py-1.5 px-3.5 rounded-2xl text-sm font-semibold capitalize transition cursor-pointer"
+                               for="checkout-delivery">{{ $t('label.delivery') }}</label>
+                    </div>
+                    <div class="relative cursor-pointer">
+                        <input @change="changeOrderType(orderTypeEnum.PICK_UP)" id="checkout-pickup"
+                               :checked="orderType === orderTypeEnum.PICK_UP"
+                               :value="orderTypeEnum.PICK_UP"
+                               class="cart-switch w-full h-full absolute top-0 left-0 opacity-0 cursor-pointer"
+                               type="radio">
+                        <label class="py-1.5 px-3.5 rounded-2xl text-sm font-semibold capitalize transition cursor-pointer"
+                               for="checkout-pickup">{{ $t('label.pick_up') }}</label>
+                    </div>
                 </div>
             </div>
 
@@ -171,7 +174,7 @@
     </div>
 
     <!-- Mobile sticky confirm bar -->
-    <div v-if="!swichWaiting && !confirmingOrder" class="checkout-mobile-confirm-bar lg:hidden fixed bottom-[78px] left-0 right-0 z-20 bg-white border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] px-4 py-3">
+    <div v-if="!loading.isActive && !swichWaiting && !confirmingOrder" class="checkout-mobile-confirm-bar lg:hidden fixed bottom-[78px] left-0 right-0 z-20 bg-white border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] px-4 py-3">
         <div class="flex items-center gap-3">
             <div class="min-w-0 flex-1">
                 <p class="text-[10px] text-gray-400 font-bold uppercase leading-none mb-0.5">{{ $t('label.total') }}</p>
@@ -237,7 +240,8 @@ export default {
     data() {
         return {
             loading: {
-                isActive: false
+                // Start true so first paint is skeleton-only (avoids content→skeleton→content CLS).
+                isActive: true
             },
             confirmingOrder: false,
             checkoutIdempotencyKey: null,

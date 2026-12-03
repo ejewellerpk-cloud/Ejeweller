@@ -160,6 +160,20 @@ Production still served Phase 2 assets until `git pull` + optimize clear. Do **n
 
 ---
 
+## 6b. Follow-up from exploration agents (same day)
+
+Applied after [PDP LCP explore](a4e57d36-dfaa-4d0f-a710-cbe688f26580) and [checkout/JS/backend explore](e692f6e6-ec66-4434-abe3-a0f3132b1e15):
+
+- Checkout: skeleton starts `isActive: true` and **replaces** content (`v-else-if`) — fixes content→skeleton→content CLS.
+- PDP: removed post-API `preloadHeroImage()` race (SSR preload + gallery img already own LCP).
+- Category tree cache: `with('media')` + new cache key (stops cover/thumb N+1 after hit).
+- Listing category scope: cache **ids only** via `pluck('id')` (no media append serialization).
+- Settings theme logos: `ThemeSetting::with('media')` in `SettingResource`.
+
+Still deferred (larger follow-ups): inline `__PRODUCT_SHOW__` SSR payload, show-query aggregate cache, slim offer/wishlist eager loads, lazy sweetalert/select.
+
+---
+
 ## 7. Regressions / unresolved / remaining bottlenecks
 
 **Not claimed achieved:** LCP ≤ 2.5 s or CLS ≤ 0.1 without post-deploy evidence.
