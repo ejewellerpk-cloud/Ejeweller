@@ -2013,9 +2013,15 @@ class MarketingCampaignService
         $attempts = [];
 
         if ($metaObjective === 'OUTCOME_SALES') {
+            // Customer lifecycle strategy: type 0 = BROAD =
+            // "Get conversions from all audiences" (not new-customer-only / value-priority).
+            $salesBase = array_merge($base, [
+                'ad_set_goal' => json_encode(['type' => 0]),
+            ]);
+
             // Keep attempts short — each failed Graph call adds several seconds.
             if ($pixelId) {
-                $attempts[] = array_merge($base, [
+                $attempts[] = array_merge($salesBase, [
                     'optimization_goal' => 'OFFSITE_CONVERSIONS',
                     'destination_type' => 'WEBSITE',
                     'promoted_object' => json_encode([
@@ -2025,11 +2031,11 @@ class MarketingCampaignService
                 ]);
             }
 
-            $attempts[] = array_merge($base, [
+            $attempts[] = array_merge($salesBase, [
                 'optimization_goal' => 'LANDING_PAGE_VIEWS',
                 'destination_type' => 'WEBSITE',
             ]);
-            $attempts[] = array_merge($base, [
+            $attempts[] = array_merge($salesBase, [
                 'optimization_goal' => 'LINK_CLICKS',
                 'destination_type' => 'WEBSITE',
             ]);
@@ -2089,6 +2095,18 @@ class MarketingCampaignService
 
         return $sub === '5258005'
             || str_contains($blob, 'api access blocked');
+    }
+
+    /**
+     * Meta Customer lifecycle strategy (`ad_set_goal`) not available for this ad account.
+     */
+    private function isMetaAdSetGoalUnsupportedError($response): bool
+    {
+        $sub = (string) ($response->json('error.error_subcode') ?? '');
+
+        return $sub === '1870252'
+            || $sub === '1870253'
+            || str_contains(strtolower((string) ($response->json('error.message') ?? '')), 'ad_set_goal');
     }
 
     private function isMetaBudgetTooLowError($response): bool
@@ -2288,6 +2306,12 @@ class MarketingCampaignService
                 $attemptErrors = [];
                 foreach ($attempts as $attempt) {
                     $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $attempt);
+                    // Some ad accounts do not expose Customer lifecycle strategy yet (subcode 1870252).
+                    if (!$adSetRes->successful() && $this->isMetaAdSetGoalUnsupportedError($adSetRes) && isset($attempt['ad_set_goal'])) {
+                        $fallback = $attempt;
+                        unset($fallback['ad_set_goal']);
+                        $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $fallback);
+                    }
                     if ($adSetRes->successful()) {
                         break;
                     }

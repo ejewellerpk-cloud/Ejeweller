@@ -256,7 +256,8 @@ Requires:
 For each draft ad set:
 
 1. Create Meta ad set (daily budget in minor units, e.g. PKR × 100)  
-2. Apply targeting / placements  
+2. Sales ad sets default **Customer lifecycle strategy** → `ad_set_goal.type = 0` (**Get conversions from all audiences** / BROAD). Falls back if the ad account does not support the field.  
+3. Apply targeting / placements  
 3. Create ads via `createAdsForDraftInMetaAdset`  
 4. Mark draft pushed; store external IDs + `meta_ads` snapshot  
 
