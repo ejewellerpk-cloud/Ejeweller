@@ -7,7 +7,20 @@ import purchaseStatusEnum from "../enums/modules/purchaseStatusEnum";
 import returnStatusEnum from "../enums/modules/returnStatusEnum";
 import statusEnum from "../enums/modules/statusEnum";
 import taxTypeEnum from "../enums/modules/taxTypeEnum";
-import store from "../store";
+
+/**
+ * Bound at boot by createShopApp so storefront never static-imports the full admin Vuex store.
+ * @type {import('vuex').Store|null}
+ */
+let boundStore = null;
+
+export function bindAppStore(store) {
+    boundStore = store || null;
+}
+
+function resolveStore() {
+    return boundStore;
+}
 
 export default {
     phoneNumber: function (e) {
@@ -251,7 +264,8 @@ export default {
     },
 
     permissionChecker: function (permissionName) {
-        const permissions = store.getters.authPermission;
+        const store = resolveStore();
+        const permissions = store?.getters?.authPermission;
         if (!permissions || !permissions.length) {
             return;
         }

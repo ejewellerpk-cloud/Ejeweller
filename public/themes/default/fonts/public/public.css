@@ -1,10 +1,11 @@
-/* Critical weights only — unused Thin/Light/Black were blocking LCP */
+/* Critical weights — WOFF2 first with TTF fallback */
 @font-face {
     font-family: 'Public Sans';
     font-style: normal;
     font-display: optional;
     font-weight: 400;
-    src: url(PublicSans-Regular.ttf) format('truetype');
+    src: url(PublicSans-Regular.woff2) format('woff2'),
+         url(PublicSans-Regular.ttf) format('truetype');
 }
 
 @font-face {
@@ -12,7 +13,8 @@
     font-style: normal;
     font-display: optional;
     font-weight: 500;
-    src: url(PublicSans-Medium.ttf) format('truetype');
+    src: url(PublicSans-Medium.woff2) format('woff2'),
+         url(PublicSans-Medium.ttf) format('truetype');
 }
 
 @font-face {
@@ -20,7 +22,8 @@
     font-style: normal;
     font-display: optional;
     font-weight: 600;
-    src: url(PublicSans-SemiBold.ttf) format('truetype');
+    src: url(PublicSans-SemiBold.woff2) format('woff2'),
+         url(PublicSans-SemiBold.ttf) format('truetype');
 }
 
 @font-face {
@@ -28,5 +31,6 @@
     font-style: normal;
     font-display: optional;
     font-weight: 700;
-    src: url(PublicSans-Bold.ttf) format('truetype');
+    src: url(PublicSans-Bold.woff2) format('woff2'),
+         url(PublicSans-Bold.ttf) format('truetype');
 }

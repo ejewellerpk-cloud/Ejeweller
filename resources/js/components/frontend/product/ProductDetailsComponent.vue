@@ -2272,8 +2272,22 @@ export default {
                 });
         },
         loadSecondaryProductData: function (data, token) {
-            // Tree already started in show(); only fetch legacy first-level cascade here.
+            // Prefer allVariation tree UI; only hit initialVariation as legacy fallback.
             if (!data?.id) {
+                return Promise.resolve();
+            }
+
+            const tree = this.$store.getters['frontendProductVariation/allVariation'] || [];
+            if (Array.isArray(tree) && tree.length > 0) {
+                this.expectVariations = true;
+                this.showVariationComponent = true;
+                return Promise.resolve();
+            }
+
+            if (Number(data.variation_count) === 0) {
+                if (!this.showVariationComponent && data.stock > 0) {
+                    this.enableAddToCardButton = false;
+                }
                 return Promise.resolve();
             }
 
@@ -2321,7 +2335,14 @@ export default {
             }
 
             this.scheduleDeferredDetailWork(data);
-            this.loadSecondaryProductData(data, token);
+            // Wait for parallel allVariation so we can skip duplicate initialVariation.
+            Promise.resolve(this._variationsImmediatePromise)
+                .catch(() => {})
+                .finally(() => {
+                    if (token === this.loadToken) {
+                        this.loadSecondaryProductData(data, token);
+                    }
+                });
         },
         requestProductShow: function (token, useTrashed) {
             const action = useTrashed ? 'frontendProduct/showWithTrashed' : 'frontendProduct/show';
@@ -2392,7 +2413,7 @@ export default {
             this.props.search.slug = this.$route.params.slug;
 
             // Parallel with product show — matches Quick View (no idle deferral).
-            this.loadVariationsImmediate(token, this.props.search.slug);
+            this._variationsImmediatePromise = this.loadVariationsImmediate(token, this.props.search.slug);
             this.requestProductShow(token, false);
         },
         fetchRecentlyViewed: function () {

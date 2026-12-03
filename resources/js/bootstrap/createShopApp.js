@@ -10,14 +10,12 @@ import "sweetalert2/dist/sweetalert2.min.css";
 
 import i18n, { loadLocaleMessages } from "../i18n";
 import ENV from "../config/env";
-import appService from "../services/appService";
+import appService, { bindAppStore } from "../services/appService";
 import alertService from "../services/alertService";
 
 import "../../../public/themes/default/fonts/urbanist/urbanist.css";
 import "../../../public/themes/default/fonts/iconly/iconly.css";
 import "../../../public/themes/default/fonts/public/public.css";
-// Eager — cart/nav use fa-solid; deferred load left blank icons
-import "../../../public/themes/default/fonts/fontawesome/fontawesome.css";
 
 const toastOptions = {
     timeout: 2000,
@@ -110,7 +108,26 @@ export async function createShopApp(RootComponent, router, options = {}) {
         throw new Error("createShopApp requires options.store");
     }
 
+    bindAppStore(store);
     configureAxios(router, store);
+
+    // Admin needs FA immediately; storefront defers to cut critical-path CSS/font weight.
+    const loadFontAwesome = () =>
+        import("../../../public/themes/default/fonts/fontawesome/fontawesome.css");
+    if (options.deferIconFonts) {
+        const schedule = (fn) => {
+            if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+                window.requestIdleCallback(fn, { timeout: 2000 });
+            } else {
+                setTimeout(fn, 1);
+            }
+        };
+        schedule(() => {
+            loadFontAwesome().catch(() => {});
+        });
+    } else {
+        await loadFontAwesome();
+    }
 
     if (Array.isArray(window.__HOME_HERO_SLIDERS__) && window.__HOME_HERO_SLIDERS__.length > 0) {
         store.commit("frontendSlider/lists", window.__HOME_HERO_SLIDERS__);
@@ -147,6 +164,11 @@ export async function createShopApp(RootComponent, router, options = {}) {
     // then swap in one turn — avoids empty flash and double-hero CLS.
     app.mount("#app");
     document.documentElement.classList.add("app-ready");
+    try {
+        document.dispatchEvent(new Event("app-ready"));
+    } catch (e) {
+        // Older browsers: pixel/GTM still load via idle/timeout fallbacks.
+    }
 
     if (store.getters.authStatus && store.getters.authToken) {
         store.dispatch("profile").catch(() => {

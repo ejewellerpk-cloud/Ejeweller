@@ -33,21 +33,15 @@ class OrderDetailsResource extends JsonResource
             ) {
                 $token = app(\App\Services\AuthTokenService::class)->issueToken($user, $request);
 
-                $menuService       = app(\App\Services\MenuService::class);
-                $permissionService = app(\App\Services\PermissionService::class);
-                $role              = $user->roles[0];
-
-                $permission        = \App\Http\Resources\PermissionResource::collection($permissionService->permission($role, $user));
-                $defaultPermission = AppLibrary::defaultPermission($permission);
-                $defaultMenu       = (object) AppLibrary::defaultMenu($menuService->menu($role), $defaultPermission);
-
+                // Storefront guests do not need admin menu/permission trees — keep empty
+                // shapes so authLogin still works without heavy Menu/Permission services.
                 $guestPayload = [
                     'guest_token'             => $token,
                     'guest_user'              => new \App\Http\Resources\UserResource($user),
-                    'guest_menu'              => \App\Http\Resources\MenuResource::collection(collect($menuService->menu($role))),
-                    'guest_permission'        => $permission,
-                    'guest_defaultPermission' => $defaultPermission,
-                    'guest_defaultMenu'       => $defaultMenu,
+                    'guest_menu'              => [],
+                    'guest_permission'        => [],
+                    'guest_defaultPermission' => [],
+                    'guest_defaultMenu'       => (object) [],
                 ];
             }
         }

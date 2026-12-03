@@ -11,6 +11,9 @@ class SettingResource extends JsonResource
 
     public array $info;
 
+    /** @var \Illuminate\Support\Collection<string, ThemeSetting>|null */
+    private $themeImagesByKey = null;
+
     public function __construct($info)
     {
         parent::__construct($info);
@@ -47,9 +50,9 @@ class SettingResource extends JsonResource
             'shipping_setup_area_wise_default_cost' => $this->info['shipping_setup_area_wise_default_cost'],
             'site_guest_checkout'                   => $this->info['site_guest_checkout'] ?? 10,
             'site_default_checkout_country'         => $this->stringSetting($this->info['site_default_checkout_country'] ?? null, 'Pakistan'),
-            'theme_logo'                            => $this->themeImage('theme_logo')->logo,
-            'theme_footer_logo'                     => $this->themeImage('theme_footer_logo')->footerLogo,
-            'theme_favicon_logo'                    => $this->themeImage('theme_favicon_logo')->faviconLogo,
+            'theme_logo'                            => $this->themeImage('theme_logo')?->logo,
+            'theme_footer_logo'                     => $this->themeImage('theme_footer_logo')?->footerLogo,
+            'theme_favicon_logo'                    => $this->themeImage('theme_favicon_logo')?->faviconLogo,
             'otp_type'                              => $this->info['otp_type'],
             'otp_digit_limit'                       => $this->info['otp_digit_limit'],
             'otp_expire_time'                       => $this->info['otp_expire_time'],
@@ -102,7 +105,14 @@ class SettingResource extends JsonResource
 
     public function themeImage($key)
     {
-        return ThemeSetting::where(['key' => $key])->first();
+        if ($this->themeImagesByKey === null) {
+            $this->themeImagesByKey = ThemeSetting::query()
+                ->whereIn('key', ['theme_logo', 'theme_footer_logo', 'theme_favicon_logo'])
+                ->get()
+                ->keyBy('key');
+        }
+
+        return $this->themeImagesByKey->get($key);
     }
 
     private function stringSetting(mixed $value, string $default = ''): string

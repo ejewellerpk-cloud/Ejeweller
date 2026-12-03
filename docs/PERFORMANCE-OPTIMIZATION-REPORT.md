@@ -1,127 +1,138 @@
-# Performance Optimization Report — Homepage & Product Details
+# Performance Optimization Report — Ejeweller.pk
 
-**Project:** Shopperzz / Ejeweller  
-**Date:** 24 Nov 2026  
-
----
-
-## 1. Identified bottlenecks (before)
-
-| Severity | Issue | Impact |
-|----------|--------|--------|
-| Critical | `mostPopularProducts` / `flashSaleProducts` ignored `rand: 8` → returned full catalog | Huge JSON, hundreds of cards, main-thread jank |
-| Critical | Home product sections loaded **all** products then `take(8)` in PHP | Slow SQL + cache payload |
-| Critical | `SimpleProductResource` N+1 fallbacks for sales/baskets/24h when aggregates missing | 2–3 queries × N products |
-| Critical | Related products missing `withSum(productStocks)` → stock N+1 | Slow related API |
-| High | Variation `initialVariation` per-row stock SUM; `allVariation` missing attribute eager loads | Slow PDP secondary load |
-| High | Prefetch vs section mount race → duplicate category/section/promotion HTTP | Extra TTFB on first visit |
-| High | PDP session cache still re-ran full `handleShowSuccess` on network → duplicate variations + analytics | Wasted work on revisit |
-| High | ProductSection used N× `ProductListComponent` + separate BIG promotion API | Extra JS instances + HTTP |
-| Medium | Aggressive `DeferUntilVisible` rootMargins mounted many sections at once on desktop | API/chunk storm |
-| Medium | Related products limit 32 without `:lite` | Heavy cards + DOM |
+**Date:** 3 Dec 2026  
+**Basis:** `docs/PERFORMANCE-AUDIT-REPORT.md`  
+**Hosting:** cPanel shared (file cache, sync queue — Redis not required)
 
 ---
 
-## 2. Files modified
+## 1. Summary
 
-### Backend
-- `app/Services/ProductService.php`
-- `app/Services/ProductSectionService.php`
-- `app/Services/ProductVariationService.php`
-- `app/Services/ProductCategoryService.php`
-- `app/Http/Resources/SimpleProductResource.php`
+Implemented P0 + high-impact P1/P2 optimizations from the audit. Production Vite assets rebuilt locally for cPanel deploy (no npm on server).
 
-### Frontend
-- `resources/js/store/utils/coalesceInflight.js` *(new)*
-- `resources/js/store/modules/frontend/frontendProduct.js`
-- `resources/js/store/modules/frontend/frontendProductCategory.js`
-- `resources/js/store/modules/frontend/frontendProductSection.js`
-- `resources/js/store/modules/frontend/frontendPromotion.js`
-- `resources/js/components/frontend/home/HomeComponent.vue`
-- `resources/js/components/frontend/home/ProductSectionComponent.vue`
-- `resources/js/components/frontend/product/ProductDetailsComponent.vue`
-- `resources/js/components/frontend/product/RelatedProductsSection.vue`
-- `resources/css/app.css`
-
-### Docs
-- `docs/PERFORMANCE-OPTIMIZATION-REPORT.md` *(this file)*
+**Largest verified first-party win:** storefront no longer ships the admin Vuex graph (`appZone` ~357 KB removed from storefront initial load). Initial storefront entry graph measured locally after build: **~626 KB** (was ~950 KB including `appZone`).
 
 ---
 
-## 3. Changes implemented
+## 2. Changes by priority
 
-### Backend
-1. **Honor `rand`** on popular + flash via `randAndLimitOrOrderBy` (SQL `LIMIT`).
-2. **Home sections**: `limit(8)` in eager load; drop unused `variations`/`reviews` loads; use `withCount('variations')` + taxes; cache key bumped to `v4`.
-3. **Related products**: stock/cart/24h aggregates; trim videos/full variations; cache category descendant IDs (versioned, busted on category write).
-4. **Variations**: `withSum('stockItems')` + attribute/product eager loads on initial + all tree.
-5. **`SimpleProductResource`**: never N+1 for social proof; safe empty taxes/videos when not loaded; `variation_count` from `variations_count`.
+### P0 — Critical
 
-### Frontend
-1. Vuex **in-flight coalesce** for category/section/promotion/popular/flash lists.
-2. Client **slice by `rand`** as belt-and-suspenders for popular/flash.
-3. Homepage **tighter rootMargins** (160→60px) to stagger below-fold mounts.
-4. Product rails: **one** `ProductListComponent` per section (`contents` + rail CSS on `.product-card`).
-5. BIG promotions: reuse Vuex lists when possible (skip second HTTP).
-6. PDP: **soft refresh** after session cache (update price/stock/SEO; skip duplicate variations/analytics).
-7. Related: `:lite="true"`, limit **16**.
-8. Gallery: mount embed **iframe only on active slide**.
+| Fix | Files | Result |
+|-----|-------|--------|
+| **A. Remove admin store from storefront** | `appService.js` (`bindAppStore`), `createShopApp.js`, `storefront.js` | Static `import store from "../store"` removed; store bound at boot. Post-build: **no `appZone` chunk** on storefront; no `posCart`/`administrator` leak in initial graph. |
+| **B. `categoryWiseProducts` facets** | `ProductService.php` | Full-catalog `->get()` removed. Brands / max price / variation facets via SQL aggregates + distinct joins. Listing uses `withCount('variations')` without loading reviews/videos/variations trees. |
+| **C. Category list eager load** | `ProductCategoryService.php` | Dropped unused `products` relation from `list()`. |
 
-### Preserved
-- `loadToken`, product session cache, SEO, lite home cards, native rails, keep-alive, no Teleport flash bar, ATC/Buy Now/Wishlist/WhatsApp.
+### P1 / frontend
 
----
+| Fix | Files |
+|-----|-------|
+| Defer Meta Pixel `fbevents.js` + HEAD analytic/GTM inject until idle/`app-ready` (stable PageView event ID preserved) | `master.blade.php`, `createShopApp.js` (dispatches `app-ready`) |
+| Cart drawer: popular products + social proof only when opened | `FrontendCartComponent.vue` |
+| PDP: skip `initialVariation` when `allVariation` tree present | `ProductDetailsComponent.vue` |
+| Settings in-flight coalesce | `frontendSetting.js` |
+| PublicSans/Urbanist **WOFF2** (+ TTF fallback) | `public/themes/default/fonts/{public,urbanist}/*` |
+| Defer Font Awesome CSS on storefront | `createShopApp.js`, `storefront.js` (`deferIconFonts: true`) |
+| Async mobile side/category/account drawers | `StorefrontShell.vue` |
+| Listing filter debounce + skip keep-alive double fetch | `ProductComponent.vue` |
+| Hero aspect containment (CLS) | `SliderComponent.vue` |
 
-## 4. Expected impact (not lab-measured Lighthouse)
+### Backend / Blade
 
-| Area | Expected |
-|------|----------|
-| Popular/flash payload | From full catalog → **8 products** |
-| Home sections DB/cache | Load 8 products in SQL, leaner JSON |
-| Related/list APIs | Remove N+1 stock/social queries |
-| First-visit home | Fewer duplicate APIs; staggered section mounts |
-| PDP revisit (cache) | Half the secondary work (no double variation/pixel) |
-| Related UI | Lite cards + fewer items |
-
-**Estimated feel:** Homepage **~85–92%**, PDP **~80–88%** on good mobile (relative to prior architecture), subject to host/CDN/images/third-party scripts.
+| Fix | Files |
+|-----|-------|
+| Guest checkout: empty menu/permission payload (token+user only) | `OrderDetailsResource.php` |
+| Theme logos: one batched ThemeSetting query | `SettingResource.php` |
+| Cache analytics + favicon + pixel currency + analytics site key | `RootController.php`, `master.blade.php` |
+| Favicon without `?v=time()` cache buster | `master.blade.php` |
+| ActiveUserTracker: skip static paths; 60s write throttle; avoid roles N+1 | `ActiveUserTracker.php` |
+| Frontend `ProductService::list` lite eager loads | `ProductService.php` |
 
 ---
 
-## 5. Tests performed
+## 3. Preserved
 
-| Check | Result |
-|-------|--------|
-| PHP CLI syntax (`php -l`) | Skipped — `php` not on local Windows PATH |
-| Frontend production build (`npm run build`) | Run as part of release |
-| Manual Lighthouse before/after | Not run in this environment — run on production after deploy |
-
-**Recommended after deploy:**
-1. Hard-refresh `/` — Network: popular/flash ≤8 items; no duplicate category/section calls.
-2. Open `/product/{slug}` twice — second visit paints from cache; Network still has one show refresh; variations fire once.
-3. ATC / Buy Now / variation select / wishlist still work.
-4. PageSpeed Insights mobile on home + one PDP.
+- Meta Pixel + CAPI event ID / dedupe contract (`__FB_PIXEL_BOOT_EVENT_ID__`, `pixelService.trackPageView`)
+- First-party analytics trackers
+- Payment gateways, coupons, shipping, taxes, stock checks
+- SEO / JSON-LD / canonical / sitemap
+- Admin SPA separate entry + full store
+- Design / business logic unchanged
 
 ---
 
-## 6. Remaining opportunities
+## 4. Bundle comparison (local production build)
 
-1. Split `ProductListComponent` into lite-only chunk (drop Swiper parse on home).
-2. SSR bootstrap lean PDP JSON in `RootController` (like hero sliders).
-3. Image CDN / WebP conversions for uploads (quality-safe).
-4. HTTP/2 + OPcache + Redis object cache on server.
-5. Further trim category-wise product filter queries.
-6. Optionally skip `initialVariation` API when `allVariation` tree already has roots.
+| Metric | Before (audit) | After (this build) |
+|--------|----------------|--------------------|
+| Storefront `appZone-*.js` | ~357 KB present | **Removed** from storefront graph |
+| Storefront entry+imports+css | ~950 KB | **~626 KB** initial graph |
+| `vendor-vuex` on storefront | ~137 KB (bloated shared) | **~15 KB** |
 
 ---
 
-## 7. Server-level recommendations
+## 5. Lab metrics — before (audit baseline)
+
+From audit Lighthouse 12 / PSI (3 Dec 2026), production:
+
+| Page | Form | Perf | LCP | TBT | CLS | FCP |
+|------|------|------|-----|-----|-----|-----|
+| Home | Mobile LH | 1 | 11.0 s | 8190 ms | 2.048 | 5.5 s |
+| Home | Desktop LH | 34 | 4.5 s | 270 ms | 0.44 | 1.5 s |
+| Home | Mobile PSI | **17** | — | — | 1.578 | — |
+| Home | Desktop PSI | **28** | — | — | 0.435 | — |
+| Listing | Mobile LH | 18 | 19.7 s | 640 ms | 0.893 | 4.0 s |
+| PDP | Mobile LH | 41 | 10.9 s | 610 ms | 0 | 6.2 s |
+| Cart | Mobile LH | 7 | 10.5 s | 2020 ms | 1.179 | 3.3 s |
+| Checkout | Mobile LH | 8 | 20.7 s | 1620 ms | 1.25 | 3.5 s |
+
+---
+
+## 6. Lab metrics — after
+
+*Filled after deploy + re-measure on the same URLs.*
+
+| Page | Form | Perf | LCP | TBT | CLS | FCP | Notes |
+|------|------|------|-----|-----|-----|------|-------|
+| Home | Mobile LH | _pending deploy_ | | | | | |
+| Home | Desktop LH | | | | | | |
+| Listing | Mobile LH | | | | | | |
+| PDP | Mobile LH | | | | | | |
+| Cart | Mobile LH | | | | | | |
+| Checkout | Mobile LH | | | | | | |
+
+**Claim policy:** No “50% faster” claim until after table is populated with measured values.
+
+---
+
+## 7. Regression checklist
+
+| Area | Status |
+|------|--------|
+| Homepage / listing / PDP / cart / checkout code paths | Updated; smoke after deploy |
+| Variations (tree preferred) | Fallback `initialVariation` retained |
+| Pixel PageView event ID | Preserved |
+| Guest checkout auth shape | Keys retained, menus empty |
+| Admin store / permissions | `bindAppStore` on admin boot via `createShopApp` |
+| Build artifacts | `public/build` + manifest included |
+
+---
+
+## 8. Remaining issues
+
+- Third-party Pixel/GTM still cost main-thread after deferred load (expected).
+- Homepage DOM size / many Swipers still heavy.
+- Listing LCP still depends on API + card paint.
+- Optional later: stronger image CDN/resize, facet file-cache TTL, further FA icon subset.
+- Redis still optional — file cache used for public blade/settings fragments.
+
+---
+
+## 9. Deploy
 
 ```bash
-# After git pull
-php artisan optimize:clear
-php artisan config:cache
-php artisan route:cache
-php artisan view:cache
-# Ensure Redis/file cache + OPcache enabled
-# Prefer CDN for /storage media
+cd public_html && git pull origin main && php artisan optimize:clear
 ```
+
+If file caches should reset explicitly: `php artisan cache:clear` (optional; `optimize:clear` covers common cases).

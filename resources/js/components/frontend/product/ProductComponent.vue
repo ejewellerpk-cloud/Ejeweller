@@ -131,7 +131,7 @@
                     <label v-for="band in categoryWiseBands" :key="band.id"
                         class="flex items-center gap-3 py-2 cursor-pointer">
                         <input type="checkbox" class="cs-custom-checkbox" :value="band.id"
-                            v-model="filters.brandIds" @change="loadProducts(1)">
+                            v-model="filters.brandIds" @change="scheduleFilterReload">
                         <span class="text-sm font-medium capitalize">{{ band.name }}</span>
                                 </label>
                             </div>
@@ -272,6 +272,7 @@ export default {
         ];
     },
     mounted() {
+        this._loadedFromMount = true;
         this.initFromRoute();
         this.loadProducts(1);
         this.$nextTick(() => {
@@ -294,6 +295,11 @@ export default {
         window.addEventListener('orientationchange', this._onLayoutSync);
     },
     activated() {
+        // Keep-alive fires activated right after mounted — skip that duplicate fetch.
+        if (this._loadedFromMount) {
+            this._loadedFromMount = false;
+            return;
+        }
         this.initFromRoute();
         this.loadProducts(1);
     },
@@ -301,12 +307,21 @@ export default {
         if (this.observer) {
             this.observer.disconnect();
         }
+        if (this._filterDebounceTimer) {
+            clearTimeout(this._filterDebounceTimer);
+        }
         window.removeEventListener('scroll', this._onFilterScroll, true);
         window.removeEventListener('resize', this._onFilterScroll);
         window.removeEventListener('resize', this._onLayoutSync);
         window.removeEventListener('orientationchange', this._onLayoutSync);
     },
     methods: {
+        scheduleFilterReload() {
+            clearTimeout(this._filterDebounceTimer);
+            this._filterDebounceTimer = setTimeout(() => {
+                this.loadProducts(1);
+            }, 220);
+        },
         syncShopStickyOffset() {
             const header = document.getElementById('frontend-main-header');
             if (!header) {
@@ -501,12 +516,12 @@ export default {
             this.filters.minPrice = min;
             this.filters.maxPrice = max;
             this.closeDropdown();
-            this.loadProducts(1);
+            this.scheduleFilterReload();
         },
         resetFilters() {
             this.filters = this.defaultFilters();
             this.priceDraft = [0, this.maxRange];
-            this.loadProducts(1);
+            this.scheduleFilterReload();
         },
         variationCount(attrKey) {
             const options = this.categoryWiseVariations[attrKey] || [];
@@ -531,7 +546,7 @@ export default {
                     (v) => !(Number(v.attribute) === attr && Number(v.option) === opt)
                 );
             }
-            this.loadProducts(1);
+            this.scheduleFilterReload();
         },
         setupInfiniteScroll() {
             if (this.observer) {

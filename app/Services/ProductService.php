@@ -67,8 +67,19 @@ class ProductService
             $orderColumn = $request->get('order_column') ?? 'id';
             $orderType   = $request->get('order_type') ?? 'desc';
 
+            $frontendLite = request()->is('api/frontend/*');
+            $listWith = $frontendLite
+                ? ['media', 'brand', 'taxes']
+                : ['media', 'videos', 'category', 'brand', 'taxes', 'tags', 'reviews', 'variations'];
+
             if ($orderColumn === 'random') {
-                return Product::with('media', 'videos', 'category', 'brand', 'taxes', 'tags', 'reviews', 'variations')->with(['wishlist' => fn($query) => $query->where('user_id', Auth::check() ? Auth::user()->id : 0)])->withReviewRating()->withSum('productStocks', 'quantity')->withSum(['productOrders as product_orders_sum_quantity'], 'quantity')->where(function ($query) use ($requests) {
+                $randomQuery = Product::with($listWith)->with(['wishlist' => fn($query) => $query->where('user_id', Auth::check() ? Auth::user()->id : 0)])->withReviewRating()->withSum('productStocks', 'quantity')->withSum(['productOrders as product_orders_sum_quantity'], 'quantity');
+                if ($frontendLite) {
+                    $randomQuery->withCount('variations')
+                        ->withSum(['productOrders as product_orders_last_day_sum_quantity' => fn($q) => $q->where('created_at', '>=', now()->subDay())], 'quantity')
+                        ->withCount('cartTrackers');
+                }
+                return $randomQuery->where(function ($query) use ($requests) {
                     $this->applyHasVideoFilter($query, $requests);
                     foreach ($requests as $key => $request) {
                         if (in_array($key, $this->productFilter)) {
@@ -102,7 +113,13 @@ class ProductService
                 );
             }
 
-            return Product::with('media', 'videos', 'category', 'brand', 'taxes', 'tags', 'reviews', 'variations')->with(['wishlist' => fn($query) => $query->where('user_id', Auth::check() ? Auth::user()->id : 0)])->withReviewRating()->withSum('productStocks', 'quantity')->withSum(['productOrders as product_orders_sum_quantity'], 'quantity')->where(function ($query) use ($requests) {
+            $orderedQuery = Product::with($listWith)->with(['wishlist' => fn($query) => $query->where('user_id', Auth::check() ? Auth::user()->id : 0)])->withReviewRating()->withSum('productStocks', 'quantity')->withSum(['productOrders as product_orders_sum_quantity'], 'quantity');
+            if ($frontendLite) {
+                $orderedQuery->withCount('variations')
+                    ->withSum(['productOrders as product_orders_last_day_sum_quantity' => fn($q) => $q->where('created_at', '>=', now()->subDay())], 'quantity')
+                    ->withCount('cartTrackers');
+            }
+            return $orderedQuery->where(function ($query) use ($requests) {
                 $this->applyHasVideoFilter($query, $requests);
                 foreach ($requests as $key => $request) {
                     if (in_array($key, $this->productFilter)) {
@@ -578,29 +595,56 @@ class ProductService
                 }
             }
 
-            $productCategory = Product::select('products.id', 'products.name', 'products.sku', 'products.slug', 'products.status', 'products.product_category_id', 'products.product_brand_id', 'products.variation_price', 'products.selling_price')
-                ->with('brand', 'variations.productAttribute')
+            $categoryIds = array_values(array_filter(array_map(
+                static fn ($category) => (int) ($category['id'] ?? 0),
+                $categories
+            )));
+
+            // Facet scope = category + text search only (same as legacy full-catalog facet set).
+            $facetBase = Product::query()
                 ->where('products.status', $activeStatus)
-                ->where(function ($query) use ($categories) {
-                    if (count($categories)) {
-                        $i = 0;
-                        foreach ($categories as $category) {
-                            if ($i === 0) {
-                                $query->where('product_category_id', $category['id']);
-                            } else {
-                                $query->orWhere('product_category_id', $category['id']);
-                            }
-                            $i++;
-                        }
-                    }
-                })
+                ->when(count($categoryIds), fn ($query) => $query->whereIn('product_category_id', $categoryIds))
                 ->where(function ($query) use ($request, $customProductFilter, $customProductFilterMask) {
                     foreach ($request->all() as $key => $req) {
-                        if (in_array($key, $customProductFilter) && !blank($req)) {
+                        if (in_array($key, $customProductFilter, true) && !blank($req)) {
                             $query->where($customProductFilterMask[$key], 'like', '%' . $req . '%');
                         }
                     }
-                })->get();
+                });
+
+            $priceExpression = $this->categoryWiseListPriceExpression();
+            $maxListPrice = (float) (clone $facetBase)
+                ->selectRaw("MAX({$priceExpression}) as max_list_price")
+                ->value('max_list_price');
+
+            $brandIds = (clone $facetBase)
+                ->whereNotNull('product_brand_id')
+                ->distinct()
+                ->pluck('product_brand_id')
+                ->filter()
+                ->values()
+                ->all();
+
+            $brands = count($brandIds)
+                ? ProductBrand::query()->whereIn('id', $brandIds)->orderBy('name')->get()
+                : collect();
+
+            $variationRows = DB::table('product_variations as pv')
+                ->join('product_attributes as pa', 'pa.id', '=', 'pv.product_attribute_id')
+                ->leftJoin('product_attribute_options as pao', 'pao.id', '=', 'pv.product_attribute_option_id')
+                ->whereIn('pv.product_id', (clone $facetBase)->select('products.id'))
+                ->whereNotNull('pv.product_attribute_id')
+                ->whereNotNull('pv.product_attribute_option_id')
+                ->select([
+                    'pa.name as attribute_name',
+                    'pao.name as attribute_option_name',
+                    'pv.product_attribute_id',
+                    'pv.product_attribute_option_id',
+                ])
+                ->distinct()
+                ->get();
+
+            $variationFilters = $this->buildCategoryWiseVariationFiltersFromRows($variationRows);
 
             $perPage     = (int) $request->input('per_page', 30);
             $sortBy      = $request->input('sort_by');
@@ -614,7 +658,7 @@ class ProductService
                 $orderColumn = 'random';
             }
 
-            $products = Product::select('products.id', 'products.name', 'products.sku', 'products.slug', 'products.product_category_id', 'products.product_brand_id', 'products.selling_price', 'products.variation_price', 'products.add_to_flash_sale', 'products.offer_start_date', 'products.offer_end_date', 'products.discount', 'products.status', 'products.show_stock_out', 'products.can_purchasable', 'products.maximum_purchase_quantity', 'products.use_random_sale')
+            $products = Product::select('products.id', 'products.name', 'products.sku', 'products.slug', 'products.product_category_id', 'products.product_brand_id', 'products.selling_price', 'products.variation_price', 'products.add_to_flash_sale', 'products.offer_start_date', 'products.offer_end_date', 'products.discount', 'products.status', 'products.show_stock_out', 'products.can_purchasable', 'products.maximum_purchase_quantity', 'products.use_random_sale', 'products.shipping_type', 'products.shipping_cost', 'products.is_product_quantity_multiply')
                 ->withReviewRating()
                 ->withSum('productStocks', 'quantity')
                 ->withSum(['productOrders as product_orders_sum_quantity'], 'quantity')
@@ -622,30 +666,19 @@ class ProductService
                     ['productOrders as product_orders_last_day_sum_quantity' => fn($q) => $q->where('created_at', '>=', now()->subDay())],
                     'quantity'
                 )
-                ->withCount('cartTrackers')
+                ->withCount(['cartTrackers', 'variations'])
                 ->with(['wishlist' => fn($query) => $query->where('user_id', Auth::check() ? Auth::user()->id : 0)])
-                ->with('media', 'videos', 'brand', 'variations', 'reviews', 'taxes')
+                ->with('media', 'brand', 'taxes')
                 ->where('products.status', $activeStatus)
-                ->where(function ($query) use ($categories) {
-                    if (count($categories)) {
-                        $i = 0;
-                        foreach ($categories as $category) {
-                            if ($i === 0) {
-                                $query->where('product_category_id', $category['id']);
-                            } else {
-                                $query->orWhere('product_category_id', $category['id']);
-                            }
-                            $i++;
-                        }
-                    }
-                })->where(function ($query) use ($request) {
-                    $brandIds = $this->resolveCategoryWiseBrandIds($request->input('brand'));
-                    if (count($brandIds)) {
-                        $query->whereIn('product_brand_id', $brandIds);
+                ->when(count($categoryIds), fn ($query) => $query->whereIn('product_category_id', $categoryIds))
+                ->where(function ($query) use ($request) {
+                    $brandIdsFilter = $this->resolveCategoryWiseBrandIds($request->input('brand'));
+                    if (count($brandIdsFilter)) {
+                        $query->whereIn('product_brand_id', $brandIdsFilter);
                     }
                 })->where(function ($query) use ($request, $customProductFilter, $customProductFilterMask) {
                     foreach ($request->all() as $key => $req) {
-                        if (in_array($key, $customProductFilter) && !blank($req)) {
+                        if (in_array($key, $customProductFilter, true) && !blank($req)) {
                             $query->where($customProductFilterMask[$key], 'like', '%' . $req . '%');
                         }
                     }
@@ -675,9 +708,9 @@ class ProductService
                     }
                 })->when($orderColumn === 'random', function ($query) {
                     $query->inRandomOrder();
-                })->when($sortByPrice, function ($query) use ($sortBy) {
+                })->when($sortByPrice, function ($query) use ($sortBy, $priceExpression) {
                     $direction = $sortBy === 'price_high_to_low' ? 'desc' : 'asc';
-                    $query->orderByRaw($this->categoryWiseListPriceExpression() . ' ' . $direction)
+                    $query->orderByRaw($priceExpression . ' ' . $direction)
                         ->orderBy('products.name', 'asc');
                 })->when($sortBy === 'top_rated', function ($query) {
                     $query->orderByRaw(
@@ -690,26 +723,20 @@ class ProductService
                     }
                 )->when(
                     $request->has('min_price') && $request->has('max_price'),
-                    function ($query) use ($request) {
+                    function ($query) use ($request, $priceExpression) {
                         $min = (float) $request->input('min_price');
                         $max = (float) $request->input('max_price');
                         $query->whereRaw(
-                            $this->categoryWiseListPriceExpression() . ' BETWEEN ? AND ?',
+                            $priceExpression . ' BETWEEN ? AND ?',
                             [$min, $max]
                         );
                     }
                 )->paginate($perPage, ['*'], 'page', (int) $request->input('page', 1));
 
-            $maxListPrice = $productCategory->max(fn ($product) => $this->productListPrice($product));
-
             return collect([
                 'products'   => $products,
-                'brands'     => $productCategory->map(fn ($product) => $product->brand)
-                    ->filter()
-                    ->unique('id')
-                    ->values()
-                    ->all(),
-                'variations' => $this->buildCategoryWiseVariationFilters($productCategory),
+                'brands'     => $brands,
+                'variations' => $variationFilters,
                 'max_price'  => ceil((float) ($maxListPrice ?? 0) + 50),
             ]);
         } catch (\Throwable $exception) {
@@ -752,6 +779,48 @@ class ProductService
                     'product_attribute_option_id' => $optionId,
                 ];
             }
+        }
+
+        return $variationArray;
+    }
+
+    /**
+     * Build listing facet variation map from distinct SQL rows (no full product hydration).
+     *
+     * @param \Illuminate\Support\Collection<int, object> $rows
+     * @return array<string, array<int, array<string, int|string>>>
+     */
+    private function buildCategoryWiseVariationFiltersFromRows($rows): array
+    {
+        $variationArray = [];
+
+        foreach ($rows as $row) {
+            $attributeName = (string) ($row->attribute_name ?? '');
+            if ($attributeName === '') {
+                continue;
+            }
+
+            $slug = Str::slug($attributeName, '_');
+            $optionId = (int) ($row->product_attribute_option_id ?? 0);
+            $attributeId = (int) ($row->product_attribute_id ?? 0);
+            if ($optionId <= 0 || $attributeId <= 0) {
+                continue;
+            }
+
+            $existing = $variationArray[$slug] ?? [];
+            $alreadyAdded = collect($existing)->contains(
+                fn ($item) => (int) ($item['product_attribute_option_id'] ?? 0) === $optionId
+            );
+            if ($alreadyAdded) {
+                continue;
+            }
+
+            $variationArray[$slug][] = [
+                'attribute_name'              => $attributeName,
+                'attribute_option_name'       => (string) ($row->attribute_option_name ?? ''),
+                'product_attribute_id'        => $attributeId,
+                'product_attribute_option_id' => $optionId,
+            ];
         }
 
         return $variationArray;

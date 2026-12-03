@@ -59,13 +59,11 @@
 </template>
 
 <script>
+import { defineAsyncComponent } from "vue";
 import FrontendNavbarComponent from "./layouts/frontend/FrontendNavBarComponent";
 import FrontendFooterComponent from "./layouts/frontend/FrontendFooterComponent";
 import FrontendCartComponent from "./layouts/frontend/FrontendCartComponent";
 import FrontendMobileNavBarComponent from "./layouts/frontend/FrontendMobileNavBarComponent";
-import FrontendMobileCategoryComponent from "./layouts/frontend/FrontendMobileCategoryComponent";
-import FrontendMobileAccountComponent from "./layouts/frontend/FrontendMobileAccountComponent";
-import FrontendMobileSideBarComponent from "./layouts/frontend/FrontendMobileSideBarComponent";
 import FrontendCookiesComponent from "./layouts/frontend/FrontendCookiesComponent";
 import { identifyAnalyticsUser } from "../services/analyticsEcommerceBridge";
 import DisplayModeEnum from "../enums/modules/displayModeEnum";
@@ -74,9 +72,15 @@ import activityEnum from "../enums/modules/activityEnum";
 export default {
     name: "StorefrontShell",
     components: {
-        FrontendMobileSideBarComponent,
-        FrontendMobileAccountComponent,
-        FrontendMobileCategoryComponent,
+        FrontendMobileSideBarComponent: defineAsyncComponent(() =>
+            import("./layouts/frontend/FrontendMobileSideBarComponent.vue")
+        ),
+        FrontendMobileAccountComponent: defineAsyncComponent(() =>
+            import("./layouts/frontend/FrontendMobileAccountComponent.vue")
+        ),
+        FrontendMobileCategoryComponent: defineAsyncComponent(() =>
+            import("./layouts/frontend/FrontendMobileCategoryComponent.vue")
+        ),
         FrontendMobileNavBarComponent,
         FrontendCartComponent,
         FrontendNavbarComponent,

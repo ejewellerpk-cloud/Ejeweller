@@ -133,25 +133,16 @@
     @endif
 
     <!-- FAV ICON -->
-    <link rel="icon" type="image/png" href="{{ $favicon }}?v={{ time() }}">
+    <link rel="icon" type="image/png" href="{{ $favicon }}">
 
-
-    @if (!blank($analytics))
-        @foreach ($analytics as $analytic)
-            @if (!blank($analytic->analyticSections))
-                @foreach ($analytic->analyticSections as $section)
-                    @if ($section->section == \App\Enums\AnalyticSection::HEAD)
-                        {!! $section->data !!}
-                    @endif
-                @endforeach
-            @endif
-        @endforeach
-    @endif
-
-    {{-- Meta Pixel: load in <head> so Meta Pixel Helper / Events Manager see it on every device --}}
+    {{-- Meta Pixel stub early: queue events with stable IDs; defer fbevents.js until idle/app-ready --}}
     @php
         $fbPixelId = trim((string) Settings::group('site')->get('site_facebook_pixel_id'));
-        $fbPixelCurrencyRaw = strtoupper(trim((string) (\App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR')));
+        $fbPixelCurrencyRaw = strtoupper(trim((string) (
+            \Illuminate\Support\Facades\Cache::remember('frontend_pixel_currency_code_v1', 600, function () {
+                return \App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR';
+            }) ?? 'PKR'
+        )));
         // Meta Pixel/CAPI need ISO-4217 (PKR), not store display symbols like "Rs".
         $fbPixelCurrency = in_array($fbPixelCurrencyRaw, ['', 'RS', 'RS.', 'PKR.', 'RUPEE', 'RUPEES'], true)
             || !preg_match('/^[A-Z]{3}$/', $fbPixelCurrencyRaw)
@@ -165,20 +156,32 @@
         <script>
             window.FACEBOOK_PIXEL_ID = @json($fbPixelId);
             window.FACEBOOK_PIXEL_CURRENCY = @json($fbPixelCurrency);
+            window.__FB_PIXEL_BOOT_EVENT_ID__ = 'pv_boot_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
             !function(f,b,e,v,n,t,s){
                 if(f.fbq)return;n=f.fbq=function(){n.callMethod?
                 n.callMethod.apply(n,arguments):n.queue.push(arguments)};
                 if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];
-                t=b.createElement(e);t.async=!0;t.src=v;
-                s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)
+                // Defer network fetch of fbevents.js until idle / app-ready / timeout.
+                f.__loadFbEvents = function(){
+                    if(f.__FB_EVENTS_LOADING__)return;f.__FB_EVENTS_LOADING__=true;
+                    t=b.createElement(e);t.async=!0;t.src=v;
+                    s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s);
+                };
             }(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
             fbq('init', window.FACEBOOK_PIXEL_ID);
             window.__FB_PIXEL_BOOTED__ = true;
-            // ONE initial PageView id shared with SPA CAPI mirror (pixelService.trackPageView).
-            window.__FB_PIXEL_BOOT_EVENT_ID__ = 'pv_boot_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
             fbq('track', 'PageView', {}, {eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
             window.__FB_PIXEL_PV_SENT__ = true;
-            // If Vue never boots, still keep this single head PageView (no second fallback ID).
+            (function deferFbEvents(){
+                var load = function(){ if(window.__loadFbEvents) window.__loadFbEvents(); };
+                if('requestIdleCallback' in window){
+                    requestIdleCallback(load, {timeout: 2500});
+                } else {
+                    window.addEventListener('load', function(){ setTimeout(load, 1); });
+                }
+                document.addEventListener('app-ready', load, {once:true});
+                setTimeout(load, 3500);
+            })();
         </script>
         <noscript>
             <img height="1" width="1" style="display:none"
@@ -187,11 +190,55 @@
         </noscript>
     @endif
 
+    {{-- Third-party HEAD tags (often GTM): inject after first paint to reduce TBT --}}
+    @if (!blank($analytics))
+        <script>
+            window.__DEFERRED_ANALYTIC_HEAD__ = @json(
+                collect($analytics)->flatMap(function ($analytic) {
+                    return collect($analytic->analyticSections ?? [])
+                        ->where('section', \App\Enums\AnalyticSection::HEAD)
+                        ->pluck('data');
+                })->filter()->values()
+            );
+            (function injectDeferredHeadTags(){
+                var run = function(){
+                    var chunks = window.__DEFERRED_ANALYTIC_HEAD__ || [];
+                    if (!chunks.length || window.__DEFERRED_ANALYTIC_HEAD_DONE__) return;
+                    window.__DEFERRED_ANALYTIC_HEAD_DONE__ = true;
+                    chunks.forEach(function(html){
+                        if (!html) return;
+                        var tpl = document.createElement('template');
+                        tpl.innerHTML = html;
+                        Array.prototype.slice.call(tpl.content.childNodes).forEach(function(node){
+                            if (node.nodeName === 'SCRIPT') {
+                                var s = document.createElement('script');
+                                if (node.src) { s.src = node.src; s.async = true; }
+                                else { s.text = node.textContent; }
+                                Array.prototype.slice.call(node.attributes || []).forEach(function(attr){
+                                    if (attr.name !== 'src') s.setAttribute(attr.name, attr.value);
+                                });
+                                document.head.appendChild(s);
+                            } else {
+                                document.head.appendChild(node);
+                            }
+                        });
+                    });
+                };
+                if ('requestIdleCallback' in window) requestIdleCallback(run, {timeout: 3000});
+                else window.addEventListener('load', function(){ setTimeout(run, 50); });
+                document.addEventListener('app-ready', run, {once:true});
+                setTimeout(run, 4000);
+            })();
+        </script>
+    @endif
+
     @php
-        $analyticsSite = \App\Analytics\Models\AnalyticsSite::query()
-            ->where('is_active', true)
-            ->orderByDesc('updated_at')
-            ->first(['public_key']);
+        $analyticsSite = \Illuminate\Support\Facades\Cache::remember('frontend_analytics_public_key_v1', 600, function () {
+            return \App\Analytics\Models\AnalyticsSite::query()
+                ->where('is_active', true)
+                ->orderByDesc('updated_at')
+                ->first(['public_key']);
+        });
         $analyticsPublicKey = $analyticsSite?->public_key;
         $pkOk = is_string($analyticsPublicKey)
             && str_starts_with($analyticsPublicKey, 'pk_')

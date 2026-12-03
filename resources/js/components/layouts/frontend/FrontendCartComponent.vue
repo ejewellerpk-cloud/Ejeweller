@@ -175,6 +175,8 @@ export default {
         return {
             loadedImages: {},
             animatingCartIds: {},
+            cartExtrasLoaded: false,
+            cartOpenObserver: null,
         }
     },
     setup() {
@@ -206,16 +208,41 @@ export default {
         }
     },
     mounted() {
-        this.$store.dispatch('frontendProduct/popularProducts', {
-            paginate: 1,
-            per_page: 10,
-            order_column: 'id',
-            order_type: 'desc',
-            status: statusEnum.ACTIVE
-        }).catch();
-        this.$store.dispatch('frontendCart/refreshSocialProof').catch();
+        // Popular products + social proof only when the drawer opens (not every page mount).
+        this.cartOpenObserver = new MutationObserver(() => {
+            if (document.body.classList.contains('cart-canvas-open')) {
+                this.loadCartExtras();
+            }
+        });
+        this.cartOpenObserver.observe(document.body, {
+            attributes: true,
+            attributeFilter: ['class'],
+        });
+        if (document.body.classList.contains('cart-canvas-open')) {
+            this.loadCartExtras();
+        }
+    },
+    beforeUnmount() {
+        if (this.cartOpenObserver) {
+            this.cartOpenObserver.disconnect();
+            this.cartOpenObserver = null;
+        }
     },
     methods: {
+        loadCartExtras() {
+            if (this.cartExtrasLoaded) {
+                return;
+            }
+            this.cartExtrasLoaded = true;
+            this.$store.dispatch('frontendProduct/popularProducts', {
+                paginate: 1,
+                per_page: 10,
+                order_column: 'id',
+                order_type: 'desc',
+                status: statusEnum.ACTIVE
+            }).catch(() => {});
+            this.$store.dispatch('frontendCart/refreshSocialProof').catch(() => {});
+        },
         onImageLoad(key) {
             this.loadedImages[key] = true;
         },

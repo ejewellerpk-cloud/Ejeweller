@@ -7,4 +7,4 @@ import store from "./store/storefront";
 const router = createStorefrontRouter(store);
 bindAppRouter(router);
 
-createShopApp(StorefrontShell, router, { store });
+createShopApp(StorefrontShell, router, { store, deferIconFonts: true });

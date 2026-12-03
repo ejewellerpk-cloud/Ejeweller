@@ -140,15 +140,17 @@ export default {
 
 <style scoped>
 .hero-banner-shell {
-    /* Reserve hero box before images paint — reduces CLS while slider/API loads */
+    /* Match boot-lcp-hero aspect box so Vue swap does not shift layout */
     aspect-ratio: 1689 / 600;
     width: 100%;
+    min-height: 0;
 }
 
 .hero-banner-frame {
     aspect-ratio: 1689 / 600;
     width: 100%;
     overflow: hidden;
+    contain: layout;
 }
 
 .hero-banner-image {

@@ -10,14 +10,19 @@ use App\Models\Slider;
 use App\Models\ThemeSetting;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\SliderResource;
+use Illuminate\Support\Facades\Cache;
 
 class RootController extends Controller
 {
     public function index(): \Illuminate\Contracts\View\Factory|\Illuminate\Contracts\View\View|\Illuminate\Contracts\Foundation\Application
     {
-        $analytics    = Analytic::with('analyticSections')->where(['status' => Status::ACTIVE])->get();
-        $themeFavicon = ThemeSetting::where(['key' => 'theme_favicon_logo'])->first();
-        $favIcon      = $themeFavicon->faviconLogo;
+        $analytics = Cache::remember('frontend_active_analytics_v1', 300, function () {
+            return Analytic::with('analyticSections')->where(['status' => Status::ACTIVE])->get();
+        });
+        $favIcon = Cache::remember('frontend_theme_favicon_v1', 600, function () {
+            return ThemeSetting::where(['key' => 'theme_favicon_logo'])->first()?->faviconLogo
+                ?: asset('images/default/favicon.png');
+        });
 
         $seoTitle       = null;
         $seoDescription = null;

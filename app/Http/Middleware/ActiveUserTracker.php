@@ -18,8 +18,17 @@ class ActiveUserTracker
      */
     public function handle(Request $request, Closure $next)
     {
-        // Skip noise on static-ish assets that must stay fast under load.
-        if ($request->is('manifest.json', 'sw.js', 'service-worker.js')) {
+        // Skip noise on static-ish assets / public GETs that must stay fast under load.
+        if ($request->is(
+            'manifest.json',
+            'sw.js',
+            'service-worker.js',
+            'sitemap.xml',
+            'feeds/*',
+            'build/*',
+            'storage/*',
+            'analytics/*'
+        )) {
             return $next($request);
         }
 
@@ -27,18 +36,31 @@ class ActiveUserTracker
 
         if (Auth::check()) {
             $user = Auth::user();
+            $now = now()->timestamp;
             $activeUsers = Cache::get('active-users', []);
-            
+            $previous = $activeUsers[$user->id] ?? null;
+
+            // Throttle writes: skip cache rewrite if same user was seen < 60s ago.
+            if (is_array($previous) && isset($previous['last_seen']) && ($now - (int) $previous['last_seen']) < 60) {
+                return $response;
+            }
+
+            $roleId = $previous['role_id'] ?? null;
+            if ($roleId === null) {
+                $roleId = $user->relationLoaded('roles')
+                    ? ($user->roles[0]->id ?? null)
+                    : ($user->roles()->value('id'));
+            }
+
             $activeUsers[$user->id] = [
                 'id' => $user->id,
-                'role_id' => $user->roles[0]->id ?? null,
-                'last_seen' => now()->timestamp
+                'role_id' => $roleId,
+                'last_seen' => $now,
             ];
 
-            // Filter out users who haven't made a request in pichle 5 minutes
             $threshold = now()->subMinutes(5)->timestamp;
-            $activeUsers = array_filter($activeUsers, function($activeUser) use ($threshold) {
-                return $activeUser['last_seen'] >= $threshold;
+            $activeUsers = array_filter($activeUsers, function ($activeUser) use ($threshold) {
+                return ($activeUser['last_seen'] ?? 0) >= $threshold;
             });
 
             Cache::put('active-users', $activeUsers, now()->addMinutes(10));
