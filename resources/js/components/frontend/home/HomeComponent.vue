@@ -2,9 +2,11 @@
     <div class="homepage-root relative" :class="homepageThemeClass">
         <!-- Eager hero — LCP must not wait on async chunk -->
         <SliderComponent />
-        <!-- Categories sit under hero — mount immediately for Shopify-like first paint -->
-        <CategoryComponent />
-        <DeferUntilVisible class="homepage-deferred-section" min-height="120px" root-margin="160px 0px">
+        <!-- Categories after hero LCP — still near fold but not competing for bandwidth -->
+        <DeferUntilVisible class="homepage-deferred-section" min-height="140px" root-margin="100px 0px">
+            <CategoryComponent />
+        </DeferUntilVisible>
+        <DeferUntilVisible class="homepage-deferred-section" min-height="120px" root-margin="80px 0px">
             <PromotionComponent />
         </DeferUntilVisible>
         <DeferUntilVisible class="homepage-deferred-section" min-height="280px" root-margin="140px 0px">

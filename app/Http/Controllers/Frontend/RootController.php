@@ -30,22 +30,34 @@ class RootController extends Controller
         $seoKeywords    = null;
         $jsonLd         = null;
         $canonicalUrl   = url()->current();
-        $path           = request()->path();
-        $isHomepage     = $path === '' || $path === 'home';
+        $path           = trim((string) request()->path(), '/');
+        // Laravel path() is "/" on home (not "") — previous check skipped SSR hero entirely.
+        $isHomepage     = request()->routeIs('home')
+            || $path === ''
+            || $path === '/'
+            || $path === 'home'
+            || request()->is('/');
         $heroSliders    = [];
         $heroPreloadImage = null;
 
         if ($isHomepage) {
-            $heroSliders = SliderResource::collection(
-                Slider::with('media')
-                    ->where('status', Status::ACTIVE)
-                    ->orderByDesc('id')
-                    ->get()
-            )->resolve();
+            $heroSliders = Cache::remember('frontend_home_hero_sliders_v1', 120, function () {
+                return SliderResource::collection(
+                    Slider::with('media')
+                        ->where('status', Status::ACTIVE)
+                        ->orderByDesc('id')
+                        ->get()
+                )->resolve();
+            });
 
             $heroPreloadImage = $heroSliders[0]['mobile_image']
                 ?? $heroSliders[0]['image']
                 ?? null;
+
+            // Absolute URL helps preload discovery across CDNs / Service Workers.
+            if (is_string($heroPreloadImage) && $heroPreloadImage !== '' && !preg_match('#^https?://#i', $heroPreloadImage)) {
+                $heroPreloadImage = url($heroPreloadImage);
+            }
         }
 
         if (preg_match('/^product\/([^\/]+)$/', $path, $matches)) {

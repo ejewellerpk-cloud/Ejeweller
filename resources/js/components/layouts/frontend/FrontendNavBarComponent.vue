@@ -38,7 +38,7 @@
 
     <header
         id="frontend-main-header"
-        class="frontend-main-header sticky top-0 z-50 overflow-visible w-full mb-5 sm:mb-8 shadow-xs bg-white"
+        class="frontend-main-header sticky top-0 z-50 overflow-visible w-full mb-5 sm:mb-8 shadow-xs bg-white min-h-[72px] sm:min-h-[88px]"
         :class="isScrolled ? 'frontend-main-header--scrolled' : ''">
         <div class="container py-3 px-3 sm:py-3.5 sm:px-4 lg:py-0 overflow-visible">
             <div class="flex items-center justify-between gap-3 sm:gap-5 overflow-visible">

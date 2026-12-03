@@ -1,12 +1,9 @@
 import { createApp } from "vue";
 import axios from "axios";
 import Toast from "vue-toastification";
-import "vue-toastification/dist/index.css";
 import VueSimpleAlert from "vue3-simple-alert";
 import VueNextSelect from "vue-next-select";
-import "vue-next-select/dist/index.css";
 import { createHead } from "@vueuse/head";
-import "sweetalert2/dist/sweetalert2.min.css";
 
 import i18n, { loadLocaleMessages } from "../i18n";
 import ENV from "../config/env";
@@ -111,22 +108,29 @@ export async function createShopApp(RootComponent, router, options = {}) {
     bindAppStore(store);
     configureAxios(router, store);
 
-    // Admin needs FA immediately; storefront defers to cut critical-path CSS/font weight.
-    const loadFontAwesome = () =>
-        import("../../../public/themes/default/fonts/fontawesome/fontawesome.css");
+    const scheduleIdle = (fn, timeout = 2000) => {
+        if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+            window.requestIdleCallback(fn, { timeout });
+        } else {
+            setTimeout(fn, 1);
+        }
+    };
+
+    // Non-critical CSS — keep off the LCP critical path on storefront.
+    const loadSecondaryCss = () =>
+        Promise.all([
+            import("vue-toastification/dist/index.css"),
+            import("vue-next-select/dist/index.css"),
+            import("sweetalert2/dist/sweetalert2.min.css"),
+            import("../../../public/themes/default/fonts/fontawesome/fontawesome.css"),
+        ]);
+
     if (options.deferIconFonts) {
-        const schedule = (fn) => {
-            if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-                window.requestIdleCallback(fn, { timeout: 2000 });
-            } else {
-                setTimeout(fn, 1);
-            }
-        };
-        schedule(() => {
-            loadFontAwesome().catch(() => {});
+        scheduleIdle(() => {
+            loadSecondaryCss().catch(() => {});
         });
     } else {
-        await loadFontAwesome();
+        await loadSecondaryCss();
     }
 
     if (Array.isArray(window.__HOME_HERO_SLIDERS__) && window.__HOME_HERO_SLIDERS__.length > 0) {
@@ -164,6 +168,10 @@ export async function createShopApp(RootComponent, router, options = {}) {
     // then swap in one turn — avoids empty flash and double-hero CLS.
     app.mount("#app");
     document.documentElement.classList.add("app-ready");
+    // Non-homepage (or missing SSR hero): release boot chrome immediately.
+    if (!document.getElementById("boot-lcp-hero")) {
+        document.documentElement.classList.add("hero-lcp-ready");
+    }
     try {
         document.dispatchEvent(new Event("app-ready"));
     } catch (e) {

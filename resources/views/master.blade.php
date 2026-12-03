@@ -42,12 +42,17 @@
             display: block;
         }
 
+        /*
+         * Hide boot chrome as soon as Vue mounts. SSR hero + Vue first slide share the
+         * same WebP URL so the browser cache prevents a blank gap / duplicate download.
+         */
         html.app-ready #boot-chrome {
             display: none !important;
         }
 
         #boot-chrome .boot-header-spacer {
             height: 72px;
+            min-height: 72px;
             border-bottom: 1px solid #f3f4f6;
             background: #ffffff;
         }
@@ -78,6 +83,7 @@
         @media (min-width: 640px) {
             #boot-chrome .boot-header-spacer {
                 height: 88px;
+                min-height: 88px;
             }
             #boot-lcp-hero {
                 margin-bottom: 3rem;
@@ -85,8 +91,18 @@
         }
     </style>
 
-    <!-- CUSTOM STYLE -->
-    @vite('resources/css/app.css')
+    {{-- Production: non-blocking app.css (boot CSS above paints LCP shell). Local: Vite HMR. --}}
+    @if (app()->environment('local'))
+        @vite('resources/css/app.css')
+    @else
+        <link
+            rel="preload"
+            href="{{ Vite::asset('resources/css/app.css') }}"
+            as="style"
+            onload="this.onload=null;this.rel='stylesheet'"
+        >
+        <noscript><link rel="stylesheet" href="{{ Vite::asset('resources/css/app.css') }}"></noscript>
+    @endif
     <link rel="stylesheet" href="{{ asset('themes/default/css/custom.css') }}" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="{{ asset('themes/default/css/custom.css') }}"></noscript>
     <!-- PAGE TITLE & SEO META -->
@@ -268,29 +284,29 @@
                 flushInterval: {{ (int) config('analytics.tracker.flush_interval_ms', 3000) }},
                 sessionTimeoutMinutes: {{ (int) config('analytics.tracker.session_timeout_minutes', 30) }}
             };
+            (function deferAnalyticsTrackers(){
+                var load = function(){
+                    if (window.__ANALYTICS_TRACKERS_LOADING__) return;
+                    window.__ANALYTICS_TRACKERS_LOADING__ = true;
+                    var a = document.createElement('script');
+                    a.async = true;
+                    a.src = @json(asset(config('analytics.tracker.cdn_url', '/analytics/tracker.js')) . '?v=' . (@filemtime(public_path('analytics/tracker.js')) ?: time()));
+                    document.head.appendChild(a);
+                    @if (config('analytics_enterprise.enabled', true) && config('analytics_enterprise.features.heatmaps', true))
+                    var b = document.createElement('script');
+                    b.async = true;
+                    b.src = @json(asset('/analytics/intelligence-tracker.js'));
+                    document.head.appendChild(b);
+                    @endif
+                };
+                if ('requestIdleCallback' in window) requestIdleCallback(load, {timeout: 3500});
+                else window.addEventListener('load', function(){ setTimeout(load, 1); });
+                document.addEventListener('app-ready', load, {once:true});
+                setTimeout(load, 4500);
+            })();
         </script>
-        <script async src="{{ asset(config('analytics.tracker.cdn_url', '/analytics/tracker.js')) }}?v={{ @filemtime(public_path('analytics/tracker.js')) ?: time() }}"></script>
-        @if (config('analytics_enterprise.enabled', true) && config('analytics_enterprise.features.heatmaps', true))
-        <script async src="{{ asset('/analytics/intelligence-tracker.js') }}"></script>
-        @endif
     @endif
     @laravelPWA
-    <script>
-        if ('serviceWorker' in navigator) {
-            let refreshing = false;
-            let hasController = !!navigator.serviceWorker.controller;
-            navigator.serviceWorker.addEventListener('controllerchange', () => {
-                if (!hasController) {
-                    hasController = true;
-                    return;
-                }
-                if (!refreshing) {
-                    refreshing = true;
-                    window.location.reload();
-                }
-            });
-        }
-    </script>
 </head>
 
 <body>

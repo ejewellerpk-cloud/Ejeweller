@@ -4,6 +4,7 @@ namespace App\Services;
 
 
 use Exception;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use App\Http\Requests\PaginateRequest;
 use App\Http\Requests\SliderRequest;
@@ -68,6 +69,7 @@ class SliderService
             if ($request->image) {
                 $slider->addMediaFromRequest('image')->toMediaCollection('slider');
             }
+            $this->forgetHomeHeroCache();
             return $slider;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
@@ -86,6 +88,7 @@ class SliderService
                 $slider->clearMediaCollection('slider');
                 $slider->addMediaFromRequest('image')->toMediaCollection('slider');
             }
+            $this->forgetHomeHeroCache();
             return $slider;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
@@ -100,10 +103,16 @@ class SliderService
     {
         try {
             $slider->delete();
+            $this->forgetHomeHeroCache();
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
+    }
+
+    private function forgetHomeHeroCache(): void
+    {
+        Cache::forget('frontend_home_hero_sliders_v1');
     }
 
     /**

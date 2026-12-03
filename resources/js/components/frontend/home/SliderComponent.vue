@@ -1,9 +1,27 @@
 <template>
     <LoadingComponent v-if="showSkeleton" :props="loading" :is-full-screen="false" skeleton="hero" />
-    <section v-else-if="sliders.length > 0" class="hero-banner-section mb-10 sm:mb-12">
+    <section v-else-if="sliders.length > 0" class="hero-banner-section mb-10 sm:mb-12" ref="heroSection">
         <div class="container">
             <div class="hero-banner-shell overflow-hidden rounded-2xl border border-gray-100 bg-gray-50">
+                <!-- Static first slide paints immediately (matches SSR boot hero) before Swiper hydrates -->
+                <div v-if="!swiperReady" class="hero-banner-frame">
+                    <img
+                        class="hero-banner-image w-full h-full object-cover block"
+                        :src="heroSrc(sliders[0])"
+                        :srcset="heroSrcset(sliders[0])"
+                        :sizes="heroSizes"
+                        :alt="sliders[0].title || 'banner'"
+                        width="900"
+                        height="320"
+                        loading="eager"
+                        fetchpriority="high"
+                        decoding="sync"
+                        @load="onLcpImageReady"
+                        @error="onLcpImageReady"
+                    >
+                </div>
                 <Swiper
+                    v-else
                     dir="ltr"
                     v-bind="heroTouch"
                     :slides-per-view="1"
@@ -16,26 +34,29 @@
                     :autoplay="sliders.length > 1 ? { delay: 4000, disableOnInteraction: false } : false"
                     :modules="modules"
                     class="banner-swiper homepage-touch-swiper"
+                    @swiper="onSwiper"
                 >
                     <SwiperSlide v-for="(slider, index) in sliders" :key="slider.id">
                         <router-link v-if="slider.link" :to="slider.link" class="block w-full hero-banner-frame">
                             <img
                                 class="hero-banner-image w-full h-full object-cover block"
                                 :src="heroSrc(slider)"
-                                :srcset="heroSrcset(slider)"
-                                :sizes="heroSizes"
+                                :srcset="index === 0 ? heroSrcset(slider) : undefined"
+                                :sizes="index === 0 ? heroSizes : undefined"
                                 :alt="slider.title || 'banner'"
                                 v-bind="heroImageAttrs(index)"
+                                @load="index === 0 ? onLcpImageReady() : null"
                             >
                         </router-link>
                         <div v-else class="w-full hero-banner-frame">
                             <img
                                 class="hero-banner-image w-full h-full object-cover block"
                                 :src="heroSrc(slider)"
-                                :srcset="heroSrcset(slider)"
-                                :sizes="heroSizes"
+                                :srcset="index === 0 ? heroSrcset(slider) : undefined"
+                                :sizes="index === 0 ? heroSizes : undefined"
                                 :alt="slider.title || 'banner'"
                                 v-bind="heroImageAttrs(index)"
+                                @load="index === 0 ? onLcpImageReady() : null"
                             >
                         </div>
                     </SwiperSlide>
@@ -73,6 +94,8 @@ export default {
             loading: {
                 isActive: false
             },
+            swiperReady: false,
+            lcpSignaled: false,
             sliderProps: {
                 search: {
                     paginate: 0,
@@ -105,7 +128,37 @@ export default {
             this.loading.isActive = false;
         });
     },
+    mounted() {
+        // Upgrade to Swiper after first paint so LCP is the static (cacheable) hero.
+        const enable = () => {
+            if (this.sliders.length > 0) {
+                this.swiperReady = true;
+            }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => {
+                setTimeout(enable, 50);
+            });
+        } else {
+            setTimeout(enable, 80);
+        }
+        // Safety: never leave boot hero forever if image events are missed.
+        setTimeout(() => this.onLcpImageReady(), 2500);
+    },
+    beforeUnmount() {
+        this.onLcpImageReady();
+    },
     methods: {
+        onSwiper() {
+            this.onLcpImageReady();
+        },
+        onLcpImageReady() {
+            if (this.lcpSignaled) {
+                return;
+            }
+            this.lcpSignaled = true;
+            document.documentElement.classList.add('hero-lcp-ready');
+        },
         heroSrc(slider) {
             return slider?.mobile_image || slider?.image || '';
         },
@@ -127,11 +180,13 @@ export default {
                     height: 320,
                 };
             }
+            // Below-first slides: lazy + no srcset desktop bytes until needed
             return {
                 loading: 'lazy',
                 decoding: 'async',
                 width: 900,
                 height: 320,
+                fetchpriority: 'low',
             };
         },
     },
@@ -140,7 +195,6 @@ export default {
 
 <style scoped>
 .hero-banner-shell {
-    /* Match boot-lcp-hero aspect box so Vue swap does not shift layout */
     aspect-ratio: 1689 / 600;
     width: 100%;
     min-height: 0;
@@ -150,7 +204,7 @@ export default {
     aspect-ratio: 1689 / 600;
     width: 100%;
     overflow: hidden;
-    contain: layout;
+    contain: layout paint;
 }
 
 .hero-banner-image {
@@ -161,6 +215,7 @@ export default {
 
 .banner-swiper :deep(.swiper-pagination) {
     bottom: 1rem !important;
+    position: absolute;
 }
 
 @media (min-width: 640px) {
