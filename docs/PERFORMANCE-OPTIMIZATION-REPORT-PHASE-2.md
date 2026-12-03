@@ -80,18 +80,20 @@ Live slider WebPs are modest (~20–67 KB). The ~1775 KiB “image delivery” f
 
 ## 4. After measurements
 
-*Fill after server `git pull` + PSI/LH under comparable conditions.*
+See **`docs/PERFORMANCE-PHASE-2-VERIFICATION-REPORT.md`** (3 Dec 2026) for full checklist + lab numbers.
 
 | Page | Form | Perf | LCP | FCP | TBT | CLS | SI | Notes |
 |------|------|------|-----|-----|-----|-----|----|-------|
-| Home | Mobile PSI | _pending_ | | | | | | |
-| Home | Desktop PSI | _pending_ | | | | | | |
-| Listing | Mobile LH | _pending_ | | | | | | |
-| PDP | Mobile LH | _pending_ | | | | | | |
-| Cart | Mobile LH | _pending_ | | | | | | |
-| Checkout | Mobile LH | _pending_ | | | | | | |
+| Home | Mobile PSI | _pending (429)_ | | | | | | Re-run PSI UI when quota resets |
+| Home | Desktop PSI | _pending (429)_ | | | | | | |
+| Home | Mobile LH | **16** | **5.4–7.1 s** | 1.9 s | 1.3–2.7 s | **1.17–1.63** | 8.5–9.7 s | Two runs; targets not met |
+| Home | Desktop LH | **45** | **2.1 s** | 1.2 s | 530 ms | 0.251 | 3.2 s | |
+| Listing | Mobile LH | **27** | 8.7 s | 4.0 s | 1970 ms | 0.143 | 7.6 s | `/category/earrings` |
+| PDP | Mobile LH | **26** | 12.1 s | 7.0 s | 3350 ms | 0 | 12.2 s | |
+| Cart | Mobile LH | **60** | 4.7 s | 3.2 s | 520 ms | 0.001 | 5.6 s | Seeded cart |
+| Checkout | Mobile LH | **39** | 4.1 s | 3.0 s | 730 ms | 0.464 | 5.1 s | Seeded cart |
 
-**Expected (not claimed):** restoring SSR hero + dropping splash megabytes should cut LCP and CLS sharply vs 8.5 s / 1.665. Targets (LCP ≤ 2.5 s, CLS ≤ 0.1) require measured confirmation.
+**Claim status:** SSR hero + splash removal verified live. **LCP ≤ 2.5 s / CLS ≤ 0.1 on mobile home: not achieved.**
 
 ### Verification checklist after deploy
 1. View-source `/` contains `#boot-lcp-hero`, `preload as="image"`, and `__HOME_HERO_SLIDERS__`.
