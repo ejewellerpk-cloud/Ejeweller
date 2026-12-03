@@ -7,11 +7,29 @@
         <div class="col-12 pb-20 xl:pb-6">
         <div class="db-card mb-6">
             <div class="db-card-header flex-wrap gap-3">
-                <h3 class="db-card-title">{{ $t('menu.whatsapp_order') }}</h3>
-                <router-link :to="{ name: 'admin.whatsapp.orders.list' }" class="db-btn-outline py-1.5 text-sm">
-                    <i class="lab lab-line-bag"></i>
-                    <span>{{ $t('menu.whatsapp_orders') }}</span>
-                </router-link>
+                <div>
+                    <h3 class="db-card-title flex items-center gap-2">
+                        <i class="fa-brands fa-whatsapp text-[#25D366]"></i>
+                        {{ $t('menu.whatsapp_order') }}
+                    </h3>
+                    <p class="text-xs text-gray-500 mt-1">
+                        Create a delivery order from WhatsApp chat — customer, products, shipping, then place COD order.
+                    </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <router-link
+                        v-if="cameFromOnlineOrders"
+                        :to="{ name: 'admin.order.list' }"
+                        class="db-btn-outline py-1.5 text-sm"
+                    >
+                        <i class="lab lab-line-arrow-left"></i>
+                        <span>{{ $t('menu.online_orders') }}</span>
+                    </router-link>
+                    <router-link :to="{ name: 'admin.whatsapp.orders.list' }" class="db-btn-outline py-1.5 text-sm">
+                        <i class="lab lab-line-bag"></i>
+                        <span>{{ $t('menu.whatsapp_orders') }}</span>
+                    </router-link>
+                </div>
             </div>
         </div>
 
@@ -212,6 +230,24 @@
             {{ $t('button.order') }}
         </button>
     </div>
+
+    <div
+        v-if="lastCreatedOrderId"
+        class="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-emerald-200 bg-white p-4 shadow-xl"
+    >
+        <p class="text-sm font-semibold text-emerald-700 mb-2">WhatsApp order created</p>
+        <div class="flex flex-wrap gap-2">
+            <router-link
+                :to="{ name: 'admin.order.show', params: { id: lastCreatedOrderId } }"
+                class="db-btn py-1.5 text-sm text-white bg-primary"
+            >
+                View in Online Orders
+            </router-link>
+            <button type="button" class="db-btn-outline py-1.5 text-sm" @click="lastCreatedOrderId = null">
+                Dismiss
+            </button>
+        </div>
+    </div>
 </template>
 
 <script>
@@ -286,9 +322,13 @@ export default {
             discountTypeEnum: discountTypeEnum,
             discountType: discountTypeEnum.PERCENTAGE,
             discountErrorMessage: "",
+            lastCreatedOrderId: null,
         };
     },
     computed: {
+        cameFromOnlineOrders() {
+            return this.$route?.query?.from === 'online-orders';
+        },
         setting() {
             return this.$store.getters["frontendSetting/lists"];
         },
@@ -648,7 +688,9 @@ export default {
                     this.shippingForm.shipping_charge = "";
                 }).catch();
                 alertService.success(this.$t("message.whatsapp_order_created"));
-                this.$store.dispatch("whatsappOrder/show", orderResponse.data.data.id).then((res) => {
+                const createdId = orderResponse.data?.data?.id;
+                this.lastCreatedOrderId = createdId || null;
+                this.$store.dispatch("whatsappOrder/show", createdId).then((res) => {
                     this.order = res.data.data;
                     this.loading.isActive = false;
                     appService.modalShow("#posReceiptModal");

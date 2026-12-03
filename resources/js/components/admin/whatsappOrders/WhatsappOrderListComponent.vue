@@ -17,6 +17,14 @@
                             <ExcelComponent :method="xls" />
                         </div>
                     </div>
+                    <router-link
+                        v-if="permissionChecker('whatsapp-order')"
+                        :to="{ name: 'admin.whatsapp.order', query: { from: 'whatsapp-orders' } }"
+                        class="db-btn h-[37px] text-white bg-[#25D366] hover:bg-[#1ebe57] border-0 shadow-sm"
+                    >
+                        <i class="fa-brands fa-whatsapp text-base"></i>
+                        <span>{{ $t('button.add') }} {{ $t('menu.whatsapp_order') }}</span>
+                    </router-link>
                 </div>
             </div>
 
