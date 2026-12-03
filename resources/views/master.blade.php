@@ -160,15 +160,34 @@
         <script>
             window.FACEBOOK_PIXEL_ID = @json($fbPixelId);
             window.FACEBOOK_PIXEL_CURRENCY = @json($fbPixelCurrency);
-            !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-            n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
-            n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
-            t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script',
-            'https://connect.facebook.net/en_US/fbevents.js');
+            !function(f,b,e,v,n,t,s){
+                if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+                n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+                if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];
+                t=b.createElement(e);t.async=!0;t.src=v;
+                t.onload=function(){
+                    // Ensure a PageView after fbevents.js is actually ready (Meta Ads Data Advisor).
+                    if(!window.__FB_PIXEL_PV_SENT__ && typeof f.fbq==='function'){
+                        window.__FB_PIXEL_BOOT_EVENT_ID__ = window.__FB_PIXEL_BOOT_EVENT_ID__ || ('pv_boot_' + Date.now());
+                        f.fbq('track','PageView',{},{eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
+                        window.__FB_PIXEL_PV_SENT__ = true;
+                    }
+                };
+                s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)
+            }(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
             fbq('init', window.FACEBOOK_PIXEL_ID);
+            window.__FB_PIXEL_BOOTED__ = true;
+            // Queue PageView immediately (stub queue) so hard-refresh always has an event.
             window.__FB_PIXEL_BOOT_EVENT_ID__ = 'pv_boot_' + Date.now();
             fbq('track', 'PageView', {}, {eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
-            window.__FB_PIXEL_BOOTED__ = true;
+            window.__FB_PIXEL_PV_SENT__ = true;
+            // SPA fallback: if Vue afterEach is delayed, still fire once more for Helper.
+            setTimeout(function () {
+                if (window.__FB_PIXEL_SPA_READY__) return;
+                if (typeof fbq !== 'function') return;
+                var id = 'pv_fallback_' + Date.now();
+                fbq('track', 'PageView', {}, {eventID: id});
+            }, 2000);
         </script>
         <noscript>
             <img height="1" width="1" style="display:none"

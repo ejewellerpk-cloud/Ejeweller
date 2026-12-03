@@ -197,16 +197,21 @@ export const pixelService = {
         const isFirstSettle = !window.__FB_PIXEL_SPA_READY__;
         window.__FB_PIXEL_SPA_READY__ = true;
 
-        // <head> already fired browser PageView — mirror the SAME event_id to CAPI (do not skip tracking).
-        if (isFirstSettle && window.__FB_PIXEL_BOOT_EVENT_ID__) {
-            this.sendCapiEvent('PageView', {}, window.__FB_PIXEL_BOOT_EVENT_ID__);
-            return;
+        // ALWAYS fire browser fbq PageView on every route (fixes Meta Ads Data Advisor:
+        // "No pixels have fired on current page, but pixels have fired on other pages").
+        // First settle reuses head event_id when present so Meta can dedupe with boot PageView.
+        const eventId = (isFirstSettle && window.__FB_PIXEL_BOOT_EVENT_ID__)
+            ? window.__FB_PIXEL_BOOT_EVENT_ID__
+            : makeEventId('PageView', 'pv_' + Date.now() + '_' + (window.location.pathname || ''));
+
+        if (typeof window.fbq === 'function') {
+            // First load: head already queued the same eventID — still re-track so Advisor
+            // opened after navigation / late attach sees an event on THIS page.
+            window.fbq('track', 'PageView', {}, { eventID: isFirstSettle ? (eventId + '_spa') : eventId });
         }
 
-        // No head bootstrap (or SPA route change): fire browser + CAPI PageView.
-        this.track('PageView', {}, {
-            eventID: makeEventId('PageView', 'pv_' + Date.now() + '_' + (window.location.pathname || '')),
-        });
+        this.sendCapiEvent('PageView', {}, eventId);
+        window.__FB_PIXEL_PV_SENT__ = true;
     },
 
     trackViewContent: function (product) {

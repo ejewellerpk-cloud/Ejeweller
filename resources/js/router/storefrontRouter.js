@@ -53,7 +53,7 @@ export function createStorefrontRouter(store) {
         next();
     });
 
-    router.afterEach(() => {
+    router.afterEach((to, from) => {
         window.scrollTo(0, 0);
         const user = store.getters.authInfo;
         if (user?.email || user?.phone) {
@@ -66,7 +66,12 @@ export function createStorefrontRouter(store) {
                 user_id: user.id,
             });
         }
+        // Fire on every route, including first load and in-app navigations.
         pixelService.trackPageView();
+        if (from?.fullPath && from.fullPath !== to.fullPath) {
+            // Explicit SPA signal for debugging / Helper refreshes
+            window.__FB_PIXEL_LAST_ROUTE__ = to.fullPath;
+        }
     });
 
     return router;
