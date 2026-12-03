@@ -1273,6 +1273,197 @@ class MarketingCampaignService
         ];
     }
 
+    /**
+     * Pull Meta Ads Insights (campaign level, daily) into marketing_campaign_spends.
+     * Matches Hub campaigns by external_campaign_id. Upserts by (campaign, spend_date, meta-sync note).
+     *
+     * @return array{ok:bool,message:string,updated?:int,skipped?:int,errors?:list<string>}
+     */
+    public function syncMetaInsightsSpends(?string $from = null, ?string $to = null): array
+    {
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return [
+                'ok' => false,
+                'message' => 'Set Meta Ad Account ID and Marketing API token in Facebook CAPI settings.',
+            ];
+        }
+
+        $from = $from ?: now()->subDays(29)->toDateString();
+        $to = $to ?: now()->toDateString();
+
+        $hubCampaigns = MarketingCampaign::query()
+            ->whereNotNull('external_campaign_id')
+            ->where('external_campaign_id', '!=', '')
+            ->get(['id', 'external_campaign_id', 'name', 'currency', 'channel', 'utm_campaign']);
+
+        if ($hubCampaigns->isEmpty()) {
+            return [
+                'ok' => false,
+                'message' => 'No Hub campaigns linked to Meta (missing external_campaign_id). Push a campaign first.',
+            ];
+        }
+
+        $byExternal = $hubCampaigns->keyBy(fn (MarketingCampaign $c) => (string) $c->external_campaign_id);
+        $ids = $byExternal->keys()->all();
+
+        $response = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$accountId}/insights", [
+            'access_token' => $token,
+            'level' => 'campaign',
+            'fields' => 'campaign_id,campaign_name,spend,impressions,clicks,date_start',
+            'time_increment' => 1,
+            'time_range' => json_encode(['since' => $from, 'until' => $to]),
+            'filtering' => json_encode([[
+                'field' => 'campaign.id',
+                'operator' => 'IN',
+                'value' => $ids,
+            ]]),
+            'limit' => 500,
+        ]);
+
+        if (!$response->successful()) {
+            // Fallback without filtering (some accounts reject campaign.id filter).
+            $response = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$accountId}/insights", [
+                'access_token' => $token,
+                'level' => 'campaign',
+                'fields' => 'campaign_id,campaign_name,spend,impressions,clicks,date_start',
+                'time_increment' => 1,
+                'time_range' => json_encode(['since' => $from, 'until' => $to]),
+                'limit' => 500,
+            ]);
+        }
+
+        if (!$response->successful()) {
+            return [
+                'ok' => false,
+                'message' => 'Meta Insights failed: ' . $this->formatMetaError($response),
+            ];
+        }
+
+        $rows = $response->json('data') ?? [];
+        $updated = 0;
+        $skipped = 0;
+        $errors = [];
+        $noteTag = 'meta-insights-sync';
+
+        foreach ($rows as $row) {
+            $campaignId = (string) ($row['campaign_id'] ?? '');
+            $hub = $byExternal->get($campaignId);
+            if (!$hub) {
+                $skipped++;
+                continue;
+            }
+
+            $date = (string) ($row['date_start'] ?? '');
+            if ($date === '') {
+                $skipped++;
+                continue;
+            }
+
+            $spend = round((float) ($row['spend'] ?? 0), 2);
+            $impressions = isset($row['impressions']) ? (int) $row['impressions'] : null;
+            $clicks = isset($row['clicks']) ? (int) $row['clicks'] : null;
+            $currency = $hub->currency ?: $this->defaultCurrency();
+
+            try {
+                $existing = MarketingCampaignSpend::query()
+                    ->where('marketing_campaign_id', $hub->id)
+                    ->whereDate('spend_date', $date)
+                    ->where('notes', $noteTag)
+                    ->first();
+
+                if ($existing) {
+                    $existing->update([
+                        'spend' => $spend,
+                        'currency' => $currency,
+                        'impressions' => $impressions,
+                        'clicks' => $clicks,
+                    ]);
+                } else {
+                    $created = $hub->spends()->create([
+                        'spend_date' => $date,
+                        'spend' => $spend,
+                        'currency' => $currency,
+                        'impressions' => $impressions,
+                        'clicks' => $clicks,
+                        'notes' => $noteTag,
+                    ]);
+                    $this->mirrorSpendToAnalytics($hub, $created);
+                }
+                $updated++;
+            } catch (\Throwable $e) {
+                $errors[] = ($hub->name ?: $campaignId) . ': ' . $e->getMessage();
+            }
+        }
+
+        return [
+            'ok' => true,
+            'message' => "Synced {$updated} Meta Insights day(s) ({$from} → {$to})."
+                . ($skipped ? " Skipped {$skipped} unmatched row(s)." : ''),
+            'updated' => $updated,
+            'skipped' => $skipped,
+            'errors' => $errors,
+            'from' => $from,
+            'to' => $to,
+        ];
+    }
+
+    /**
+     * Create a Meta Lookalike Audience from a freshly synced (or provided) Custom Audience.
+     *
+     * @return array{ok:bool,message:string,lookalike_id?:string,source_audience_id?:string}
+     */
+    public function createLookalikeAudience(string $segment = 'all', float $ratio = 0.01, string $country = 'PK'): array
+    {
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return [
+                'ok' => false,
+                'message' => 'Set Meta Ad Account ID and Marketing API token in Facebook CAPI settings.',
+            ];
+        }
+
+        $ratio = max(0.01, min(0.20, $ratio));
+        $country = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $country) ?: 'PK', 0, 2));
+
+        $sync = $this->syncAudienceToMeta($segment);
+        if (empty($sync['synced']) || empty($sync['audience_id'])) {
+            return [
+                'ok' => false,
+                'message' => $sync['message'] ?? 'Could not create source Custom Audience for lookalike.',
+                'source_audience_id' => $sync['audience_id'] ?? null,
+            ];
+        }
+
+        $sourceId = (string) $sync['audience_id'];
+        $create = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/customaudiences", [
+            'access_token' => $token,
+            'name' => 'Shopperzz LAL ' . $segment . ' ' . (int) round($ratio * 100) . '% ' . now()->format('Y-m-d'),
+            'subtype' => 'LOOKALIKE',
+            'origin_audience_id' => $sourceId,
+            'lookalike_spec' => json_encode([
+                'type' => 'similarity',
+                'country' => $country,
+                'ratio' => $ratio,
+            ]),
+        ]);
+
+        if (!$create->successful()) {
+            return [
+                'ok' => false,
+                'source_audience_id' => $sourceId,
+                'message' => 'Lookalike create failed: ' . $this->formatMetaError($create),
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'source_audience_id' => $sourceId,
+            'lookalike_id' => (string) ($create->json('id') ?? ''),
+            'message' => 'Lookalike audience created on Meta (' . (int) round($ratio * 100) . '% / ' . $country . ').',
+        ];
+    }
+
     public function testMetaConnection(): array
     {
         [$token, $accountId] = $this->metaCredentials();

@@ -378,6 +378,43 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
+    public function syncMetaSpend(Request $request)
+    {
+        try {
+            $result = $this->campaigns->syncMetaInsightsSpends(
+                $request->input('from'),
+                $request->input('to')
+            );
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function createLookalike(Request $request)
+    {
+        try {
+            $result = $this->campaigns->createLookalikeAudience(
+                (string) $request->input('segment', 'all'),
+                (float) $request->input('ratio', 0.01),
+                (string) $request->input('country', 'PK')
+            );
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
     public function metaStatus()
     {
         try {

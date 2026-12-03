@@ -102,6 +102,12 @@
                                 <span>New campaign</span>
                             </button>
                         </template>
+                        <template v-else-if="activeTab === 'performance'">
+                            <button type="button" class="ch-btn ch-btn--meta" @click="syncMetaSpend">
+                                <i class="fa-brands fa-meta"></i>
+                                <span>Sync Meta spend</span>
+                            </button>
+                        </template>
                     </template>
                 </div>
             </header>
@@ -1065,7 +1071,7 @@
                                 <tbody v-else>
                                     <tr>
                                         <td colspan="7" class="ch-empty-cell">
-                                            Add spend and run ads with campaign UTM links to see ROAS.
+                                            Sync Meta spend or add manual spend, and run ads with campaign UTM links to see ROAS.
                                         </td>
                                     </tr>
                                 </tbody>
@@ -1439,6 +1445,7 @@
                         </div>
                         <button type="button" class="ch-btn ch-btn--primary" @click="exportAudience">Download CSV</button>
                         <button type="button" class="ch-btn ch-btn--dark" @click="syncAudience">Sync to Meta</button>
+                        <button type="button" class="ch-btn ch-btn--meta" @click="createLookalike">Create lookalike</button>
                     </div>
                 </div>
 
@@ -1448,6 +1455,7 @@
                 </div>
                 <p class="ch-panel__hint mt-3">
                     {{ audience.note || 'CSV works without Marketing API. Sync needs Meta token + ad account.' }}
+                    Lookalike creates a 1% PK similarity audience from a fresh Custom Audience sync (live Meta API).
                 </p>
             </section>
 
@@ -2605,6 +2613,26 @@ export default {
                 this.loading.isActive = false;
             }
         },
+        async syncMetaSpend() {
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post('admin/campaigns/sync-meta-spend', {
+                    from: this.from,
+                    to: this.to,
+                });
+                const d = res.data?.data || {};
+                if (res.data?.status || d.ok) {
+                    alertService.success(d.message || res.data?.message || 'Meta spend synced');
+                    await this.loadPerformance();
+                } else {
+                    alertService.error(d.message || res.data?.message || 'Sync failed');
+                }
+            } catch (e) {
+                alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
         async loadFunnel() {
             this.loading.isActive = true;
             try {
@@ -3191,6 +3219,32 @@ export default {
                 else alertService.error(d.message || 'Sync failed');
             } catch (e) {
                 alertService.error(e.response?.data?.message || e.message);
+            }
+        },
+        async createLookalike() {
+            const ok = await this.showConfirm(
+                `Create a 1% Pakistan lookalike from segment “${this.audienceSegment}”?\nThis first syncs a Custom Audience, then calls Meta Lookalike API.`,
+                'Create lookalike',
+                { variant: 'meta', confirmLabel: 'Create on Meta' }
+            );
+            if (!ok) return;
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post('admin/campaigns/audiences/lookalike', {
+                    segment: this.audienceSegment,
+                    ratio: 0.01,
+                    country: 'PK',
+                });
+                const d = res.data?.data || {};
+                if (res.data?.status || d.ok) {
+                    alertService.success(d.message || 'Lookalike created');
+                } else {
+                    alertService.error(d.message || res.data?.message || 'Lookalike failed');
+                }
+            } catch (e) {
+                alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
             }
         },
         async pushToMeta(c) {

@@ -962,6 +962,8 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::get('/audiences', [MarketingCampaignController::class, 'audiences']);
         Route::get('/audiences/export', [MarketingCampaignController::class, 'exportAudienceCsv']);
         Route::post('/audiences/sync', [MarketingCampaignController::class, 'syncAudience']);
+        Route::post('/audiences/lookalike', [MarketingCampaignController::class, 'createLookalike']);
+        Route::post('/sync-meta-spend', [MarketingCampaignController::class, 'syncMetaSpend']);
         Route::get('/meta/status', [MarketingCampaignController::class, 'metaStatus']);
         Route::get('/meta/campaigns', [MarketingCampaignController::class, 'metaCampaigns']);
         Route::get('/meta/pages', [MarketingCampaignController::class, 'metaPages']);
