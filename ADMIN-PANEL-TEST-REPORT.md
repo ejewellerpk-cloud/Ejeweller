@@ -16,3 +16,14 @@
 | Intelligence sidebar after migrate | Needs server migrate + re-login | **Pending deploy** |
 
 Honest rule: Meta Graph operations are only verified when run against a live ad account.
+
+## Wave B (2026-12-03)
+
+| Test | Method | Result |
+|------|--------|--------|
+| Sales overview profit fields | Source + UI wired | Pass (runtime after deploy) |
+| Stock adjust API + modal | Source review | Pass |
+| Intelligence Vuex registered | `store/index.js` | Pass |
+| RFM/attribution/alerts tabs | Source review | Pass — live data depends on analytics tables |
+| Frontend build | `npm run build` | Pass |
+| PHPUnit for Wave B | Not added | Not executed |
