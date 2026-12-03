@@ -100,6 +100,19 @@ class PaymentService
                     } catch (\Exception $e) {
                         Log::error('Payment notification dispatch error: ' . $e->getMessage());
                     }
+
+                    // Authoritative website Purchase only after first successful online payment.
+                    try {
+                        $paidOrder = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
+                        if ($paidOrder) {
+                            app(FbCapiService::class)->sendPurchaseEvent($paidOrder, [
+                                'fbp' => $paidOrder->meta_fbp,
+                                'fbc' => $paidOrder->meta_fbc,
+                            ], 'website');
+                        }
+                    } catch (\Exception $e) {
+                        Log::error('FB CAPI paid Purchase Error: ' . $e->getMessage());
+                    }
                 })->afterResponse();
             }
 

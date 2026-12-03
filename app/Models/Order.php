@@ -31,6 +31,8 @@ class Order extends Model
         'pos_payment_note',
         'pos_received_amount',
         'note',
+        'meta_fbp',
+        'meta_fbc',
         'postex_tracking_number',
         'postex_status',
         'postex_booked_at',

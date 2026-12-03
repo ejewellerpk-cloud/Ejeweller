@@ -165,29 +165,15 @@
                 n.callMethod.apply(n,arguments):n.queue.push(arguments)};
                 if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];
                 t=b.createElement(e);t.async=!0;t.src=v;
-                t.onload=function(){
-                    // Ensure a PageView after fbevents.js is actually ready (Meta Ads Data Advisor).
-                    if(!window.__FB_PIXEL_PV_SENT__ && typeof f.fbq==='function'){
-                        window.__FB_PIXEL_BOOT_EVENT_ID__ = window.__FB_PIXEL_BOOT_EVENT_ID__ || ('pv_boot_' + Date.now());
-                        f.fbq('track','PageView',{},{eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
-                        window.__FB_PIXEL_PV_SENT__ = true;
-                    }
-                };
                 s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)
             }(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
             fbq('init', window.FACEBOOK_PIXEL_ID);
             window.__FB_PIXEL_BOOTED__ = true;
-            // Queue PageView immediately (stub queue) so hard-refresh always has an event.
-            window.__FB_PIXEL_BOOT_EVENT_ID__ = 'pv_boot_' + Date.now();
+            // ONE initial PageView id shared with SPA CAPI mirror (pixelService.trackPageView).
+            window.__FB_PIXEL_BOOT_EVENT_ID__ = 'pv_boot_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
             fbq('track', 'PageView', {}, {eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
             window.__FB_PIXEL_PV_SENT__ = true;
-            // SPA fallback: if Vue afterEach is delayed, still fire once more for Helper.
-            setTimeout(function () {
-                if (window.__FB_PIXEL_SPA_READY__) return;
-                if (typeof fbq !== 'function') return;
-                var id = 'pv_fallback_' + Date.now();
-                fbq('track', 'PageView', {}, {eventID: id});
-            }, 2000);
+            // If Vue never boots, still keep this single head PageView (no second fallback ID).
         </script>
         <noscript>
             <img height="1" width="1" style="display:none"

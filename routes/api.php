@@ -1052,7 +1052,7 @@ Route::prefix('frontend')->name('frontend.')->middleware(['installed', 'apiKey',
         Route::get('/', [FrontendSettingController::class, 'index']);
     });
 
-    Route::post('/capi/event', [FbCapiController::class, 'track']);
+    Route::post('/capi/event', [FbCapiController::class, 'track'])->middleware('throttle:60,1');
 
     Route::prefix('cart-track')->name('cart-track.')->group(function () {
         Route::post('/add', [\App\Http\Controllers\Frontend\CartTrackerController::class, 'add']);

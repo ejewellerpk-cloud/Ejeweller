@@ -197,20 +197,16 @@ export const pixelService = {
         const isFirstSettle = !window.__FB_PIXEL_SPA_READY__;
         window.__FB_PIXEL_SPA_READY__ = true;
 
-        // ALWAYS fire browser fbq PageView on every route (fixes Meta Ads Data Advisor:
-        // "No pixels have fired on current page, but pixels have fired on other pages").
-        // First settle reuses head event_id when present so Meta can dedupe with boot PageView.
-        const eventId = (isFirstSettle && window.__FB_PIXEL_BOOT_EVENT_ID__)
-            ? window.__FB_PIXEL_BOOT_EVENT_ID__
-            : makeEventId('PageView', 'pv_' + Date.now() + '_' + (window.location.pathname || ''));
-
-        if (typeof window.fbq === 'function') {
-            // First load: head already queued the same eventID — still re-track so Advisor
-            // opened after navigation / late attach sees an event on THIS page.
-            window.fbq('track', 'PageView', {}, { eventID: isFirstSettle ? (eventId + '_spa') : eventId });
+        // First SPA settle: mirror the SAME head event_id to CAPI only (browser already fired).
+        if (isFirstSettle && window.__FB_PIXEL_BOOT_EVENT_ID__) {
+            this.sendCapiEvent('PageView', {}, window.__FB_PIXEL_BOOT_EVENT_ID__);
+            window.__FB_PIXEL_PV_SENT__ = true;
+            return;
         }
 
-        this.sendCapiEvent('PageView', {}, eventId);
+        // Genuine SPA navigations: browser + CAPI with matching unique event_id.
+        const eventId = makeEventId('PageView', 'pv_' + Date.now() + '_' + (window.location.pathname || ''));
+        this.track('PageView', {}, { eventID: eventId });
         window.__FB_PIXEL_PV_SENT__ = true;
     },
 
@@ -218,6 +214,8 @@ export const pixelService = {
         if (!product) return;
         const id = product.id ?? product.product_id;
         if (id == null) return;
+        // Unique per product-page lifecycle (shared browser + CAPI).
+        const eventId = makeEventId('ViewContent', 'vc_' + id + '_' + Date.now());
         this.track('ViewContent', {
             content_name: product.name,
             content_category: product.category_slug || product.category_name || 'Products',
@@ -225,7 +223,7 @@ export const pixelService = {
             content_type: 'product',
             value: parseMoney(product.price ?? product.flat_price ?? product.totalPrice),
             currency: currencyCode(),
-        }, { eventID: makeEventId('ViewContent', 'vc_' + id) });
+        }, { eventID: eventId });
     },
 
     trackAddToCart: function (product, quantity = 1) {
@@ -246,6 +244,19 @@ export const pixelService = {
     trackInitiateCheckout: function (cartItems, totalValue) {
         if (!cartItems || cartItems.length === 0) return;
         const ids = toContentIds(cartItems);
+        const fingerprint = ids.slice().sort().join('-') + '_' + String(parseMoney(totalValue));
+        try {
+            const key = 'meta_ic_' + fingerprint;
+            const last = sessionStorage.getItem(key);
+            const now = Date.now();
+            // Suppress remount duplicates within 60s for the same cart fingerprint.
+            if (last && now - Number(last) < 60000) {
+                return;
+            }
+            sessionStorage.setItem(key, String(now));
+        } catch (e) { /* ignore */ }
+
+        const eventId = makeEventId('InitiateCheckout', 'ic_' + fingerprint + '_' + Date.now());
         this.track('InitiateCheckout', {
             content_ids: ids,
             content_type: 'product',
@@ -256,7 +267,7 @@ export const pixelService = {
                 id: String(item.product_id || item.id),
                 quantity: Number(item.quantity) || 1,
             })),
-        }, { eventID: makeEventId('InitiateCheckout', 'ic_' + Date.now()) });
+        }, { eventID: eventId });
     },
 
     trackPurchase: function (order) {
@@ -271,11 +282,22 @@ export const pixelService = {
 
         const ids = toContentIds(lineItems);
         const serial = order.order_serial_no || order.id_serial || order.id;
+        if (!serial) return;
+
+        const eventId = 'purchase_' + serial;
+        // Success-page refresh / COD+success double call: one browser Purchase per order per tab.
+        try {
+            const key = 'meta_purchase_fired_' + eventId;
+            if (sessionStorage.getItem(key)) {
+                return;
+            }
+            sessionStorage.setItem(key, '1');
+        } catch (e) { /* ignore */ }
+
         const value = parseMoney(
             order.total ?? order.total_amount_price ?? order.total_currency_price
         );
 
-        // Prefer shipping / user contact for advanced matching on purchase.
         const buyer = order.user || {};
         if (buyer.email || buyer.phone) {
             const parts = String(buyer.name || '').trim().split(/\s+/);
@@ -288,6 +310,7 @@ export const pixelService = {
             });
         }
 
+        // Browser Pixel Purchase. Server CAPI Purchase is authoritative (outbox); public CAPI ignores Purchase mirrors.
         this.track('Purchase', {
             content_ids: ids,
             content_type: 'product',
@@ -301,6 +324,6 @@ export const pixelService = {
                 quantity: Number(item.quantity || item.order_quantity) || 1,
                 item_price: parseMoney(item.price || item.total),
             })),
-        }, { eventID: 'purchase_' + serial });
+        }, { eventID: eventId });
     },
 };

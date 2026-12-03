@@ -5,6 +5,12 @@
             <h3 class="db-card-title">Facebook Pixel & CAPI Settings</h3>
         </div>
         <div class="db-card-body">
+            <p class="text-sm text-slate-600 mb-4">
+                Use <strong>one</strong> Pixel ID here for storefront tracking.
+                Avoid pasting a second Meta Pixel snippet into Analytics HEAD/BODY/FOOTER
+                or Events Manager / Ads Data Advisor may show duplicates or “no events”.
+                Purchase is sent by the server (CAPI outbox); enable CAPI Status + token for reliable conversions.
+            </p>
             <form @submit.prevent="save">
                 <div class="row">
                     <div class="form-col-12 sm:form-col-6">

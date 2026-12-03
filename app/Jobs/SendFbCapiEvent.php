@@ -2,46 +2,44 @@
 
 namespace App\Jobs;
 
+use App\Models\MetaCapiEvent;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Http;
-
 use Illuminate\Support\Facades\Log;
 
 class SendFbCapiEvent implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    protected $eventName;
-    protected $eventData;
-    protected $userData;
-    protected $customData;
+    /** @var int */
+    public $tries = 5;
 
-    /**
-     * Create a new job instance.
-     *
-     * @return void
-     */
-    public function __construct($eventName, $eventData, $userData, $customData)
+    /** @var array<int, int> */
+    public $backoff = [30, 60, 120, 300];
+
+    protected string $eventName;
+    protected array $eventData;
+    protected array $userData;
+    protected $customData;
+    protected ?int $outboxId;
+
+    public function __construct($eventName, $eventData, $userData, $customData, $outboxId = null)
     {
-        $this->eventName = $eventName;
-        $this->eventData = $eventData;
-        $this->userData = $userData;
+        $this->eventName = (string) $eventName;
+        $this->eventData = is_array($eventData) ? $eventData : [];
+        $this->userData = is_array($userData) ? $userData : [];
         $this->customData = $customData;
+        $this->outboxId = $outboxId !== null ? (int) $outboxId : null;
     }
 
-    /**
-     * Execute the job.
-     *
-     * @return void
-     */
-    public function handle()
+    public function handle(): void
     {
         $settings = \Dipokhalder\Settings\Facades\Settings::group('site')->all();
-        
+
         $pixelId = $settings['site_facebook_pixel_id'] ?? null;
         $token = $settings['site_facebook_capi_token'] ?? null;
         $status = $settings['site_facebook_capi_status'] ?? \App\Enums\Activity::DISABLE;
@@ -50,9 +48,36 @@ class SendFbCapiEvent implements ShouldQueue
             return;
         }
 
-        // Drop empty user_data keys so Meta does not reject the payload.
+        $outbox = null;
+        if ($this->outboxId) {
+            $outbox = MetaCapiEvent::query()->find($this->outboxId);
+            if ($outbox && $outbox->isDelivered()) {
+                return;
+            }
+            if ($outbox) {
+                $outbox->status = MetaCapiEvent::STATUS_PROCESSING;
+                $outbox->attempts = (int) $outbox->attempts + 1;
+                $outbox->save();
+
+                // Prefer stored payload for Purchase retries (stable event_id).
+                $payloadStored = $outbox->payload ?: [];
+                if (!empty($payloadStored['event_name'])) {
+                    $this->eventName = $payloadStored['event_name'];
+                }
+                if (!empty($payloadStored['event_data']) && is_array($payloadStored['event_data'])) {
+                    $this->eventData = $payloadStored['event_data'];
+                }
+                if (!empty($payloadStored['user_data']) && is_array($payloadStored['user_data'])) {
+                    $this->userData = $payloadStored['user_data'];
+                }
+                if (array_key_exists('custom_data', $payloadStored)) {
+                    $this->customData = $payloadStored['custom_data'];
+                }
+            }
+        }
+
         $userData = array_filter(
-            is_array($this->userData) ? $this->userData : [],
+            $this->userData,
             static fn ($v) => $v !== null && $v !== ''
         );
 
@@ -66,14 +91,14 @@ class SendFbCapiEvent implements ShouldQueue
                     'action_source' => $actionSource,
                     'user_data' => $userData,
                     'custom_data' => $this->customData ?: new \stdClass(),
-                ]
-            ]
+                ],
+            ],
         ];
 
-        if (isset($this->eventData['event_id'])) {
+        if (!empty($this->eventData['event_id'])) {
             $payload['data'][0]['event_id'] = $this->eventData['event_id'];
         }
-        if (isset($this->eventData['event_source_url'])) {
+        if (!empty($this->eventData['event_source_url'])) {
             $payload['data'][0]['event_source_url'] = $this->eventData['event_source_url'];
         }
 
@@ -83,20 +108,73 @@ class SendFbCapiEvent implements ShouldQueue
         }
 
         try {
-            $response = Http::asJson()->post(
-                "https://graph.facebook.com/v19.0/{$pixelId}/events?access_token={$token}",
-                $payload
-            );
+            $response = Http::asJson()
+                ->timeout(12)
+                ->connectTimeout(5)
+                ->post("https://graph.facebook.com/v19.0/{$pixelId}/events?access_token={$token}", $payload);
 
-            if (!$response->successful()) {
-                Log::error('FB CAPI Error', [
-                    'event' => $this->eventName,
-                    'event_id' => $this->eventData['event_id'] ?? null,
-                    'response' => $response->json(),
-                ]);
+            $statusCode = $response->status();
+            $body = $response->json();
+
+            if ($response->successful()) {
+                if ($outbox) {
+                    $outbox->status = MetaCapiEvent::STATUS_DELIVERED;
+                    $outbox->delivered_at = now();
+                    $outbox->last_error = null;
+                    $outbox->save();
+                }
+                return;
             }
-        } catch (\Exception $e) {
-            Log::error('FB CAPI Exception', ['message' => $e->getMessage()]);
+
+            $safeError = [
+                'event' => $this->eventName,
+                'event_id' => $this->eventData['event_id'] ?? null,
+                'http_status' => $statusCode,
+                'error_message' => is_array($body) ? ($body['error']['message'] ?? null) : null,
+                'error_code' => is_array($body) ? ($body['error']['code'] ?? null) : null,
+            ];
+            Log::error('FB CAPI Error', $safeError);
+
+            $permanent = in_array($statusCode, [400, 401, 403], true);
+            if ($outbox) {
+                $outbox->last_error = substr(($safeError['error_message'] ?: 'HTTP ' . $statusCode), 0, 500);
+                $outbox->status = $permanent
+                    ? MetaCapiEvent::STATUS_FAILED
+                    : MetaCapiEvent::STATUS_PENDING;
+                $outbox->save();
+            }
+
+            if ($permanent) {
+                return;
+            }
+
+            // Retryable: 429 / 5xx / other
+            $this->release($this->backoff[$this->attempts() - 1] ?? 300);
+        } catch (\Throwable $e) {
+            Log::error('FB CAPI Exception', [
+                'event' => $this->eventName,
+                'event_id' => $this->eventData['event_id'] ?? null,
+                'message' => $e->getMessage(),
+            ]);
+            if ($outbox) {
+                $outbox->last_error = substr($e->getMessage(), 0, 500);
+                $outbox->status = MetaCapiEvent::STATUS_PENDING;
+                $outbox->save();
+            }
+            throw $e;
+        }
+    }
+
+    public function failed(?\Throwable $exception): void
+    {
+        if (!$this->outboxId) {
+            return;
+        }
+        $outbox = MetaCapiEvent::query()->find($this->outboxId);
+        if ($outbox && !$outbox->isDelivered()) {
+            $outbox->status = MetaCapiEvent::STATUS_FAILED;
+            $outbox->last_error = substr($exception?->getMessage() ?: 'job failed', 0, 500);
+            $outbox->save();
         }
     }
 }

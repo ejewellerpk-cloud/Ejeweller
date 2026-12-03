@@ -669,19 +669,40 @@ class OrderService
     public function changePaymentStatus(Order $order, PaymentStatusRequest $request, $auth = false): Order|array
     {
         try {
+            $wasPaid = (int) $order->payment_status === PaymentStatus::PAID;
+            $nextPaid = (int) $request->payment_status === PaymentStatus::PAID;
+
             if ($auth) {
                 if ($order->user_id == Auth::user()->id) {
                     $order->payment_status = $request->payment_status;
                     $order->save();
-                    return $order;
                 } else {
                     return [];
                 }
             } else {
                 $order->payment_status = $request->payment_status;
                 $order->save();
-                return $order;
             }
+
+            // Admin/manual mark-paid → fire Purchase once (outbox idempotent).
+            if (!$wasPaid && $nextPaid && !$auth) {
+                $orderId = (int) $order->id;
+                dispatch(function () use ($orderId) {
+                    try {
+                        $paidOrder = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
+                        if ($paidOrder) {
+                            app(FbCapiService::class)->sendPurchaseEvent($paidOrder, [
+                                'fbp' => $paidOrder->meta_fbp,
+                                'fbc' => $paidOrder->meta_fbc,
+                            ], 'website');
+                        }
+                    } catch (\Exception $e) {
+                        Log::error('FB CAPI admin-paid Purchase Error: ' . $e->getMessage());
+                    }
+                })->afterResponse();
+            }
+
+            return $order;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);

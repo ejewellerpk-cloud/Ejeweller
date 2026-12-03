@@ -396,24 +396,37 @@ class FrontendOrderService
             });
 
             // Never block the checkout HTTP response on SMTP / SMS / FCM / Facebook CAPI.
-            // QUEUE_CONNECTION=sync would otherwise run all of these inline before the user sees success.
             $orderId = (int) $this->order->id;
             $clickIds = [
                 'fbp' => $request->cookie('_fbp') ?: $request->input('fbp'),
                 'fbc' => $request->cookie('_fbc') ?: $request->input('fbc'),
             ];
-            dispatch(function () use ($orderId, $clickIds) {
-                try {
-                    $order = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
-                    if ($order) {
-                        app(\App\Services\FbCapiService::class)->sendPurchaseEvent($order, $clickIds);
-                    }
-                } catch (\Exception $e) {
-                    Log::error('FB CAPI Dispatch Error: ' . $e->getMessage());
-                }
-            })->afterResponse();
 
+            // Persist click ids for later Purchase (online payment) without relying on cookies after redirect.
+            try {
+                $this->order->forceFill([
+                    'meta_fbp' => $clickIds['fbp'] ?: null,
+                    'meta_fbc' => $clickIds['fbc'] ?: null,
+                ])->save();
+            } catch (\Exception $e) {
+                Log::info('FB CAPI click-id persist skipped: ' . $e->getMessage());
+            }
+
+            // Purchase CAPI:
+            // - COD: fire at order create (business conversion = order placed)
+            // - Online/Swich unpaid: wait until PaymentService marks PAID (do NOT fire here)
             if ($isCod) {
+                dispatch(function () use ($orderId, $clickIds) {
+                    try {
+                        $order = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
+                        if ($order) {
+                            app(\App\Services\FbCapiService::class)->sendPurchaseEvent($order, $clickIds, 'website');
+                        }
+                    } catch (\Exception $e) {
+                        Log::error('FB CAPI Dispatch Error: ' . $e->getMessage());
+                    }
+                })->afterResponse();
+
                 $this->dispatchOrderNotificationsAfterResponse($orderId, OrderStatus::PENDING, true);
                 $this->order->is_cod = true;
                 app(ProductSectionService::class)->clearHomeSectionsCache();
