@@ -5,13 +5,18 @@ namespace App\Services;
 use Exception;
 use App\Models\Stock;
 use App\Models\StockTax;
+use App\Models\Product;
+use App\Models\ProductVariation;
+use App\Models\StockAdjustment;
 use App\Enums\Status;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Pagination\Paginator;
 use App\Http\Requests\PaginateRequest;
+use App\Http\Requests\StockAdjustRequest;
 use App\Libraries\QueryExceptionLibrary;
 use Illuminate\Pagination\LengthAwarePaginator;
 
@@ -53,13 +58,15 @@ class StockService
             if (!blank($stocks)) {
                 $stocks->groupBy('product_id')?->map(function ($product) {
                     $product->groupBy('item_id')?->map(function ($item) {
+                        $first = $item->first();
                         $this->items[] = [
-                            'product_id'         => $item->first()['product_id'],
-                            'product_name'       => $item->first()['product']['name'],
-                            'variation_names'    => $item->first()['variation_names'],
-                            'status'             => $item->first()['product']['status'],
+                            'product_id'         => $first['product_id'],
+                            'item_id'            => $first['item_id'],
+                            'item_type'          => $first['item_type'],
+                            'product_name'       => $first['product']['name'] ?? '',
+                            'variation_names'    => $first['variation_names'],
+                            'status'             => $first['product']['status'] ?? null,
                             'stock'              => $item->sum('quantity'),
-
                         ];
                     });
                 });
@@ -72,6 +79,87 @@ class StockService
             }
 
             return $this->items;
+        } catch (Exception $exception) {
+            Log::info($exception->getMessage());
+            throw new Exception(QueryExceptionLibrary::message($exception), 422);
+        }
+    }
+
+    /**
+     * Manual ledger adjustment (signed quantity). Positive adds stock; negative removes.
+     *
+     * @throws Exception
+     */
+    public function adjust(StockAdjustRequest $request): array
+    {
+        try {
+            return DB::transaction(function () use ($request) {
+                $productId = (int) $request->input('product_id');
+                $product = Product::query()->findOrFail($productId);
+
+                $itemTypeIn = $request->input('item_type', 'product');
+                $itemId = (int) ($request->input('item_id') ?: $productId);
+                $isVariation = $itemTypeIn === 'variation'
+                    || $itemTypeIn === ProductVariation::class;
+
+                if ($isVariation) {
+                    $variation = ProductVariation::query()->findOrFail($itemId);
+                    if ((int) $variation->product_id !== $productId) {
+                        throw new Exception('Variation does not belong to this product.', 422);
+                    }
+                    $itemType = ProductVariation::class;
+                    $variationNames = (string) ($variation->name ?? $variation->sku ?? '');
+                } else {
+                    $itemType = Product::class;
+                    $itemId = $productId;
+                    $variationNames = '';
+                }
+
+                $qty = (int) $request->input('quantity');
+                $note = trim((string) ($request->input('note') ?? ''));
+
+                $adjustment = StockAdjustment::create([
+                    'user_id' => Auth::id(),
+                    'reference_no' => 'ADJ-' . now()->format('YmdHis') . '-' . $productId,
+                    'note' => $note !== '' ? $note : 'Manual stock adjustment',
+                ]);
+
+                $unitPrice = (float) ($product->buying_price ?: $product->selling_price ?: 0);
+                $absQty = abs($qty);
+
+                Stock::create([
+                    'model_type' => StockAdjustment::class,
+                    'model_id' => $adjustment->id,
+                    'item_type' => $itemType,
+                    'item_id' => $itemId,
+                    'variation_names' => $variationNames,
+                    'product_id' => $productId,
+                    'price' => $unitPrice,
+                    'quantity' => $qty,
+                    'discount' => 0,
+                    'tax' => 0,
+                    'sku' => $product->sku,
+                    'status' => Status::ACTIVE,
+                    'subtotal' => $unitPrice * $absQty,
+                    'total' => $unitPrice * $absQty,
+                ]);
+
+                $available = (int) Stock::query()
+                    ->where('status', Status::ACTIVE)
+                    ->where('product_id', $productId)
+                    ->where('item_id', $itemId)
+                    ->sum('quantity');
+
+                return [
+                    'adjustment_id' => $adjustment->id,
+                    'reference_no' => $adjustment->reference_no,
+                    'product_id' => $productId,
+                    'item_id' => $itemId,
+                    'quantity_delta' => $qty,
+                    'available' => $available,
+                    'note' => $adjustment->note,
+                ];
+            });
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);

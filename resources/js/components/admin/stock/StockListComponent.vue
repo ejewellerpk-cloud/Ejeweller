@@ -81,10 +81,13 @@
                             <th class="db-table-head-th">
                                 {{ $t('label.status') }}
                             </th>
+                            <th class="db-table-head-th" v-if="permissionChecker('stock')">
+                                {{ $t('label.action') }}
+                            </th>
                         </tr>
                     </thead>
                     <tbody class="db-table-body" v-if="stocks.length > 0">
-                        <tr class="db-table-body-tr" v-for="stock in stocks" :key="stock">
+                        <tr class="db-table-body-tr" v-for="stock in stocks" :key="(stock.product_id || '') + '-' + (stock.item_id || '')">
                             <td class="db-table-body-td">
                                 {{ textShortener(stock.product_name, 40) }}
                                 <span v-if="stock.variation_names"> ( {{ $t('label.variation') }} : {{ stock.variation_names
@@ -96,11 +99,17 @@
                                     {{ enums.statusEnumArray[stock.status] }}
                                 </span>
                             </td>
+                            <td class="db-table-body-td" v-if="permissionChecker('stock')">
+                                <button type="button" class="db-btn py-1 px-2 text-white bg-primary text-xs"
+                                    @click="openAdjust(stock)">
+                                    Adjust
+                                </button>
+                            </td>
                         </tr>
                     </tbody>
                     <tbody class="db-table-body" v-else>
                         <tr class="db-table-body-tr">
-                            <td class="db-table-body-td text-center" colspan="3">
+                            <td class="db-table-body-td text-center" :colspan="permissionChecker('stock') ? 4 : 3">
                                 <div class="p-4">
                                     <div class="max-w-[300px] mx-auto mt-2">
                                         <img class="w-full h-full" :src="ENV.API_URL+'/images/default/not-found/not_found.png'" alt="Not Found">
@@ -119,6 +128,26 @@
                     <PaginationTextComponent :props="{ page: paginationPage }" />
                     <PaginationBox :pagination="pagination" :method="list" />
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <div v-if="adjustOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div class="bg-white rounded-lg shadow-xl w-full max-w-md p-5">
+            <h3 class="font-semibold text-lg mb-1">Adjust stock</h3>
+            <p class="text-sm text-gray-500 mb-4">
+                {{ adjustForm.product_name }}
+                <span v-if="adjustForm.variation_names">({{ adjustForm.variation_names }})</span>
+            </p>
+            <label class="db-field-title">Quantity change (+ add / − remove)</label>
+            <input v-model.number="adjustForm.quantity" type="number" class="db-field-control mb-3" step="1" />
+            <label class="db-field-title">Note</label>
+            <textarea v-model="adjustForm.note" class="db-field-control mb-4" rows="2" placeholder="Optional reason"></textarea>
+            <div class="flex gap-2 justify-end">
+                <button type="button" class="db-btn py-2 text-white bg-gray-600" @click="adjustOpen = false">Cancel</button>
+                <button type="button" class="db-btn py-2 text-white bg-primary" :disabled="loading.isActive" @click="submitAdjust">
+                    Save
+                </button>
             </div>
         </div>
     </div>
@@ -187,7 +216,17 @@ export default {
                     status: null,
                 }
             },
-            ENV: ENV
+            ENV: ENV,
+            adjustOpen: false,
+            adjustForm: {
+                product_id: null,
+                item_id: null,
+                item_type: 'product',
+                product_name: '',
+                variation_names: '',
+                quantity: 0,
+                note: '',
+            },
         }
     },
     computed: {
@@ -262,6 +301,41 @@ export default {
                     alertService.error(err.response?.data?.message || this.$t('message.something_wrong'));
                 });
             }).catch(() => {});
+        },
+        openAdjust(stock) {
+            const isVariation = stock.item_type && String(stock.item_type).includes('ProductVariation');
+            this.adjustForm = {
+                product_id: stock.product_id,
+                item_id: stock.item_id || stock.product_id,
+                item_type: isVariation ? 'variation' : 'product',
+                product_name: stock.product_name || '',
+                variation_names: stock.variation_names || '',
+                quantity: 0,
+                note: '',
+            };
+            this.adjustOpen = true;
+        },
+        submitAdjust() {
+            if (!this.adjustForm.quantity) {
+                alertService.error('Enter a non-zero quantity.');
+                return;
+            }
+            this.loading.isActive = true;
+            this.$store.dispatch('stock/adjust', {
+                product_id: this.adjustForm.product_id,
+                item_id: this.adjustForm.item_id,
+                item_type: this.adjustForm.item_type,
+                quantity: this.adjustForm.quantity,
+                note: this.adjustForm.note,
+            }).then((res) => {
+                this.loading.isActive = false;
+                this.adjustOpen = false;
+                alertService.success(res.data?.message || 'Stock adjusted.');
+                this.list(this.props.search.page || 1);
+            }).catch((err) => {
+                this.loading.isActive = false;
+                alertService.error(err.response?.data?.message || this.$t('message.something_wrong'));
+            });
         },
     }
 }

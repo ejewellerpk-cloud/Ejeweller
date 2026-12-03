@@ -64,6 +64,10 @@ export const intelligence = {
         sources: [],
         products: [],
         realtime: null,
+        rfm: [],
+        attribution: null,
+        alertRules: [],
+        alertIncidents: [],
         filters: {
             from: '',
             to: '',
@@ -79,6 +83,10 @@ export const intelligence = {
         sources: (s) => s.sources,
         products: (s) => s.products,
         realtime: (s) => s.realtime,
+        rfm: (s) => s.rfm,
+        attribution: (s) => s.attribution,
+        alertRules: (s) => s.alertRules,
+        alertIncidents: (s) => s.alertIncidents,
         filters: (s) => s.filters,
         loading: (s) => s.loading,
         lastError: (s) => s.lastError,
@@ -224,6 +232,56 @@ export const intelligence = {
                 throw e;
             }
         },
+        async fetchRfm({ commit, state }) {
+            if (!state.activeSiteId) return;
+            const params = {
+                site_id: state.activeSiteId,
+                from: state.filters.from,
+                to: state.filters.to,
+            };
+            try {
+                const res = await axios.get('admin/intelligence/advanced/rfm', { params });
+                const body = res?.data;
+                const data = body?.success ? (body.data ?? []) : (body?.data ?? body ?? []);
+                commit('setRfm', Array.isArray(data) ? data : (data?.segments || data?.rows || []));
+            } catch (e) {
+                commit('setRfm', []);
+                throw new Error(apiErrorMessage(e, 'RFM failed'));
+            }
+        },
+        async fetchAttribution({ commit, state }) {
+            if (!state.activeSiteId) return;
+            const params = {
+                site_id: state.activeSiteId,
+                from: state.filters.from,
+                to: state.filters.to,
+                model: 'last_click',
+            };
+            try {
+                const res = await axios.get('admin/intelligence/enterprise/attribution', { params });
+                const body = res?.data;
+                const data = body?.success ? body.data : (body?.data ?? body ?? null);
+                commit('setAttribution', data);
+            } catch (e) {
+                commit('setAttribution', null);
+                throw new Error(apiErrorMessage(e, 'Attribution failed'));
+            }
+        },
+        async fetchAlertRules({ commit, state }) {
+            if (!state.activeSiteId) return;
+            const params = { site_id: state.activeSiteId };
+            try {
+                const res = await axios.get('admin/intelligence/enterprise/alerts/rules', { params });
+                const body = res?.data;
+                const data = body?.success ? body.data : (body?.data ?? {});
+                commit('setAlertRules', data?.rules || []);
+                commit('setAlertIncidents', data?.incidents || []);
+            } catch (e) {
+                commit('setAlertRules', []);
+                commit('setAlertIncidents', []);
+                throw new Error(apiErrorMessage(e, 'Alert rules failed'));
+            }
+        },
         async refreshAll({ dispatch, state }) {
             const key = `${state.activeSiteId}|${state.filters.from}|${state.filters.to}`;
             if (refreshAllInflight && refreshAllKey === key) {
@@ -292,6 +350,18 @@ export const intelligence = {
         setProducts(state, data) {
             state.products = data;
             intelLog('mutation setProducts', { rows: data?.length });
+        },
+        setRfm(state, data) {
+            state.rfm = data || [];
+        },
+        setAttribution(state, data) {
+            state.attribution = data;
+        },
+        setAlertRules(state, data) {
+            state.alertRules = data || [];
+        },
+        setAlertIncidents(state, data) {
+            state.alertIncidents = data || [];
         },
         setFilters(state, filters) {
             state.filters = { ...state.filters, ...filters };

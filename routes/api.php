@@ -875,6 +875,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
 
     Route::prefix('stock')->name('stock.')->group(function () {
         Route::get('/', [StockController::class, 'index']);
+        Route::post('/adjust', [StockController::class, 'adjust']);
         Route::post('/reset-all', [StockController::class, 'resetAll']);
         Route::get('/export', [StockController::class, 'export']);
     });

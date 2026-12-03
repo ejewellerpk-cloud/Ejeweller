@@ -789,6 +789,41 @@ class OrderService
             $salesReportArray['total_discounts'] = AppLibrary::currencyAmountFormat($orders->sum('discount'));
             $salesReportArray['total_shipping_charges'] = AppLibrary::currencyAmountFormat($orders->sum('shipping_charge'));
 
+            // Profitability: COGS from products.buying_price × |line qty| (current catalog cost).
+            $orderIds = $orders->pluck('id')->all();
+            $cogs = 0.0;
+            $lineRevenue = 0.0;
+            if ($orderIds !== []) {
+                $lines = Stock::query()
+                    ->where('model_type', Order::class)
+                    ->whereIn('model_id', $orderIds)
+                    ->where('status', Status::ACTIVE)
+                    ->get(['product_id', 'price', 'quantity', 'total']);
+
+                $buyingByProduct = Product::query()
+                    ->whereIn('id', $lines->pluck('product_id')->unique()->filter()->all())
+                    ->pluck('buying_price', 'id');
+
+                foreach ($lines as $line) {
+                    $qty = abs((int) $line->quantity);
+                    $unitBuy = (float) ($buyingByProduct[$line->product_id] ?? 0);
+                    $cogs += $unitBuy * $qty;
+                    $lineRevenue += (float) ($line->total ?: ((float) $line->price * $qty));
+                }
+            }
+
+            $grossSales = (float) $orders->sum('total');
+            $estimatedProfit = $grossSales - $cogs;
+            $marginPct = $grossSales > 0 ? round(($estimatedProfit / $grossSales) * 100, 2) : null;
+
+            $salesReportArray['estimated_cogs'] = AppLibrary::currencyAmountFormat($cogs);
+            $salesReportArray['estimated_cogs_raw'] = round($cogs, 2);
+            $salesReportArray['estimated_profit'] = AppLibrary::currencyAmountFormat($estimatedProfit);
+            $salesReportArray['estimated_profit_raw'] = round($estimatedProfit, 2);
+            $salesReportArray['estimated_margin_pct'] = $marginPct;
+            $salesReportArray['line_revenue_raw'] = round($lineRevenue, 2);
+            $salesReportArray['profit_note'] = 'COGS uses current product buying_price (not historical purchase cost).';
+
             return $salesReportArray;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());

@@ -27,9 +27,16 @@
 - Menu row for `intelligence` (migrate)
 - No schema change to spends (reuse `notes = meta-insights-sync` for upsert)
 
-### Not done yet (next waves)
-- Profitability report UI
-- Stock adjustment
+### 2026-12-03 — Wave B
+
+| Item | Change |
+|------|--------|
+| Profitability KPIs | Sales report overview: estimated COGS / profit / margin % from `products.buying_price` |
+| Stock adjust | `stock_adjustments` + `POST /api/admin/stock/adjust` + Stock list Adjust modal |
+| Intelligence Vuex | Registered `intelligence` module in store |
+| Intelligence tabs | Overview / RFM / Attribution / Alerts on dashboard |
+
+### Still remaining
 - Meta OAuth
-- Intelligence enterprise UI tabs
 - Automation rules / AI marketing tools
+- Coupon product scope, PSP refunds, historical COGS snapshots

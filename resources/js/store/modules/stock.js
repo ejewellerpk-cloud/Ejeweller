@@ -74,6 +74,15 @@ export const stock = {
                 });
             });
         },
+        adjust: function (context, payload) {
+            return new Promise((resolve, reject) => {
+                axios.post('admin/stock/adjust', payload).then((res) => {
+                    resolve(res);
+                }).catch((err) => {
+                    reject(err);
+                });
+            });
+        },
     },
     mutations: {
         lists: function (state, payload) {

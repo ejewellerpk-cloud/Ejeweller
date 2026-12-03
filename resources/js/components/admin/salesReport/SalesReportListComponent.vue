@@ -153,6 +153,44 @@
                         </div>
                     </div>
                 </div>
+                <div class="col-12 sm:col-6 md:col-4 lg:col-6 xl:col-3">
+                    <div class="border flex items-center gap-4 p-4 rounded-lg">
+                        <div class="bg-[#F7F7F7] w-12 h-12 rounded-full flex items-center justify-center">
+                            <i class="lab-line-chart text-[#6E7191] text-2xl lab-font-size-24"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-medium text-sm capitalize tracking-wide mb-1">Estimated COGS</h3>
+                            <h4 class="font-bold text-lg text-[#6E7191]">{{ salesReportOverview.estimated_cogs || '—' }}</h4>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-12 sm:col-6 md:col-4 lg:col-6 xl:col-3">
+                    <div class="border flex items-center gap-4 p-4 rounded-lg">
+                        <div class="bg-[#F7F7F7] w-12 h-12 rounded-full flex items-center justify-center">
+                            <i class="lab-fill-wallet text-[#6E7191] text-2xl lab-font-size-24"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-medium text-sm capitalize tracking-wide mb-1">Estimated profit</h3>
+                            <h4 class="font-bold text-lg text-[#6E7191]">{{ salesReportOverview.estimated_profit || '—' }}</h4>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-12 sm:col-6 md:col-4 lg:col-6 xl:col-3">
+                    <div class="border flex items-center gap-4 p-4 rounded-lg">
+                        <div class="bg-[#F7F7F7] w-12 h-12 rounded-full flex items-center justify-center">
+                            <i class="lab-line-percentage text-[#6E7191] text-2xl lab-font-size-24"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-medium text-sm capitalize tracking-wide mb-1">Margin %</h3>
+                            <h4 class="font-bold text-lg text-[#6E7191]">
+                                {{ salesReportOverview.estimated_margin_pct != null ? salesReportOverview.estimated_margin_pct + '%' : '—' }}
+                            </h4>
+                        </div>
+                    </div>
+                </div>
+                <div v-if="salesReportOverview.profit_note" class="col-12">
+                    <p class="text-xs text-[#6E7191] mt-1">{{ salesReportOverview.profit_note }}</p>
+                </div>
             </div>
 
             <div class="db-table-responsive">

@@ -8,6 +8,7 @@ use App\Services\StockService;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Http\Resources\StockResource;
 use App\Http\Requests\PaginateRequest;
+use App\Http\Requests\StockAdjustRequest;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Routing\Controllers\HasMiddleware;
 
@@ -27,6 +28,7 @@ class StockController extends AdminController implements HasMiddleware
             new Middleware('permission:stock', only: ['index']),
             new Middleware('permission:stock', only: ['export']),
             new Middleware('permission:stock', only: ['resetAll']),
+            new Middleware('permission:stock', only: ['adjust']),
         ];
     }
     public function index(PaginateRequest $request): \Illuminate\Foundation\Application|\Illuminate\Http\Response|\Illuminate\Http\Resources\Json\AnonymousResourceCollection|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory
@@ -57,6 +59,21 @@ class StockController extends AdminController implements HasMiddleware
                 'status'  => true,
                 'message' => 'Stock reset successfully.',
                 'meta'    => ['removed' => $removed],
+            ]);
+        } catch (Exception $exception) {
+            return response(['status' => false, 'message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function adjust(StockAdjustRequest $request): \Illuminate\Http\JsonResponse|\Illuminate\Http\Response|\Illuminate\Contracts\Routing\ResponseFactory
+    {
+        try {
+            $data = $this->stockService->adjust($request);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Stock adjusted successfully.',
+                'data' => $data,
             ]);
         } catch (Exception $exception) {
             return response(['status' => false, 'message' => $exception->getMessage()], 422);
