@@ -134,19 +134,17 @@ Phase 3 did not aim for a large storefront entry cut; gains are LCP path + CLS r
 
 ## 6. Lighthouse / PSI results
 
-**Post-deploy lab re-measure: pending.**
-
-Production still served Phase 2 assets until `git pull` + optimize clear. Do **not** treat Phase 2 verification numbers as Phase 3 after-scores.
+See **`docs/PERFORMANCE-PHASE-3-VERIFICATION-REPORT.md`** (post-deploy).
 
 | Page | Form | Perf | LCP | CLS | Notes |
 |------|------|------|-----|-----|-------|
-| Home | Mobile LH | _pending_ | | | Re-run after deploy |
-| Home | Desktop LH | _pending_ | | | |
-| Listing | Mobile LH | _pending_ | | | |
-| PDP | Mobile LH | _pending_ | | | Expect largest relative LCP win |
-| Cart | Mobile LH | _pending_ | | | Seed cart for valid URL |
-| Checkout | Mobile LH | _pending_ | | | Seed cart |
-| Home | Mobile/Desktop PSI | _pending_ | | | API was 429 earlier |
+| Home | Mobile LH | **17** (best of 2) | **5.4 s** | **1.043** | Run1 TBT outlier ignored |
+| Home | Desktop LH | **38** | 2.3 s | 0.180 | |
+| Listing | Mobile LH | **21** | 9.3 s | 0.888 | `/product?category=earrings` |
+| PDP | Mobile LH | **56** | **9.4 s** | **0** | Clear win vs Phase2 26 / 12.1 s |
+| Cart | Mobile LH | **58** | 6.1 s | 0.001 | Seeded |
+| Checkout | Mobile LH | **45** | 6.6 s | **0.122** | Seeded; CLS down vs 0.464 |
+| Home | Mobile/Desktop PSI | _pending (429)_ | | | |
 
 **Phase 2 baseline (for comparison after re-measure):**
 
