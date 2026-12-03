@@ -3,13 +3,18 @@
 namespace App\Services;
 
 use App\Jobs\SendFbCapiEvent;
+use App\Models\Order;
 use Illuminate\Support\Facades\Request;
 
 class FbCapiService
 {
     private function hashData($data)
     {
-        return $data ? hash('sha256', trim(strtolower($data))) : null;
+        if ($data === null || $data === '') {
+            return null;
+        }
+
+        return hash('sha256', trim(strtolower((string) $data)));
     }
 
     public function dispatchEvent($eventName, $userData, $customData = [], $eventId = null, $eventSourceUrl = null)
@@ -45,6 +50,28 @@ class FbCapiService
             $formattedUserData['external_id'] = $this->hashData((string) ($userData['external_id'] ?? $userData['user_id']));
         }
 
+        // Click IDs must NOT be hashed — Meta requires raw _fbp / _fbc values.
+        $fbp = $userData['fbp'] ?? Request::cookie('_fbp');
+        $fbc = $userData['fbc'] ?? Request::cookie('_fbc');
+        if (!empty($fbp)) {
+            $formattedUserData['fbp'] = (string) $fbp;
+        }
+        if (!empty($fbc)) {
+            $formattedUserData['fbc'] = (string) $fbc;
+        }
+
+        if (is_array($customData)) {
+            if (isset($customData['content_ids']) && is_array($customData['content_ids'])) {
+                $customData['content_ids'] = array_values(array_map(
+                    static fn ($id) => (string) $id,
+                    array_filter($customData['content_ids'], static fn ($id) => $id !== null && $id !== '')
+                ));
+            }
+            if (isset($customData['value'])) {
+                $customData['value'] = (float) $customData['value'];
+            }
+        }
+
         $eventData = [
             'event_source_url' => $eventSourceUrl ?: (Request::header('Referer') ?: Request::url()),
         ];
@@ -56,25 +83,72 @@ class FbCapiService
         SendFbCapiEvent::dispatch($eventName, $eventData, $formattedUserData, $customData);
     }
 
-    public function sendPurchaseEvent($order)
+    public function sendPurchaseEvent(Order $order, array $clickIds = []): void
     {
+        $order->loadMissing(['user', 'orderProducts', 'shippingAddress']);
+
         $userData = [];
-        if ($order->user) {
-            $userData['email'] = $order->user->email;
-            $userData['phone'] = $order->user->phone;
-            
-            $nameParts = explode(' ', $order->user->name);
-            $userData['first_name'] = $nameParts[0];
+        $user = $order->user;
+        $shipping = $order->shippingAddress;
+
+        if ($user) {
+            $userData['email'] = $user->email;
+            $userData['phone'] = $user->phone;
+            $userData['user_id'] = $user->id;
+
+            $nameParts = preg_split('/\s+/', trim((string) $user->name)) ?: [];
+            $userData['first_name'] = $nameParts[0] ?? null;
             if (count($nameParts) > 1) {
                 $userData['last_name'] = end($nameParts);
             }
         }
 
-        $contentIds = [];
-        if ($order->orderItems) {
-            foreach ($order->orderItems as $item) {
-                $contentIds[] = $item->product_id;
+        // Prefer shipping contact when guest/user fields are blank.
+        if ($shipping) {
+            if (empty($userData['email']) && !empty($shipping->email)) {
+                $userData['email'] = $shipping->email;
             }
+            if (empty($userData['phone']) && !empty($shipping->phone)) {
+                $userData['phone'] = $shipping->phone;
+            }
+            if (empty($userData['first_name']) && !empty($shipping->full_name)) {
+                $nameParts = preg_split('/\s+/', trim((string) $shipping->full_name)) ?: [];
+                $userData['first_name'] = $nameParts[0] ?? null;
+                if (count($nameParts) > 1) {
+                    $userData['last_name'] = end($nameParts);
+                }
+            }
+            if (!empty($shipping->city)) {
+                $userData['city'] = $shipping->city;
+            }
+            if (!empty($shipping->state)) {
+                $userData['state'] = $shipping->state;
+            }
+            if (!empty($shipping->country_code)) {
+                $userData['country'] = $shipping->country_code;
+            }
+        }
+
+        if (!empty($clickIds['fbp'])) {
+            $userData['fbp'] = $clickIds['fbp'];
+        }
+        if (!empty($clickIds['fbc'])) {
+            $userData['fbc'] = $clickIds['fbc'];
+        }
+
+        $contentIds = [];
+        $contents = [];
+        foreach ($order->orderProducts as $item) {
+            if ($item->product_id === null) {
+                continue;
+            }
+            $pid = (string) $item->product_id;
+            $contentIds[] = $pid;
+            $contents[] = [
+                'id' => $pid,
+                'quantity' => (int) abs($item->quantity ?: 1),
+                'item_price' => (float) $item->price,
+            ];
         }
 
         $currencyId = \Dipokhalder\Settings\Facades\Settings::group('site')->get('site_default_currency');
@@ -86,12 +160,14 @@ class FbCapiService
             'currency' => $currencyCode,
             'content_type' => 'product',
             'content_ids' => $contentIds,
-            'order_id' => $order->order_serial_no
+            'contents' => $contents,
+            'num_items' => array_sum(array_column($contents, 'quantity')) ?: count($contentIds),
+            'order_id' => $order->order_serial_no,
         ];
 
-        // Deduplication event_id (e.g., order tracking number)
         $eventId = 'purchase_' . $order->order_serial_no;
+        $sourceUrl = url('/');
 
-        $this->dispatchEvent('Purchase', $userData, $customData, $eventId);
+        $this->dispatchEvent('Purchase', $userData, $customData, $eventId, $sourceUrl);
     }
 }

@@ -50,14 +50,20 @@ class SendFbCapiEvent implements ShouldQueue
             return;
         }
 
+        // Drop empty user_data keys so Meta does not reject the payload.
+        $userData = array_filter(
+            is_array($this->userData) ? $this->userData : [],
+            static fn ($v) => $v !== null && $v !== ''
+        );
+
         $payload = [
             'data' => [
                 [
                     'event_name' => $this->eventName,
                     'event_time' => time(),
                     'action_source' => 'website',
-                    'user_data' => $this->userData,
-                    'custom_data' => $this->customData,
+                    'user_data' => $userData,
+                    'custom_data' => $this->customData ?: new \stdClass(),
                 ]
             ]
         ];
@@ -69,11 +75,23 @@ class SendFbCapiEvent implements ShouldQueue
             $payload['data'][0]['event_source_url'] = $this->eventData['event_source_url'];
         }
 
+        $testCode = $settings['site_facebook_capi_test_code'] ?? null;
+        if (!empty($testCode)) {
+            $payload['test_event_code'] = $testCode;
+        }
+
         try {
-            $response = Http::post("https://graph.facebook.com/v19.0/{$pixelId}/events?access_token={$token}", $payload);
-            
+            $response = Http::asJson()->post(
+                "https://graph.facebook.com/v19.0/{$pixelId}/events?access_token={$token}",
+                $payload
+            );
+
             if (!$response->successful()) {
-                Log::error('FB CAPI Error', ['response' => $response->json()]);
+                Log::error('FB CAPI Error', [
+                    'event' => $this->eventName,
+                    'event_id' => $this->eventData['event_id'] ?? null,
+                    'response' => $response->json(),
+                ]);
             }
         } catch (\Exception $e) {
             Log::error('FB CAPI Exception', ['message' => $e->getMessage()]);

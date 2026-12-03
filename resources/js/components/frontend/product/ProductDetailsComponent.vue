@@ -2141,16 +2141,22 @@ export default {
             window.open(`https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`, '_blank');
         },
         scheduleDeferredDetailWork: function (productData) {
-            const run = () => {
+            // Fire Meta Pixel immediately so Pixel Helper / ads devices always capture ViewContent.
+            try {
                 pixelService.trackViewContent(productData);
+            } catch (e) { /* ignore */ }
+            try {
                 trackProductViewed(productData);
+            } catch (e) { /* ignore */ }
+
+            const runSecondary = () => {
                 this.fetchRecentlyViewed();
                 this.$nextTick(() => this.generateVideoPosters());
             };
             if (typeof requestIdleCallback === 'function') {
-                requestIdleCallback(run, { timeout: 2500 });
+                requestIdleCallback(runSecondary, { timeout: 2500 });
             } else {
-                setTimeout(run, 0);
+                setTimeout(runSecondary, 0);
             }
         },
         applyProductFromShowResponse: function (data) {

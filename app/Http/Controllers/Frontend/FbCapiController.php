@@ -18,14 +18,22 @@ class FbCapiController extends Controller
     public function track(Request $request)
     {
         $eventName = $request->input('event_name');
+        if (!$eventName) {
+            return response()->json(['status' => false, 'message' => 'event_name required'], 422);
+        }
+
         $customData = $request->input('custom_data', []);
+        if (!is_array($customData)) {
+            $customData = [];
+        }
 
         $userData = [];
         if (auth('sanctum')->check()) {
             $user = auth('sanctum')->user();
             $userData['email'] = $user->email;
             $userData['phone'] = $user->phone;
-            $nameParts = explode(' ', (string) $user->name);
+            $userData['user_id'] = $user->id;
+            $nameParts = preg_split('/\s+/', trim((string) $user->name)) ?: [];
             $userData['first_name'] = $nameParts[0] ?? null;
             if (count($nameParts) > 1) {
                 $userData['last_name'] = end($nameParts);
@@ -34,7 +42,21 @@ class FbCapiController extends Controller
 
         $incoming = $request->input('user_data', []);
         if (is_array($incoming)) {
-            $userData = array_merge($userData, array_filter($incoming));
+            $userData = array_merge($userData, array_filter($incoming, static fn ($v) => $v !== null && $v !== ''));
+        }
+
+        $fbp = $request->input('fbp')
+            ?: ($userData['fbp'] ?? null)
+            ?: $request->cookie('_fbp');
+        $fbc = $request->input('fbc')
+            ?: ($userData['fbc'] ?? null)
+            ?: $request->cookie('_fbc');
+
+        if ($fbp) {
+            $userData['fbp'] = $fbp;
+        }
+        if ($fbc) {
+            $userData['fbc'] = $fbc;
         }
 
         $eventId = $request->input('event_id');

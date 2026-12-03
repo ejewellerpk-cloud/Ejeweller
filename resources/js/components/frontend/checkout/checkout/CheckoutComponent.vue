@@ -355,17 +355,15 @@ export default {
     },
     methods: {
         scheduleCheckoutAnalytics: function () {
-            const run = () => {
-                const cartItems = this.$store.getters['frontendCart/lists'];
-                const cartTotal = this.$store.getters['frontendCart/total'];
+            // Fire Meta Pixel immediately — idle delay caused missed captures on many devices.
+            const cartItems = this.$store.getters['frontendCart/lists'];
+            const cartTotal = this.$store.getters['frontendCart/total'];
+            try {
                 pixelService.trackInitiateCheckout(cartItems, cartTotal);
+            } catch (e) { /* ignore */ }
+            try {
                 trackCheckoutStarted(cartTotal, window.FACEBOOK_PIXEL_CURRENCY || 'PKR');
-            };
-            if (typeof requestIdleCallback === 'function') {
-                requestIdleCallback(run, { timeout: 2500 });
-            } else {
-                setTimeout(run, 0);
-            }
+            } catch (e) { /* ignore */ }
         },
         bootstrapCheckoutData: function () {
             this.loading.isActive = true;
@@ -594,6 +592,20 @@ export default {
                 currency: window.FACEBOOK_PIXEL_CURRENCY || 'PKR',
             });
 
+            // Push buyer PII into Pixel advanced matching before Purchase.
+            const ship = this.getShippingAddress || {};
+            if (ship.email || ship.phone || ship.full_name) {
+                const parts = String(ship.full_name || '').trim().split(/\s+/);
+                pixelService.setUserData({
+                    email: ship.email || undefined,
+                    phone: ship.phone || undefined,
+                    first_name: parts[0] || undefined,
+                    last_name: parts.slice(1).join(' ') || undefined,
+                });
+            }
+
+            const clickIds = pixelService.getClickIds ? pixelService.getClickIds() : {};
+
             this.form = {
                 subtotal: this.subtotal,
                 discount: this.discount,
@@ -611,6 +623,8 @@ export default {
                 note: this.orderNote,
                 products: JSON.stringify(this.products),
                 idempotency_key: this.checkoutIdempotencyKey,
+                fbp: clickIds.fbp || null,
+                fbc: clickIds.fbc || null,
             }
 
             this.$store.dispatch('frontendOrder/save', this.form).then(async (orderResponse) => {
@@ -637,6 +651,10 @@ export default {
                 } catch (e) { /* ignore */ }
 
                 if (orderResponse.data.data.is_cod) {
+                    try {
+                        // Fire Purchase here too (same event_id) so Meta Helper captures even if success page is slow.
+                        pixelService.trackPurchase(orderResponse.data.data);
+                    } catch (e) { /* ignore */ }
                     trackOrderCompletedOnce({
                         id: orderResponse.data.data.id,
                         total: this.pendingOrderTotal,

@@ -5,29 +5,117 @@ function makeEventId(eventName, seed = '') {
     return String(base).replace(/\s+/g, '_').slice(0, 100);
 }
 
+function getCookie(name) {
+    try {
+        const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.$?*|{}()[\]\\/+^])/g, '\\$1') + '=([^;]*)'));
+        return match ? decodeURIComponent(match[1]) : '';
+    } catch (e) {
+        return '';
+    }
+}
+
+function setCookie(name, value, days = 90) {
+    try {
+        const maxAge = days * 24 * 60 * 60;
+        document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}; SameSite=Lax`;
+    } catch (e) {
+        // ignore
+    }
+}
+
+/**
+ * Persist fbclid into Meta's _fbc cookie so CAPI can attribute paid clicks.
+ * Format: fb.1.{creationTime}.{fbclid}
+ */
+function ensureFbcFromUrl() {
+    try {
+        const params = new URLSearchParams(window.location.search || '');
+        const fbclid = params.get('fbclid');
+        if (!fbclid) {
+            return getCookie('_fbc');
+        }
+        const existing = getCookie('_fbc');
+        if (existing && existing.indexOf(fbclid) !== -1) {
+            return existing;
+        }
+        const fbc = `fb.1.${Date.now()}.${fbclid}`;
+        setCookie('_fbc', fbc);
+        return fbc;
+    } catch (e) {
+        return getCookie('_fbc');
+    }
+}
+
+function readClickIds() {
+    const fbp = getCookie('_fbp') || '';
+    const fbc = ensureFbcFromUrl() || getCookie('_fbc') || '';
+    return { fbp, fbc };
+}
+
 function readAdvancedMatching() {
     const user = window.__PIXEL_USER__ || {};
     const em = (user.email || '').trim().toLowerCase();
     const ph = String(user.phone || '').replace(/\D+/g, '');
     const fn = (user.first_name || '').trim().toLowerCase();
     const ln = (user.last_name || '').trim().toLowerCase();
+    const externalId = user.user_id || user.external_id || '';
     const match = {};
     if (em) match.em = em;
     if (ph) match.ph = ph;
     if (fn) match.fn = fn;
     if (ln) match.ln = ln;
+    if (externalId) match.external_id = String(externalId);
     return match;
 }
 
+function toContentIds(items) {
+    if (!Array.isArray(items)) {
+        return [];
+    }
+    return items
+        .map((item) => {
+            if (item == null) return null;
+            if (typeof item === 'string' || typeof item === 'number') {
+                return String(item);
+            }
+            const id = item.product_id ?? item.id;
+            return id != null && id !== '' ? String(id) : null;
+        })
+        .filter(Boolean);
+}
+
+function parseMoney(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return value;
+    }
+    const raw = String(value ?? '')
+        .replace(/[^\d.-]/g, '')
+        .trim();
+    const n = parseFloat(raw);
+    return Number.isFinite(n) ? n : 0;
+}
+
+function currencyCode() {
+    return window.FACEBOOK_PIXEL_CURRENCY || 'PKR';
+}
+
+function pixelId() {
+    return String(window.FACEBOOK_PIXEL_ID || import.meta.env.VITE_FACEBOOK_PIXEL_ID || '').trim();
+}
+
 export const pixelService = {
+    getClickIds: function () {
+        return readClickIds();
+    },
+
     init: function () {
         if (typeof window.fbq === 'function') {
-            return;
+            return true;
         }
 
-        const pixelId = window.FACEBOOK_PIXEL_ID || import.meta.env.VITE_FACEBOOK_PIXEL_ID;
-        if (!pixelId) {
-            return;
+        const id = pixelId();
+        if (!id) {
+            return false;
         }
 
         !function (f, b, e, v, n, t, s) {
@@ -44,11 +132,12 @@ export const pixelService = {
 
         const advanced = readAdvancedMatching();
         if (Object.keys(advanced).length) {
-            window.fbq('init', pixelId, advanced);
+            window.fbq('init', id, advanced);
         } else {
-            window.fbq('init', pixelId);
+            window.fbq('init', id);
         }
-        window.fbq('track', 'PageView', {}, { eventID: makeEventId('PageView', 'pv_' + Date.now()) });
+        // Do NOT fire PageView here — head bootstrap or trackPageView owns it.
+        return true;
     },
 
     setUserData: function (userData = {}) {
@@ -56,6 +145,7 @@ export const pixelService = {
     },
 
     track: function (eventName, properties = {}, options = {}) {
+        ensureFbcFromUrl();
         this.init();
 
         const eventId = options.eventID || options.event_id || makeEventId(
@@ -63,75 +153,144 @@ export const pixelService = {
             properties.transaction_id || properties.order_id || ''
         );
 
-        if (typeof window.fbq === 'function') {
-            window.fbq('track', eventName, properties, { eventID: eventId });
+        const payload = {
+            ...properties,
+            currency: properties.currency || currencyCode(),
+        };
+        if (Array.isArray(payload.content_ids)) {
+            payload.content_ids = payload.content_ids.map((id) => String(id));
         }
 
-        this.sendCapiEvent(eventName, properties, eventId);
+        if (typeof window.fbq === 'function') {
+            window.fbq('track', eventName, payload, { eventID: eventId });
+        }
+
+        this.sendCapiEvent(eventName, payload, eventId);
         return eventId;
     },
 
     sendCapiEvent: function (eventName, customData, eventId) {
-        const userData = { ...(window.__PIXEL_USER__ || {}) };
+        if (!pixelId()) {
+            return;
+        }
+        const clickIds = readClickIds();
+        const userData = {
+            ...(window.__PIXEL_USER__ || {}),
+            fbp: clickIds.fbp || undefined,
+            fbc: clickIds.fbc || undefined,
+        };
         axios.post('frontend/capi/event', {
             event_name: eventName,
             custom_data: customData,
             event_id: eventId || makeEventId(eventName),
             user_data: userData,
             event_source_url: window.location.href,
+            fbp: clickIds.fbp || null,
+            fbc: clickIds.fbc || null,
         }).catch((err) => console.error('CAPI Event Error:', err));
     },
 
     trackPageView: function () {
-        this.track('PageView');
+        // Head already sent the first PageView — skip the duplicate on first SPA settle.
+        if (window.__FB_PIXEL_BOOTED__ && !window.__FB_PIXEL_SPA_READY__) {
+            window.__FB_PIXEL_SPA_READY__ = true;
+            this.init();
+            ensureFbcFromUrl();
+            return;
+        }
+        window.__FB_PIXEL_SPA_READY__ = true;
+        this.track('PageView', {}, {
+            eventID: makeEventId('PageView', 'pv_' + Date.now() + '_' + (window.location.pathname || '')),
+        });
     },
 
     trackViewContent: function (product) {
         if (!product) return;
+        const id = product.id ?? product.product_id;
+        if (id == null) return;
         this.track('ViewContent', {
             content_name: product.name,
-            content_category: product.category_slug || 'Products',
-            content_ids: [product.id],
+            content_category: product.category_slug || product.category_name || 'Products',
+            content_ids: [String(id)],
             content_type: 'product',
-            value: parseFloat(product.price) || 0,
-            currency: window.FACEBOOK_PIXEL_CURRENCY || 'PKR'
-        }, { eventID: makeEventId('ViewContent', 'vc_' + product.id) });
+            value: parseMoney(product.price ?? product.flat_price ?? product.totalPrice),
+            currency: currencyCode(),
+        }, { eventID: makeEventId('ViewContent', 'vc_' + id) });
     },
 
     trackAddToCart: function (product, quantity = 1) {
         if (!product) return;
         const id = product.product_id || product.id;
+        if (id == null) return;
+        const qty = Number(quantity) || 1;
         this.track('AddToCart', {
             content_name: product.name,
-            content_ids: [id],
+            content_ids: [String(id)],
             content_type: 'product',
-            value: (parseFloat(product.price) || 0) * quantity,
-            currency: window.FACEBOOK_PIXEL_CURRENCY || 'PKR'
+            value: parseMoney(product.price) * qty,
+            currency: currencyCode(),
+            contents: [{ id: String(id), quantity: qty }],
         }, { eventID: makeEventId('AddToCart', 'atc_' + id + '_' + Date.now()) });
     },
 
     trackInitiateCheckout: function (cartItems, totalValue) {
         if (!cartItems || cartItems.length === 0) return;
-        const ids = cartItems.map((item) => item.product_id || item.id);
+        const ids = toContentIds(cartItems);
         this.track('InitiateCheckout', {
             content_ids: ids,
             content_type: 'product',
-            value: parseFloat(totalValue) || 0,
-            currency: window.FACEBOOK_PIXEL_CURRENCY || 'PKR',
-            num_items: cartItems.length
+            value: parseMoney(totalValue),
+            currency: currencyCode(),
+            num_items: cartItems.reduce((sum, item) => sum + (Number(item.quantity) || 1), 0),
+            contents: cartItems.map((item) => ({
+                id: String(item.product_id || item.id),
+                quantity: Number(item.quantity) || 1,
+            })),
         }, { eventID: makeEventId('InitiateCheckout', 'ic_' + Date.now()) });
     },
 
     trackPurchase: function (order) {
         if (!order) return;
-        const ids = order.order_items ? order.order_items.map((item) => item.product_id) : [];
+
+        // OrderDetailsResource uses order_products / products; older code expected order_items array.
+        const lineItems = Array.isArray(order.order_products)
+            ? order.order_products
+            : (Array.isArray(order.products)
+                ? order.products
+                : (Array.isArray(order.order_items) ? order.order_items : []));
+
+        const ids = toContentIds(lineItems);
         const serial = order.order_serial_no || order.id_serial || order.id;
+        const value = parseMoney(
+            order.total ?? order.total_amount_price ?? order.total_currency_price
+        );
+
+        // Prefer shipping / user contact for advanced matching on purchase.
+        const buyer = order.user || {};
+        if (buyer.email || buyer.phone) {
+            const parts = String(buyer.name || '').trim().split(/\s+/);
+            this.setUserData({
+                email: buyer.email || undefined,
+                phone: buyer.phone || undefined,
+                first_name: parts[0] || undefined,
+                last_name: parts.slice(1).join(' ') || undefined,
+                user_id: order.user_id || buyer.id || undefined,
+            });
+        }
+
         this.track('Purchase', {
             content_ids: ids,
             content_type: 'product',
-            value: parseFloat(order.total) || 0,
-            currency: window.FACEBOOK_PIXEL_CURRENCY || 'PKR',
-            transaction_id: serial
+            value,
+            currency: order.currency_code || currencyCode(),
+            transaction_id: String(serial),
+            order_id: String(serial),
+            num_items: lineItems.reduce((sum, item) => sum + (Number(item.quantity || item.order_quantity) || 1), 0),
+            contents: lineItems.map((item) => ({
+                id: String(item.product_id || item.id),
+                quantity: Number(item.quantity || item.order_quantity) || 1,
+                item_price: parseMoney(item.price || item.total),
+            })),
         }, { eventID: 'purchase_' + serial });
-    }
+    },
 };

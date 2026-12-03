@@ -398,11 +398,15 @@ class FrontendOrderService
             // Never block the checkout HTTP response on SMTP / SMS / FCM / Facebook CAPI.
             // QUEUE_CONNECTION=sync would otherwise run all of these inline before the user sees success.
             $orderId = (int) $this->order->id;
-            dispatch(function () use ($orderId) {
+            $clickIds = [
+                'fbp' => $request->cookie('_fbp') ?: $request->input('fbp'),
+                'fbc' => $request->cookie('_fbc') ?: $request->input('fbc'),
+            ];
+            dispatch(function () use ($orderId, $clickIds) {
                 try {
-                    $order = Order::find($orderId);
+                    $order = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
                     if ($order) {
-                        app(\App\Services\FbCapiService::class)->sendPurchaseEvent($order);
+                        app(\App\Services\FbCapiService::class)->sendPurchaseEvent($order, $clickIds);
                     }
                 } catch (\Exception $e) {
                     Log::error('FB CAPI Dispatch Error: ' . $e->getMessage());

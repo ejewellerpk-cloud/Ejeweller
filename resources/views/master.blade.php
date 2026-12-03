@@ -148,6 +148,34 @@
         @endforeach
     @endif
 
+    {{-- Meta Pixel: load in <head> so Meta Pixel Helper / Events Manager see it on every device --}}
+    @php
+        $fbPixelId = trim((string) Settings::group('site')->get('site_facebook_pixel_id'));
+        $fbPixelCurrency = \App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR';
+        $fbBootStorefront = !request()->is('admin')
+            && !request()->is('admin/*')
+            && !request()->is('exception');
+    @endphp
+    @if ($fbPixelId !== '' && $fbBootStorefront)
+        <script>
+            window.FACEBOOK_PIXEL_ID = @json($fbPixelId);
+            window.FACEBOOK_PIXEL_CURRENCY = @json($fbPixelCurrency);
+            !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+            n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+            n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+            t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script',
+            'https://connect.facebook.net/en_US/fbevents.js');
+            fbq('init', window.FACEBOOK_PIXEL_ID);
+            fbq('track', 'PageView', {}, {eventID: 'pv_boot_' + Date.now()});
+            window.__FB_PIXEL_BOOTED__ = true;
+        </script>
+        <noscript>
+            <img height="1" width="1" style="display:none"
+                 src="https://www.facebook.com/tr?id={{ urlencode($fbPixelId) }}&ev=PageView&noscript=1"
+                 alt="" />
+        </noscript>
+    @endif
+
     @php
         $analyticsSite = \App\Analytics\Models\AnalyticsSite::query()
             ->where('is_active', true)
@@ -256,8 +284,8 @@
         window.APP_URL = "{{ config('app.url') }}";
         window.APP_DEMO = "{{ config('app.demo') }}";
         window.APP_KEY = "{{ config('app.api_key') }}";
-        window.FACEBOOK_PIXEL_ID = "{{ Settings::group('site')->get('site_facebook_pixel_id') }}";
-        window.FACEBOOK_PIXEL_CURRENCY = "{{ \App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR' }}";
+        window.FACEBOOK_PIXEL_ID = window.FACEBOOK_PIXEL_ID || "{{ Settings::group('site')->get('site_facebook_pixel_id') }}";
+        window.FACEBOOK_PIXEL_CURRENCY = window.FACEBOOK_PIXEL_CURRENCY || "{{ \App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR' }}";
         @if (!empty($heroSliders))
         window.__HOME_HERO_SLIDERS__ = @json($heroSliders);
         @endif
