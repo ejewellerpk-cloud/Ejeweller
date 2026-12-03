@@ -225,6 +225,41 @@ class RootController extends Controller
             }
         });
 
+        // Company + pixel for HTML head — one file-cache hit instead of per-request Settings queries.
+        $htmlBootMeta = Cache::remember('frontend_html_boot_meta_v1', 300, function () {
+            try {
+                return [
+                    'company_name'       => (string) (
+                        \Dipokhalder\Settings\Facades\Settings::group('company')->get('company_name')
+                        ?: config('app.name')
+                    ),
+                    'facebook_pixel_id'  => trim((string) (
+                        \Dipokhalder\Settings\Facades\Settings::group('site')->get('site_facebook_pixel_id') ?? ''
+                    )),
+                ];
+            } catch (\Throwable $e) {
+                return [
+                    'company_name'      => (string) config('app.name'),
+                    'facebook_pixel_id' => '',
+                ];
+            }
+        });
+
+        $routeModulePreloads = [];
+        if ($isHomepage) {
+            $routeModulePreloads = $this->viteDynamicEntryPreloads(
+                'resources/js/components/frontend/home/HomeComponent.vue'
+            );
+        } elseif ($isProductPage) {
+            $routeModulePreloads = $this->viteDynamicEntryPreloads(
+                'resources/js/components/frontend/product/ProductDetailsComponent.vue'
+            );
+        } elseif ($isProductListing) {
+            $routeModulePreloads = $this->viteDynamicEntryPreloads(
+                'resources/js/components/frontend/product/ProductComponent.vue'
+            );
+        }
+
         return view('master', [
             'analytics'            => $analytics,
             'favicon'              => $favIcon,
@@ -242,6 +277,59 @@ class RootController extends Controller
             'listingPreloadImage'  => $listingPreloadImage,
             'productBoot'          => $productBoot,
             'settingBoot'          => $settingBoot,
+            'siteName'             => $htmlBootMeta['company_name'] ?? config('app.name'),
+            'fbPixelIdCached'      => $htmlBootMeta['facebook_pixel_id'] ?? '',
+            'routeModulePreloads'  => $routeModulePreloads,
         ]);
+    }
+
+    /**
+     * Resolve Vite dynamic-entry JS (+ CSS) URLs for early modulepreload.
+     *
+     * @return list<array{as:string,href:string}>
+     */
+    private function viteDynamicEntryPreloads(string $src): array
+    {
+        static $manifest = null;
+        if ($manifest === null) {
+            $path = public_path('build/manifest.json');
+            $manifest = is_file($path)
+                ? (json_decode((string) file_get_contents($path), true) ?: [])
+                : [];
+        }
+
+        $entry = $manifest[$src] ?? null;
+        if (!is_array($entry) || empty($entry['file'])) {
+            return [];
+        }
+
+        $out = [
+            ['as' => 'script', 'href' => asset('build/' . ltrim((string) $entry['file'], '/'))],
+        ];
+        foreach ($entry['css'] ?? [] as $css) {
+            if (is_string($css) && $css !== '') {
+                $out[] = ['as' => 'style', 'href' => asset('build/' . ltrim($css, '/'))];
+            }
+        }
+
+        // Preload route-unique heavy deps not already in the storefront entry graph.
+        foreach ($entry['imports'] ?? [] as $importKey) {
+            if (!is_string($importKey) || $importKey === '' || str_contains($importKey, 'storefront')) {
+                continue;
+            }
+            if (
+                !str_contains($importKey, 'swiper-vue')
+                && !str_contains($importKey, 'VariationComponent')
+                && !str_contains($importKey, 'homepageSwiper')
+            ) {
+                continue;
+            }
+            $chunk = $manifest[$importKey] ?? null;
+            if (is_array($chunk) && !empty($chunk['file'])) {
+                $out[] = ['as' => 'script', 'href' => asset('build/' . ltrim((string) $chunk['file'], '/'))];
+            }
+        }
+
+        return $out;
     }
 }

@@ -853,9 +853,6 @@ import alertService from "../../../services/alertService";
 import { setFlashSaleTopBar, clearFlashSaleTopBar } from "../../../services/flashSaleTopBar";
 import { useHead } from '@vueuse/head';
 import { pixelService } from "../../../services/pixelService";
-import 'vue-inner-image-zoom/lib/vue-inner-image-zoom.css';
-
-import InnerImageZoom from 'vue-inner-image-zoom';
 import activityEnum from "../../../enums/modules/activityEnum";
 import { discountPercentage, getDetailPrices, parseAmount, withCartLinePricing } from "../../../utils/productOffer";
 import { trackProductViewed, trackWishlistToggle } from "../../../services/analyticsEcommerceBridge";
@@ -877,7 +874,6 @@ export default {
         Swiper,
         SwiperSlide,
         LoadingComponent,
-        'inner-image-zoom': InnerImageZoom
     },
     setup() {
         const thumbsSwiper = ref(null);

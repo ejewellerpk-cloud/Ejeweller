@@ -164,11 +164,18 @@
     <noscript><link rel="stylesheet" href="{{ asset('themes/default/css/custom.css') }}"></noscript>
     <!-- PAGE TITLE & SEO META -->
     @php
-        $siteName = Settings::group('company')->get('company_name') ?: config('app.name');
+        $siteName = $siteName ?? (config('app.name'));
         $defaultSeoDescription = trim((string) ($seoDescription ?? '')) !== ''
             ? $seoDescription
             : ($siteName . ' — Shop authentic jewelry online with secure checkout and fast delivery across Pakistan.');
     @endphp
+    @foreach (($routeModulePreloads ?? []) as $preload)
+        @if (($preload['as'] ?? '') === 'script')
+            <link rel="modulepreload" href="{{ $preload['href'] }}">
+        @elseif (($preload['as'] ?? '') === 'style')
+            <link rel="preload" as="style" href="{{ $preload['href'] }}">
+        @endif
+    @endforeach
     <link rel="canonical" href="{{ $canonicalUrl ?? url()->current() }}">
     @if(!empty($seoKeywords))
         <meta name="keywords" content="{{ $seoKeywords }}">
@@ -214,7 +221,10 @@
 
     {{-- Meta Pixel stub early: queue events with stable IDs; defer fbevents.js until idle/app-ready --}}
     @php
-        $fbPixelId = trim((string) Settings::group('site')->get('site_facebook_pixel_id'));
+        $fbPixelId = trim((string) ($fbPixelIdCached ?? ''));
+        if ($fbPixelId === '') {
+            $fbPixelId = trim((string) Settings::group('site')->get('site_facebook_pixel_id'));
+        }
         $fbPixelCurrencyRaw = strtoupper(trim((string) (
             \Illuminate\Support\Facades\Cache::remember('frontend_pixel_currency_code_v1', 600, function () {
                 return \App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR';
@@ -326,9 +336,12 @@
                         });
                     });
                 };
+                // Stagger after Meta: wait for LCP, then +700ms idle before GTM head tags.
                 var afterLcp = function(){
-                    if ('requestIdleCallback' in window) requestIdleCallback(run, {timeout: 4500});
-                    else setTimeout(run, 1200);
+                    setTimeout(function(){
+                        if ('requestIdleCallback' in window) requestIdleCallback(run, {timeout: 4500});
+                        else run();
+                    }, 700);
                 };
                 var watchLcp = function(){
                     if (document.documentElement.classList.contains('hero-lcp-ready')) {
@@ -348,7 +361,7 @@
                 } else {
                     watchLcp();
                 }
-                setTimeout(run, 6500);
+                setTimeout(run, 7500);
             })();
         </script>
     @endif
@@ -498,7 +511,7 @@
         window.APP_URL = "{{ config('app.url') }}";
         window.APP_DEMO = "{{ config('app.demo') }}";
         window.APP_KEY = "{{ config('app.api_key') }}";
-        window.FACEBOOK_PIXEL_ID = window.FACEBOOK_PIXEL_ID || "{{ Settings::group('site')->get('site_facebook_pixel_id') }}";
+        window.FACEBOOK_PIXEL_ID = window.FACEBOOK_PIXEL_ID || @json($fbPixelId ?? '');
         window.FACEBOOK_PIXEL_CURRENCY = window.FACEBOOK_PIXEL_CURRENCY || @json($fbPixelCurrency ?? 'PKR');
         @if (!empty($heroSliders))
         window.__HOME_HERO_SLIDERS__ = @json($heroSliders);

@@ -241,19 +241,36 @@ Static `import Toast / VueSimpleAlert / VueNextSelect` in `createShopApp` forced
 
 ---
 
-## 8. Deploy
+## 8. Follow-up from JS/Meta/backend audit
+
+From [Phase 4 JS/Meta/backend audit](880ed714-cd5e-4207-b03a-f38ceaa92cd0) (implemented after main Phase 4 push):
+
+| ID | Change |
+|----|--------|
+| E2 | Removed unused `vue-inner-image-zoom` (was pulling Vue compiler / `index-*.js` into PDP graph) |
+| E1 | `modulepreload` home / PDP / listing route chunks (+ swiper/variation deps) from Vite manifest |
+| G1 | Cached `company_name` + pixel id (`frontend_html_boot_meta_v1`); blade uses cached pixel id |
+| F1 | `SendFbCapiEvent::dispatchAfterResponse` for mirrors + Purchase outbox send |
+| F2 | GTM head inject staggered +700 ms after `hero-lcp-ready` (after Meta) |
+| G5 | `showWithRelation` uses `whereKey($product)` (bound model) |
+
+Deferred (higher risk / larger): Tailwind storefront CSS split (E3), HTML full-page cache (G3), guest list API caches (G4), Swiper hydrate split (E4).
+
+---
+
+## 9. Deploy
 
 ```bash
 cd public_html && git pull origin main && php artisan optimize:clear
 ```
 
-Optional after product/category edits: `php artisan cache:clear` (guest show + listing LCP + setting boot keys).
+Optional after product/category/settings edits: `php artisan cache:clear` (guest show + listing LCP + setting/html boot keys).
 
-Confirm HTML serves new `storefront-*.js` (not `storefront-B57GxM3E.js`), `__PRODUCT_BOOT__` on PDP, listing preload on `/product?category=earrings`, and no `vendor-toast` modulepreload on home.
+Confirm HTML serves new `storefront-*.js` (not `storefront-B57GxM3E.js`), `__PRODUCT_BOOT__` on PDP, listing preload on `/product?category=earrings`, route `modulepreload` for Home/PDP chunks, and no `vendor-toast` modulepreload on home.
 
 ---
 
-## 9. Recommended next measurements
+## 10. Recommended next measurements
 
 1. Deploy → LH mobile home / listing / PDP / seeded cart / checkout (same URLs).
 2. Confirm CLS layout-shifts no longer dominated by `.homepage-deferred-section` with empty `style=""`.

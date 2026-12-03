@@ -154,7 +154,8 @@ class FbCapiService
             'event_id' => $eventId,
         ];
 
-        SendFbCapiEvent::dispatch($eventName, $eventData, $formattedUserData, $customData, null);
+        // After-response keeps Graph API off the request critical path on sync queues (cPanel).
+        SendFbCapiEvent::dispatchAfterResponse($eventName, $eventData, $formattedUserData, $customData, null);
     }
 
     /**
@@ -354,7 +355,7 @@ class FbCapiService
             return;
         }
 
-        SendFbCapiEvent::dispatch('Purchase', $eventData, $formattedUserData, $customData, $record->id);
+        SendFbCapiEvent::dispatchAfterResponse('Purchase', $eventData, $formattedUserData, $customData, $record->id);
     }
 
     /**

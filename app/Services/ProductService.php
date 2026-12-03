@@ -998,6 +998,7 @@ class ProductService
     public function showWithRelation(Product $product, Request $request)
     {
         try {
+            // Reuse the route-bound model id — avoid a second products table scan by slug/id race.
             return Product::with('media', 'videos', 'category', 'unit', 'taxes')
                 ->with(['seo' => fn($query) => $query->with('media')])
                 ->withSum('productStocks', 'quantity')
@@ -1020,7 +1021,8 @@ class ProductService
                         ->take($limit);
                 }])
                 ->withReviewRating()
-                ->where(['id' => $product->id, 'status' => Status::ACTIVE])
+                ->whereKey($product->getKey())
+                ->where('status', Status::ACTIVE)
                 ->first();
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
