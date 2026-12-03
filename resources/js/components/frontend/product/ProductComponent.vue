@@ -185,7 +185,6 @@ import StatusEnum from "../../../enums/modules/statusEnum";
 import appService from "../../../services/appService";
 import VueSimpleRangeSlider from "vue-simple-range-slider";
 import "vue-simple-range-slider/css";
-import LoadingComponent from "../components/LoadingComponent";
 import { trackCategoryViewed, trackSearchPerformed } from "../../../services/analyticsEcommerceBridge";
 import PaginationComponent from "../components/PaginationComponent";
 import LoadingContentComponent from "../components/LoadingContentComponent.vue";
