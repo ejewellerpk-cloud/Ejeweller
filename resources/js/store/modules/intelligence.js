@@ -243,7 +243,22 @@ export const intelligence = {
                 const res = await axios.get('admin/intelligence/advanced/rfm', { params });
                 const body = res?.data;
                 const data = body?.success ? (body.data ?? []) : (body?.data ?? body ?? []);
-                commit('setRfm', Array.isArray(data) ? data : (data?.segments || data?.rows || []));
+                let rows = [];
+                if (Array.isArray(data)) {
+                    rows = data;
+                } else if (Array.isArray(data?.rows)) {
+                    rows = data.rows;
+                } else if (data?.segments && typeof data.segments === 'object' && !Array.isArray(data.segments)) {
+                    rows = Object.entries(data.segments).map(([segment, count]) => ({
+                        segment,
+                        customers: count,
+                    }));
+                } else if (Array.isArray(data?.segments)) {
+                    rows = data.segments;
+                } else if (Array.isArray(data?.customers)) {
+                    rows = data.customers;
+                }
+                commit('setRfm', rows);
             } catch (e) {
                 commit('setRfm', []);
                 throw new Error(apiErrorMessage(e, 'RFM failed'));
