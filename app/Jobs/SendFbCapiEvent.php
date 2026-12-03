@@ -56,12 +56,14 @@ class SendFbCapiEvent implements ShouldQueue
             static fn ($v) => $v !== null && $v !== ''
         );
 
+        $actionSource = $this->eventData['action_source'] ?? 'website';
+
         $payload = [
             'data' => [
                 [
                     'event_name' => $this->eventName,
                     'event_time' => time(),
-                    'action_source' => 'website',
+                    'action_source' => $actionSource,
                     'user_data' => $userData,
                     'custom_data' => $this->customData ?: new \stdClass(),
                 ]

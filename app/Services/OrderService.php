@@ -36,6 +36,7 @@ use App\Models\SwichPayinTransaction;
 use Illuminate\Support\Facades\Schema;
 use App\Services\PostEx\PostExOrderService;
 use App\Services\PostEx\PostExSettingsService;
+use App\Services\FbCapiService;
 use App\Enums\Activity;
 
 class OrderService
@@ -251,6 +252,19 @@ class OrderService
                 $this->order->order_serial_no = date('dmy') . $this->order->id;
                 $this->order->save();
             });
+
+            $orderId = (int) $this->order->id;
+            dispatch(function () use ($orderId) {
+                try {
+                    $order = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
+                    if ($order) {
+                        app(FbCapiService::class)->sendPurchaseEvent($order, [], 'physical_store');
+                    }
+                } catch (\Exception $e) {
+                    Log::error('FB CAPI POS Purchase Error: ' . $e->getMessage());
+                }
+            })->afterResponse();
+
             return $this->order;
         } catch (Exception $exception) {
             DB::rollBack();
@@ -363,6 +377,19 @@ class OrderService
                 $this->order->order_serial_no = date('dmy') . $this->order->id;
                 $this->order->save();
             });
+
+            $orderId = (int) $this->order->id;
+            dispatch(function () use ($orderId) {
+                try {
+                    $order = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
+                    if ($order) {
+                        app(FbCapiService::class)->sendPurchaseEvent($order, [], 'chat');
+                    }
+                } catch (\Exception $e) {
+                    Log::error('FB CAPI WhatsApp Purchase Error: ' . $e->getMessage());
+                }
+            })->afterResponse();
+
             return $this->order;
         } catch (Exception $exception) {
             DB::rollBack();

@@ -17,7 +17,7 @@ class FbCapiService
         return hash('sha256', trim(strtolower((string) $data)));
     }
 
-    public function dispatchEvent($eventName, $userData, $customData = [], $eventId = null, $eventSourceUrl = null)
+    public function dispatchEvent($eventName, $userData, $customData = [], $eventId = null, $eventSourceUrl = null, string $actionSource = 'website')
     {
         $formattedUserData = [
             'client_ip_address' => Request::ip(),
@@ -74,6 +74,7 @@ class FbCapiService
 
         $eventData = [
             'event_source_url' => $eventSourceUrl ?: (Request::header('Referer') ?: Request::url()),
+            'action_source' => $actionSource ?: 'website',
         ];
 
         if ($eventId) {
@@ -83,7 +84,7 @@ class FbCapiService
         SendFbCapiEvent::dispatch($eventName, $eventData, $formattedUserData, $customData);
     }
 
-    public function sendPurchaseEvent(Order $order, array $clickIds = []): void
+    public function sendPurchaseEvent(Order $order, array $clickIds = [], string $actionSource = 'website'): void
     {
         $order->loadMissing(['user', 'orderProducts', 'shippingAddress']);
 
@@ -168,6 +169,6 @@ class FbCapiService
         $eventId = 'purchase_' . $order->order_serial_no;
         $sourceUrl = url('/');
 
-        $this->dispatchEvent('Purchase', $userData, $customData, $eventId, $sourceUrl);
+        $this->dispatchEvent('Purchase', $userData, $customData, $eventId, $sourceUrl, $actionSource);
     }
 }

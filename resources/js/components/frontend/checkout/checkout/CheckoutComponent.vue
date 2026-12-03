@@ -706,10 +706,27 @@ export default {
                 total: this.pendingOrderTotal || this.total,
                 currency_code: window.FACEBOOK_PIXEL_CURRENCY || 'PKR',
             });
-            this.$router.push({
-                name: 'frontend.account.orderDetails',
-                params: { id },
-                query: { status: 'success' },
+
+            // Fire Purchase immediately on paid (don't wait for success page — users often leave).
+            this.$store.dispatch('frontendOrder/show', id).then((res) => {
+                try {
+                    pixelService.trackPurchase(res.data.data);
+                } catch (e) { /* ignore */ }
+            }).catch(() => {
+                try {
+                    pixelService.trackPurchase({
+                        id,
+                        order_serial_no: id,
+                        total: this.pendingOrderTotal || this.total,
+                        products: this.products,
+                    });
+                } catch (e) { /* ignore */ }
+            }).finally(() => {
+                this.$router.push({
+                    name: 'frontend.account.orderDetails',
+                    params: { id },
+                    query: { status: 'success' },
+                });
             });
         },
         onSwichFailed: function () {
