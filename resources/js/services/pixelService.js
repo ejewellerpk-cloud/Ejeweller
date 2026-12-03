@@ -191,14 +191,19 @@ export const pixelService = {
     },
 
     trackPageView: function () {
-        // Head already sent the first PageView — skip the duplicate on first SPA settle.
-        if (window.__FB_PIXEL_BOOTED__ && !window.__FB_PIXEL_SPA_READY__) {
-            window.__FB_PIXEL_SPA_READY__ = true;
-            this.init();
-            ensureFbcFromUrl();
+        ensureFbcFromUrl();
+        this.init();
+
+        const isFirstSettle = !window.__FB_PIXEL_SPA_READY__;
+        window.__FB_PIXEL_SPA_READY__ = true;
+
+        // <head> already fired browser PageView — mirror the SAME event_id to CAPI (do not skip tracking).
+        if (isFirstSettle && window.__FB_PIXEL_BOOT_EVENT_ID__) {
+            this.sendCapiEvent('PageView', {}, window.__FB_PIXEL_BOOT_EVENT_ID__);
             return;
         }
-        window.__FB_PIXEL_SPA_READY__ = true;
+
+        // No head bootstrap (or SPA route change): fire browser + CAPI PageView.
         this.track('PageView', {}, {
             eventID: makeEventId('PageView', 'pv_' + Date.now() + '_' + (window.location.pathname || '')),
         });

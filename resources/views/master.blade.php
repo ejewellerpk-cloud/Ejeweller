@@ -166,7 +166,8 @@
             t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script',
             'https://connect.facebook.net/en_US/fbevents.js');
             fbq('init', window.FACEBOOK_PIXEL_ID);
-            fbq('track', 'PageView', {}, {eventID: 'pv_boot_' + Date.now()});
+            window.__FB_PIXEL_BOOT_EVENT_ID__ = 'pv_boot_' + Date.now();
+            fbq('track', 'PageView', {}, {eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
             window.__FB_PIXEL_BOOTED__ = true;
         </script>
         <noscript>
