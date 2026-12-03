@@ -43,7 +43,8 @@ class SimpleProductDetailsResource extends JsonResource
             'rating_star'               => $this->rating_star,
             'rating_star_count'         => (int) $this->rating_star_count,
             'image'                     => $this->cover,
-            'images'                    => $this->previews,
+            // First gallery frame = cover (smaller WebP) so LCP matches preload; rest stay preview.
+            'images'                    => $this->galleryImagesForStorefront(),
             'taxes'                     => SimpleTaxResource::collection($this->taxes),
             'reviews'                   => ProductReviewResource::collection($this->reviews),
             'videos'                    => ProductVideoResource::collection($this->videos),
@@ -63,5 +64,26 @@ class SimpleProductDetailsResource extends JsonResource
                 'is_product_quantity_multiply' => $this->is_product_quantity_multiply
             ]
         ];
+    }
+
+    /**
+     * Prefer cover WebP for the first gallery slide (LCP); keep remaining preview frames.
+     *
+     * @return list<string>
+     */
+    private function galleryImagesForStorefront(): array
+    {
+        $previews = $this->previews;
+        if (!is_array($previews) || count($previews) === 0) {
+            $cover = (string) ($this->cover ?? '');
+            return ($cover !== '' && !str_contains($cover, 'default/product')) ? [$cover] : [];
+        }
+
+        $cover = (string) ($this->cover ?? '');
+        if ($cover !== '' && !str_contains($cover, 'default/product')) {
+            $previews[0] = $cover;
+        }
+
+        return array_values($previews);
     }
 }

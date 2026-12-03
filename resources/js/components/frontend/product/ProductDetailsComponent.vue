@@ -50,11 +50,15 @@
                                 <template v-if="media.type === 'image'">
                                     <div class="w-full h-full relative overflow-hidden flex items-center justify-center select-none cursor-pointer product-gallery-slide">
                                         <img :src="media.url" alt="product"
+                                            width="800"
+                                            height="800"
+                                            sizes="(min-width: 1024px) 40vw, (min-width: 640px) 50vw, 100vw"
                                             :loading="index === 0 ? 'eager' : 'lazy'"
-                                            :fetchpriority="index === 0 ? 'high' : 'auto'"
+                                            :fetchpriority="index === 0 ? 'high' : 'low'"
                                             decoding="async"
                                             draggable="false"
-                                            @error="$event.target.src=$store.getters['frontendSetting/lists'].theme_logo; $event.target.classList.remove('object-cover'); $event.target.classList.add('object-contain', 'bg-white', 'p-8')"
+                                            @load="index === 0 ? signalProductLcpReady() : null"
+                                            @error="onGalleryImageError($event, index)"
                                             class="w-full h-full object-cover transition-transform duration-300 ease-out origin-center pointer-events-none" />
                                     </div>
                                 </template>
@@ -173,8 +177,11 @@
                     <div @touchend="onFallbackImageTap($event)"
                         @click="onFallbackImageTap($event)"
                         class="w-full h-full relative overflow-hidden flex items-center justify-center select-none cursor-pointer product-gallery-slide rounded-2xl">
-                        <img :src="product.image" alt="products" loading="eager" fetchpriority="high" decoding="async"
-                            @error="$event.target.src=$store.getters['frontendSetting/lists'].theme_logo; $event.target.classList.remove('object-cover'); $event.target.classList.add('object-contain', 'bg-white', 'p-8')"
+                        <img :src="product.image" alt="products" width="800" height="800"
+                            sizes="(min-width: 1024px) 40vw, (min-width: 640px) 50vw, 100vw"
+                            loading="eager" fetchpriority="high" decoding="async"
+                            @load="signalProductLcpReady()"
+                            @error="onFallbackGalleryImageError($event)"
                             class="w-full h-full object-cover transition-transform duration-300 ease-out origin-center rounded-2xl" />
                     </div>
                 </div>
@@ -1003,6 +1010,7 @@ export default {
             mainSwiperActiveIndex: 0,
             gallerySliderDragged: false,
             loadToken: 0,
+            _productLcpSignaled: false,
         }
     },
     computed: {
@@ -1181,6 +1189,8 @@ export default {
     mounted() {
         this.show();
         this.scheduleEngagementWidgets();
+        // Failsafe: never leave boot PDP overlay stuck if image events miss.
+        setTimeout(() => this.signalProductLcpReady(), 1800);
     },
     beforeUnmount() {
         this.stopFlashSaleTimer();
@@ -1203,8 +1213,30 @@ export default {
         document.body.classList.remove('media-lightbox-open');
         document.body.classList.remove('image-preview-open');
         this.resetGallerySwipers();
+        this.signalProductLcpReady();
     },
     methods: {
+        signalProductLcpReady: function () {
+            if (this._productLcpSignaled) {
+                return;
+            }
+            this._productLcpSignaled = true;
+            document.documentElement.classList.add('hero-lcp-ready');
+        },
+        onGalleryImageError: function (event, index) {
+            event.target.src = this.$store.getters['frontendSetting/lists'].theme_logo;
+            event.target.classList.remove('object-cover');
+            event.target.classList.add('object-contain', 'bg-white', 'p-8');
+            if (index === 0) {
+                this.signalProductLcpReady();
+            }
+        },
+        onFallbackGalleryImageError: function (event) {
+            event.target.src = this.$store.getters['frontendSetting/lists'].theme_logo;
+            event.target.classList.remove('object-cover');
+            event.target.classList.add('object-contain', 'bg-white', 'p-8');
+            this.signalProductLcpReady();
+        },
         scheduleEngagementWidgets: function () {
             const start = () => {
                 this.tickerInterval = setInterval(() => {
@@ -2408,6 +2440,7 @@ export default {
             this.enableAddToCardButton = false;
             this.videoPosterMap = {};
             this.mainSwiperActiveIndex = 0;
+            this._productLcpSignaled = false;
             this.$store.commit('frontendProductVariation/initialVariation', []);
             this.$store.commit('frontendProductVariation/allVariation', []);
             this.props.search.slug = this.$route.params.slug;

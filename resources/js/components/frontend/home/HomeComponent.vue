@@ -3,28 +3,28 @@
         <!-- Eager hero + categories so first viewport is not hero-only -->
         <SliderComponent />
         <CategoryComponent />
-        <DeferUntilVisible class="homepage-deferred-section" min-height="120px" root-margin="80px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="140px" root-margin="80px 0px">
             <PromotionComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="280px" root-margin="140px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="360px" root-margin="140px 0px">
             <ProductSectionComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="280px" root-margin="120px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="360px" root-margin="120px 0px">
             <MostPopularComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="200px" root-margin="100px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="280px" root-margin="100px 0px">
             <FlashSaleComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="160px" root-margin="80px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="180px" root-margin="80px 0px">
             <ProductBrandComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="160px" root-margin="80px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="180px" root-margin="80px 0px">
             <OutletComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="200px" root-margin="80px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="220px" root-margin="80px 0px">
             <HomeReviewsComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="120px" root-margin="60px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="140px" root-margin="60px 0px">
             <BenefitComponent />
         </DeferUntilVisible>
     </div>
@@ -75,7 +75,7 @@ export default {
         this.warmBelowFoldChunks();
     },
     methods: {
-        /** Fire critical APIs in parallel before deferred sections mount. */
+        /** Categories are above-fold; heavier rails wait until after LCP handoff. */
         prefetchCriticalHomeData() {
             const store = this.$store;
             if (!store.getters["frontendProductCategory/lists"]?.length) {
@@ -87,17 +87,37 @@ export default {
                     status: statusEnum.ACTIVE,
                 }).catch(() => {});
             }
-            if (!store.getters["frontendProductSection/lists"]?.length) {
-                store.dispatch("frontendProductSection/lists").catch(() => {});
+
+            const prefetchRails = () => {
+                if (!store.getters["frontendProductSection/lists"]?.length) {
+                    store.dispatch("frontendProductSection/lists").catch(() => {});
+                }
+                if (!store.getters["frontendPromotion/lists"]?.length) {
+                    store.dispatch("frontendPromotion/lists", {
+                        paginate: 0,
+                        order_column: "id",
+                        order_type: "asc",
+                        status: statusEnum.ACTIVE,
+                    }).catch(() => {});
+                }
+            };
+
+            if (document.documentElement.classList.contains("hero-lcp-ready")) {
+                prefetchRails();
+                return;
             }
-            if (!store.getters["frontendPromotion/lists"]?.length) {
-                store.dispatch("frontendPromotion/lists", {
-                    paginate: 0,
-                    order_column: "id",
-                    order_type: "asc",
-                    status: statusEnum.ACTIVE,
-                }).catch(() => {});
-            }
+            const onReady = () => {
+                document.removeEventListener("app-ready", onReady);
+                // Wait a tick past overlay handoff so LCP paint isn't fighting XHRs.
+                setTimeout(prefetchRails, 350);
+            };
+            document.addEventListener("app-ready", onReady, { once: true });
+            // Fallback if app-ready already fired before this component created.
+            setTimeout(() => {
+                if (!store.getters["frontendProductSection/lists"]?.length) {
+                    prefetchRails();
+                }
+            }, 2800);
         },
         warmBelowFoldChunks() {
             const warm = () => {
@@ -105,11 +125,19 @@ export default {
                 import("./ProductSectionComponent.vue");
                 import("./MostPopularComponent.vue");
             };
-            if (typeof requestIdleCallback === "function") {
-                requestIdleCallback(warm, { timeout: 1200 });
-            } else {
-                setTimeout(warm, 250);
+            const schedule = () => {
+                if (typeof requestIdleCallback === "function") {
+                    requestIdleCallback(warm, { timeout: 2200 });
+                } else {
+                    setTimeout(warm, 600);
+                }
+            };
+            if (document.documentElement.classList.contains("hero-lcp-ready")) {
+                schedule();
+                return;
             }
+            document.addEventListener("app-ready", () => setTimeout(schedule, 400), { once: true });
+            setTimeout(schedule, 3000);
         },
     },
 };

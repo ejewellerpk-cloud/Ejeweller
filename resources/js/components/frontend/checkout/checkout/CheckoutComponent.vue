@@ -79,12 +79,12 @@
             </div>
 
             <div id="checkout-section-payment"
-                :class="validationErrors.payment ? 'mb-6 mt-6 rounded-2xl shadow-card ring-2 ring-red-500 ring-offset-2' : 'mb-6 mt-6 rounded-2xl shadow-card'">
+                :class="validationErrors.payment ? 'mb-6 mt-6 rounded-2xl shadow-card ring-2 ring-red-500 ring-offset-2 min-h-[180px]' : 'mb-6 mt-6 rounded-2xl shadow-card min-h-[180px]'">
                 <h4 class="font-bold capitalize p-4 border-b border-gray-100">
                     {{ $t('label.select_payment_method') }}
                 </h4>
 
-                <div class="grid grid-cols-2 sm:grid-cols-5 gap-4 p-4">
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-4 p-4 min-h-[124px]">
                     <div v-if="Object.keys(cashOnDelivery).length > 0 && Number(setting.site_cash_on_delivery) === ActivityEnum.ENABLE"
                         @click.prevent="selectPaymentMethod(cashOnDelivery)"
                         :class="Object.keys(paymentMethod).length > 0 && cashOnDelivery.id === paymentMethod.id ? 'border-primary/50 bg-[#FFF4F1]' : 'border-white bg-white'"
@@ -99,7 +99,7 @@
 
                     <div v-if="profile.balance >= total && credit.id" @click.prevent="selectPaymentMethod(credit)"
                         :class="Object.keys(paymentMethod).length > 0 && credit.id === paymentMethod.id ? 'border-primary/50 bg-[#FFF4F1]' : 'border-white bg-white'"
-                        class="flex flex-col items-center justify-center gap-2.5 py-4 rounded-lg shadow-xs cursor-pointer border">
+                        class="flex flex-col items-center justify-center gap-2.5 py-4 px-2 rounded-lg shadow-xs cursor-pointer border min-h-[108px]">
                         <img class="h-6" :src="credit.image" alt="payment" loading="lazy" decoding="async" />
                         <span class="text-xs font-medium">{{ credit.name }} ({{ profile.balance }})</span>
                     </div>

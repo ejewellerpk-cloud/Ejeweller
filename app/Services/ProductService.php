@@ -586,12 +586,16 @@ class ProductService
             $categories = [];
             if ($request->filled('category')) {
                 if (!blank($request->input('category'))) {
-                    $categories = ProductCategory::where(['slug' => $request->input('category')])->first();
-                    if ($categories) {
-                        $categories = $categories->descendantsAndSelf->toArray();
-                    } else {
-                        $categories = [];
-                    }
+                    $categorySlug = (string) $request->input('category');
+                    // Nested-set expansion is stable; short file-cache avoids repeat tree walks on filter flips.
+                    $categories = Cache::remember(
+                        'frontend_category_descendants_v1_' . md5($categorySlug),
+                        300,
+                        function () use ($categorySlug) {
+                            $category = ProductCategory::where(['slug' => $categorySlug])->first();
+                            return $category ? $category->descendantsAndSelf->toArray() : [];
+                        }
+                    );
                 }
             }
 

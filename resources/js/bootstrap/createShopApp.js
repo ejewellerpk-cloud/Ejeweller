@@ -164,15 +164,18 @@ export async function createShopApp(RootComponent, router, options = {}) {
         }
     }
 
-    // Mount while #app is still display:none (boot LCP hero stays visible).
-    // app-ready reveals Vue under an overlay boot hero until Slider signals hero-lcp-ready.
+    // Mount while #app is still display:none (boot LCP image stays visible).
+    // app-ready reveals Vue under an overlay boot image until the page signals hero-lcp-ready.
     app.mount("#app");
     document.documentElement.classList.add("app-ready");
-    // Non-homepage (or missing SSR hero): no overlay — show Vue immediately.
-    if (!document.getElementById("boot-lcp-hero")) {
+    // No SSR LCP boot (home hero or PDP product): show Vue immediately.
+    const hasBootLcp =
+        !!document.getElementById("boot-lcp-hero") ||
+        !!document.getElementById("boot-lcp-product");
+    if (!hasBootLcp) {
         document.documentElement.classList.add("hero-lcp-ready");
     } else {
-        // Failsafe if SliderComponent never mounts (wrong route keep-alive edge cases).
+        // Failsafe if Slider/PDP never signals ready (route keep-alive edge cases).
         setTimeout(() => {
             document.documentElement.classList.add("hero-lcp-ready");
         }, 2200);

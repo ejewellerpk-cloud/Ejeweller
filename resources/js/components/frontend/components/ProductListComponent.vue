@@ -1,7 +1,7 @@
 <template>
     <div v-if="products.length > 0" class="product-list-root contents">
         <article
-            v-for="product in products"
+            v-for="(product, cardIndex) in products"
             :key="product.id"
             :data-card-product-id="product.id"
             class="product-card group p-1 sm:p-1.5 bg-white rounded-2xl border border-gray-200/80 shadow-[0_4px_16px_rgba(0,0,0,0.05)] duration-300 transition-all ease-out cursor-pointer relative isolate z-0 block"
@@ -73,12 +73,14 @@
                                         <div class="w-2 h-2 bg-primary/40 rounded-full animate-bounce" style="animation-delay: 0.3s"></div>
                                     </div>
                                 </div>
-                                <img :src="media.url" alt="product" loading="lazy"
+                                <img :src="media.url" alt="product"
+                                    :loading="cardImageLoading(cardIndex, mediaIndex)"
+                                    :fetchpriority="cardImagePriority(cardIndex, mediaIndex)"
                                     width="400" height="500"
                                     @load="onImageLoad(product.id + '-img-' + media.imageIndex)"
                                     @error="onImageError($event, product.id + '-img-' + media.imageIndex)"
                                     :class="loadedImages[product.id + '-img-' + media.imageIndex] ? 'opacity-100' : 'opacity-0'"
-                                    class="product-card__image w-full h-full object-cover transition-all duration-700 relative z-10 pointer-events-none">
+                                    class="product-card__image w-full h-full object-cover transition-all duration-700 relative z-10 pointer-events-none bg-gray-50">
                             </div>
                             <div v-else class="w-full h-full relative">
                                 <div class="w-full h-full bg-black relative aspect-[4/5]">
@@ -144,12 +146,14 @@
                                     <div class="w-2 h-2 bg-primary/40 rounded-full animate-bounce" style="animation-delay: 0.3s"></div>
                                 </div>
                             </div>
-                            <img :src="product.cover" alt="product" loading="lazy"
+                            <img :src="product.cover" alt="product"
+                                :loading="cardImageLoading(cardIndex, 0)"
+                                :fetchpriority="cardImagePriority(cardIndex, 0)"
                                 width="400" height="500"
                                 @load="onImageLoad(product.id + '-cover')"
                                 @error="onImageError($event, product.id + '-cover')"
                                 :class="loadedImages[product.id + '-cover'] ? 'opacity-100' : 'opacity-0'"
-                                class="product-card__image w-full h-full object-cover transition-all duration-700 relative z-10 pointer-events-none">
+                                class="product-card__image w-full h-full object-cover transition-all duration-700 relative z-10 pointer-events-none bg-gray-50">
                         </template>
                         <div v-else class="w-full h-full flex items-center justify-center bg-gray-50/50 absolute inset-0 z-10">
                             <img :src="$store.getters['frontendSetting/lists'].theme_logo" alt="logo" loading="lazy"
@@ -495,6 +499,13 @@ export default {
                 return false;
             }
             return this.getCardMediaSlides(product).length > 1;
+        },
+        /** First two cards' primary image: eager for listing LCP; rest stay lazy. */
+        cardImageLoading(cardIndex, mediaIndex = 0) {
+            return cardIndex < 2 && mediaIndex === 0 ? 'eager' : 'lazy';
+        },
+        cardImagePriority(cardIndex, mediaIndex = 0) {
+            return cardIndex < 2 && mediaIndex === 0 ? 'high' : 'auto';
         },
         productRoute(product) {
             return { name: 'frontend.product.details', params: { slug: product.slug } };

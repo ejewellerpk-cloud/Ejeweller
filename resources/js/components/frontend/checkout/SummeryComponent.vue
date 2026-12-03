@@ -1,12 +1,12 @@
 <template>
-    <div class="bg-white rounded-2xl shadow-card">
+    <div class="bg-white rounded-2xl shadow-card checkout-order-summary min-h-[280px]">
         <div class="p-4 border-b border-[#EFF0F6]">
             <h3 class="text-lg font-semibold capitalize">{{ $t('label.order_summery') }}</h3>
         </div>
 
         <ul v-if="cartItems.length > 0" class="flex flex-col gap-3 p-4 border-b border-[#EFF0F6] max-h-52 overflow-y-auto thin-scrolling">
             <li v-for="(item, index) in cartItems" :key="cartLineKey(item, index)" class="flex items-start gap-2.5">
-                <img :src="item.image" :alt="item.name" loading="lazy" decoding="async" class="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-50 border border-gray-100" />
+                <img :src="item.image" :alt="item.name" width="48" height="48" loading="lazy" decoding="async" class="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-50 border border-gray-100" />
                 <div class="min-w-0 flex-1">
                     <p class="text-sm font-semibold capitalize leading-tight line-clamp-2">{{ item.name }}</p>
                     <p v-if="item.variation_id > 0" class="text-[11px] text-gray-500 truncate">{{ item.variation_names }}</p>
@@ -72,14 +72,17 @@
                     setting.site_default_currency_symbol, setting.site_currency_position) }}</dd>
             </dl>
 
-            <div v-if="totalSavings > 0" class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center justify-between shadow-sm mt-3 animate-pulse">
-                <div class="flex items-center gap-1.5 text-emerald-800 font-bold text-xs">
-                    <i class="fa-solid fa-gift text-emerald-600 text-sm"></i>
-                    <span>Total Savings on this order:</span>
+            <!-- Reserved slot avoids CLS when savings banner mounts after totals settle -->
+            <div class="mt-3 min-h-[52px]">
+                <div v-if="totalSavings > 0" class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center justify-between shadow-sm">
+                    <div class="flex items-center gap-1.5 text-emerald-800 font-bold text-xs">
+                        <i class="fa-solid fa-gift text-emerald-600 text-sm"></i>
+                        <span>Total Savings on this order:</span>
+                    </div>
+                    <span class="text-sm font-black text-emerald-700 font-sans">
+                        {{ currencyFormat(totalSavings, setting.site_digit_after_decimal_point, setting.site_default_currency_symbol, setting.site_currency_position) }}
+                    </span>
                 </div>
-                <span class="text-sm font-black text-emerald-700 font-sans">
-                    {{ currencyFormat(totalSavings, setting.site_digit_after_decimal_point, setting.site_default_currency_symbol, setting.site_currency_position) }}
-                </span>
             </div>
         </div>
     </div>

@@ -39,6 +39,8 @@ class RootController extends Controller
             || request()->is('/');
         $heroSliders    = [];
         $heroPreloadImage = null;
+        $productPreloadImage = null;
+        $isProductPage = (bool) preg_match('/^product\/([^\/]+)$/', $path, $productPathMatches);
 
         if ($isHomepage) {
             $heroSliders = Cache::remember('frontend_home_hero_sliders_v1', 120, function () {
@@ -60,9 +62,9 @@ class RootController extends Controller
             }
         }
 
-        if (preg_match('/^product\/([^\/]+)$/', $path, $matches)) {
-            $slug    = $matches[1];
-            $product = Product::with(['seo', 'brand', 'category'])
+        if ($isProductPage) {
+            $slug    = $productPathMatches[1];
+            $product = Product::with(['seo', 'brand', 'category', 'media'])
                 ->withReviewRating()
                 ->where('slug', $slug)
                 ->first();
@@ -73,15 +75,13 @@ class RootController extends Controller
                     ?: (!blank($product->description) ? strip_tags(substr($product->description, 0, 160)) : '');
                 $seoKeywords    = $product->seo?->meta_keyword;
 
-                $imagePath = '';
-                if (!empty($product->getFirstMediaUrl('product'))) {
-                    $mediaUrl  = $product->getFirstMediaUrl('product');
-                    $parsedUrl = parse_url($mediaUrl);
-                    $imagePath = $parsedUrl['path'] ?? '';
-                }
-
-                if (!empty($imagePath)) {
-                    $seoImage = request()->getSchemeAndHttpHost() . $imagePath;
+                // Prefer WebP cover conversion for LCP preload + social image (not original upload).
+                $coverUrl = (string) ($product->cover ?? '');
+                if ($coverUrl !== '' && !str_contains($coverUrl, 'default/product')) {
+                    $productPreloadImage = preg_match('#^https?://#i', $coverUrl)
+                        ? $coverUrl
+                        : url($coverUrl);
+                    $seoImage = $productPreloadImage;
                 } else {
                     $seoImage = request()->getSchemeAndHttpHost() . '/images/default/product/thumb.png';
                 }
@@ -125,17 +125,19 @@ class RootController extends Controller
         }
 
         return view('master', [
-            'analytics'        => $analytics,
-            'favicon'          => $favIcon,
-            'seoTitle'         => $seoTitle,
-            'seoDescription'   => $seoDescription,
-            'seoImage'         => $seoImage,
-            'seoKeywords'      => $seoKeywords,
-            'canonicalUrl'     => $canonicalUrl,
-            'jsonLd'           => $jsonLd,
-            'isHomepage'       => $isHomepage,
-            'heroSliders'      => $heroSliders,
-            'heroPreloadImage' => $heroPreloadImage,
+            'analytics'            => $analytics,
+            'favicon'              => $favIcon,
+            'seoTitle'             => $seoTitle,
+            'seoDescription'       => $seoDescription,
+            'seoImage'             => $seoImage,
+            'seoKeywords'          => $seoKeywords,
+            'canonicalUrl'         => $canonicalUrl,
+            'jsonLd'               => $jsonLd,
+            'isHomepage'           => $isHomepage,
+            'isProductPage'        => $isProductPage,
+            'heroSliders'          => $heroSliders,
+            'heroPreloadImage'     => $heroPreloadImage,
+            'productPreloadImage'  => $productPreloadImage,
         ]);
     }
 }

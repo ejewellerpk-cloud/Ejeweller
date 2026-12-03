@@ -152,7 +152,7 @@
             </Teleport>
 
             <div class="w-full">
-                <div class="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-12 componentLoading">
+                <div class="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-12 componentLoading min-h-[420px] sm:min-h-[480px]">
                     <LoadingContentComponent :props="loadingContent" />
                     <ProductListComponent v-if="categoryWiseProducts.length > 0" :products="categoryWiseProducts" />
                 </div>

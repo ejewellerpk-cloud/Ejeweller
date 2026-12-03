@@ -64,6 +64,11 @@
             visibility: hidden; /* reserve space; overlay boot hero paints LCP */
         }
 
+        html.app-ready:not(.hero-lcp-ready) #app .gallery-swiper-container,
+        html.app-ready:not(.hero-lcp-ready) #app .product-gallery-slide {
+            visibility: hidden; /* reserve PDP gallery space; boot product paints LCP */
+        }
+
         html.app-ready.hero-lcp-ready #boot-chrome {
             display: none !important;
         }
@@ -98,6 +103,36 @@
             object-fit: cover;
         }
 
+        /* PDP: SSR square product shell mirrors gallery aspect before Vue mounts */
+        #boot-lcp-product {
+            margin: 1rem auto 2.5rem;
+            padding-left: 1rem;
+            padding-right: 1rem;
+            max-width: 1280px;
+        }
+
+        #boot-lcp-product .boot-lcp-product-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 1rem;
+        }
+
+        #boot-lcp-product .boot-lcp-product-shell {
+            aspect-ratio: 1 / 1;
+            width: 100%;
+            max-width: 42rem;
+            overflow: hidden;
+            border-radius: 1rem;
+            background: #111827;
+        }
+
+        #boot-lcp-product img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
         @media (min-width: 640px) {
             #boot-chrome .boot-header-spacer {
                 height: 88px;
@@ -105,6 +140,10 @@
             }
             #boot-lcp-hero {
                 margin-bottom: 3rem;
+            }
+            #boot-lcp-product .boot-lcp-product-grid {
+                grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+                gap: 1.5rem;
             }
         }
     </style>
@@ -154,6 +193,8 @@
 
     @if (!empty($isHomepage) && !empty($heroPreloadImage))
         <link rel="preload" as="image" href="{{ $heroPreloadImage }}" fetchpriority="high">
+    @elseif (!empty($productPreloadImage))
+        <link rel="preload" as="image" href="{{ $productPreloadImage }}" fetchpriority="high">
     @endif
 
     <!-- FAV ICON -->
@@ -343,6 +384,22 @@
                         fetchpriority="high"
                         decoding="async"
                     >
+                </div>
+            </div>
+        @elseif (!empty($productPreloadImage))
+            <div id="boot-lcp-product">
+                <div class="boot-lcp-product-grid">
+                    <div class="boot-lcp-product-shell">
+                        <img
+                            src="{{ $productPreloadImage }}"
+                            alt=""
+                            width="800"
+                            height="800"
+                            fetchpriority="high"
+                            decoding="async"
+                        >
+                    </div>
+                    <div class="boot-lcp-product-copy" aria-hidden="true"></div>
                 </div>
             </div>
         @endif

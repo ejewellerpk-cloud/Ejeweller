@@ -1,7 +1,7 @@
 <template>
     <div v-if="show" :id="'checkout-section-' + slug"
-        :class="highlightInvalid ? 'mb-6 rounded-2xl shadow-card ring-2 ring-red-500 ring-offset-2 transition-shadow' : 'mb-6 rounded-2xl shadow-card'">
-        <div v-if="loading.isActive" class="p-4 space-y-3 animate-pulse" aria-busy="true">
+        :class="highlightInvalid ? 'mb-6 rounded-2xl shadow-card ring-2 ring-red-500 ring-offset-2 transition-shadow min-h-[220px]' : 'mb-6 rounded-2xl shadow-card min-h-[220px]'">
+        <div v-if="loading.isActive" class="p-4 space-y-3 animate-pulse min-h-[180px]" aria-busy="true">
             <div class="h-5 w-40 bg-gray-100 rounded"></div>
             <div class="h-24 bg-gray-50 rounded-xl border border-gray-100"></div>
             <div class="h-10 bg-gray-50 rounded-lg"></div>
