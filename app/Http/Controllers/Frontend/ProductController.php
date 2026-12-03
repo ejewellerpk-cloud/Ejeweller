@@ -12,6 +12,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\PaginateRequest;
 use App\Services\ProductService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 
 class ProductController extends Controller
 {
@@ -32,9 +34,24 @@ class ProductController extends Controller
         }
     }
 
-    public function show(Product $product, Request $request): SimpleProductDetailsResource|\Illuminate\Foundation\Application|\Illuminate\Http\Response|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory
+    public function show(Product $product, Request $request): SimpleProductDetailsResource|\Illuminate\Http\JsonResponse|\Illuminate\Foundation\Application|\Illuminate\Http\Response|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory
     {
         try {
+            // Guest responses are cacheable (wishlist always false). Logged-in keeps live wishlist.
+            if (!Auth::check()) {
+                $payload = Cache::remember(
+                    'frontend_product_show_guest_v2_' . $product->id,
+                    120,
+                    function () use ($product, $request) {
+                        return (new SimpleProductDetailsResource(
+                            $this->productService->showWithRelation($product, $request)
+                        ))->resolve();
+                    }
+                );
+
+                return response()->json(['data' => $payload]);
+            }
+
             return new SimpleProductDetailsResource($this->productService->showWithRelation($product, $request));
         } catch (Exception $exception) {
             return response(['status' => false, 'message' => $exception->getMessage()], 422);

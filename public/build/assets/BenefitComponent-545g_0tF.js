@@ -1,0 +1,1 @@
+import{_ as e}from"./globalState-B1lXUXxi.js";import{C as t,k as n,q as r}from"./vendor-i18n-DmJF8REU.js";import"./vendor-axios-BuNY4Ty6.js";import"./vendor-head-0qN0jnH0.js";const p={name:"BenefitComponent"};function s(c,a,m,_,i,f){const o=t("router-view");return n(),r(o)}const C=e(p,[["render",s]]);export{C as default};

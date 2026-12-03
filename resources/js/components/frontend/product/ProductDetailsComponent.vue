@@ -2435,6 +2435,18 @@ export default {
             this.$store.commit('frontendProductVariation/allVariation', []);
             this.props.search.slug = this.$route.params.slug;
 
+            // SSR boot payload: paint cover/name/price immediately (same shape as cache hit).
+            const boot = typeof window !== 'undefined' ? window.__PRODUCT_BOOT__ : null;
+            if (boot && boot.slug === this.props.search.slug && boot._boot) {
+                this.commitShowPayload(boot);
+                this.applyProductFromShowResponse(boot);
+                this.loading.isActive = false;
+                if (Number(boot.variation_count) > 0) {
+                    this.expectVariations = true;
+                }
+                this.signalProductLcpReady();
+            }
+
             // Parallel with product show — matches Quick View (no idle deferral).
             this._variationsImmediatePromise = this.loadVariationsImmediate(token, this.props.search.slug);
             this.requestProductShow(token, false);

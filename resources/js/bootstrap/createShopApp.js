@@ -1,8 +1,5 @@
 import { createApp } from "vue";
 import axios from "axios";
-import Toast from "vue-toastification";
-import VueSimpleAlert from "vue3-simple-alert";
-import VueNextSelect from "vue-next-select";
 import { createHead } from "@vueuse/head";
 
 import i18n, { loadLocaleMessages } from "../i18n";
@@ -94,10 +91,58 @@ function configureAxios(router, store) {
     );
 }
 
+function scheduleIdle(fn, timeout = 2000) {
+    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+        window.requestIdleCallback(fn, { timeout });
+    } else {
+        setTimeout(fn, Math.min(timeout, 50));
+    }
+}
+
+/**
+ * Toast / SweetAlert / vue-select are interaction-gated. Keep them off the critical
+ * modulepreload graph (were ~200KB+ of storefront imports + CSS).
+ */
+async function registerDeferredUiPlugins(app) {
+    if (typeof window !== "undefined" && window.__SHOP_UI_PLUGINS_READY__) {
+        return;
+    }
+
+    const [
+        { default: Toast },
+        { default: VueSimpleAlert },
+        { default: VueNextSelect },
+    ] = await Promise.all([
+        import("vue-toastification"),
+        import("vue3-simple-alert"),
+        import("vue-next-select"),
+    ]);
+
+    await Promise.all([
+        import("vue-toastification/dist/index.css"),
+        import("vue-next-select/dist/index.css"),
+        import("sweetalert2/dist/sweetalert2.min.css"),
+        import("../../../public/themes/default/fonts/fontawesome/fontawesome.css"),
+    ]);
+
+    app.component("vue-select", VueNextSelect);
+    app.use(VueSimpleAlert);
+    app.use(Toast, toastOptions);
+
+    if (typeof window !== "undefined") {
+        window.__SHOP_UI_PLUGINS_READY__ = true;
+        try {
+            document.dispatchEvent(new Event("shop-ui-plugins-ready"));
+        } catch (e) {
+            // ignore
+        }
+    }
+}
+
 /**
  * @param {import('vue').Component} RootComponent
  * @param {import('vue-router').Router} router
- * @param {{ store: import('vuex').Store, registerPlugins?: (app: import('vue').App) => void | Promise<void> }} options
+ * @param {{ store: import('vuex').Store, registerPlugins?: (app: import('vue').App) => void | Promise<void>, deferIconFonts?: boolean }} options
  */
 export async function createShopApp(RootComponent, router, options = {}) {
     const store = options.store;
@@ -108,43 +153,33 @@ export async function createShopApp(RootComponent, router, options = {}) {
     bindAppStore(store);
     configureAxios(router, store);
 
-    const scheduleIdle = (fn, timeout = 2000) => {
-        if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-            window.requestIdleCallback(fn, { timeout });
-        } else {
-            setTimeout(fn, 1);
-        }
-    };
-
-    // Non-critical CSS — keep off the LCP critical path on storefront.
-    const loadSecondaryCss = () =>
-        Promise.all([
-            import("vue-toastification/dist/index.css"),
-            import("vue-next-select/dist/index.css"),
-            import("sweetalert2/dist/sweetalert2.min.css"),
-            import("../../../public/themes/default/fonts/fontawesome/fontawesome.css"),
-        ]);
-
-    if (options.deferIconFonts) {
-        scheduleIdle(() => {
-            loadSecondaryCss().catch(() => {});
-        });
-    } else {
-        await loadSecondaryCss();
-    }
-
     if (Array.isArray(window.__HOME_HERO_SLIDERS__) && window.__HOME_HERO_SLIDERS__.length > 0) {
         store.commit("frontendSlider/lists", window.__HOME_HERO_SLIDERS__);
+    }
+
+    // Minimal PDP boot payload — paint name/price/cover before show API returns.
+    if (window.__PRODUCT_BOOT__ && typeof window.__PRODUCT_BOOT__ === "object") {
+        const boot = window.__PRODUCT_BOOT__;
+        if (boot.slug) {
+            store.commit("frontendProduct/show", boot);
+            const images = Array.isArray(boot.images) && boot.images.length
+                ? boot.images
+                : (boot.image ? [boot.image] : []);
+            store.commit("frontendProduct/showImages", images);
+        }
+    }
+
+    // Homepage top-bar / theme keys — avoid header CLS when settings XHR returns.
+    if (window.__SETTING_BOOT__ && typeof window.__SETTING_BOOT__ === "object") {
+        const current = store.getters["frontendSetting/lists"] || {};
+        store.commit("frontendSetting/lists", { ...current, ...window.__SETTING_BOOT__ });
     }
 
     const app = createApp(RootComponent);
     const head = createHead();
 
-    app.component("vue-select", VueNextSelect);
     app.use(router);
     app.use(store);
-    app.use(VueSimpleAlert);
-    app.use(Toast, toastOptions);
     app.use(i18n);
     app.use(head);
 
@@ -165,17 +200,15 @@ export async function createShopApp(RootComponent, router, options = {}) {
     }
 
     // Mount while #app is still display:none (boot LCP image stays visible).
-    // app-ready reveals Vue under an overlay boot image until the page signals hero-lcp-ready.
     app.mount("#app");
     document.documentElement.classList.add("app-ready");
-    // No SSR LCP boot (home hero or PDP product): show Vue immediately.
+
     const hasBootLcp =
         !!document.getElementById("boot-lcp-hero") ||
         !!document.getElementById("boot-lcp-product");
     if (!hasBootLcp) {
         document.documentElement.classList.add("hero-lcp-ready");
     } else {
-        // Failsafe if Slider/PDP never signals ready (route keep-alive edge cases).
         setTimeout(() => {
             document.documentElement.classList.add("hero-lcp-ready");
         }, 2200);
@@ -184,6 +217,29 @@ export async function createShopApp(RootComponent, router, options = {}) {
         document.dispatchEvent(new Event("app-ready"));
     } catch (e) {
         // Older browsers: pixel/GTM still load via idle/timeout fallbacks.
+    }
+
+    // Interaction UI plugins after LCP handoff — not on the critical parse path.
+    const loadUiPlugins = () => {
+        registerDeferredUiPlugins(app).catch(() => {});
+    };
+    const afterLcp = () => {
+        scheduleIdle(loadUiPlugins, options.deferIconFonts ? 2500 : 500);
+    };
+    if (document.documentElement.classList.contains("hero-lcp-ready")) {
+        afterLcp();
+    } else {
+        const mo = new MutationObserver(() => {
+            if (document.documentElement.classList.contains("hero-lcp-ready")) {
+                mo.disconnect();
+                afterLcp();
+            }
+        });
+        mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+        setTimeout(() => {
+            mo.disconnect();
+            loadUiPlugins();
+        }, 3500);
     }
 
     if (store.getters.authStatus && store.getters.authToken) {

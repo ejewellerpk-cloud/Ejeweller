@@ -1,4 +1,3 @@
-import VueSimpleAlert from "vue3-simple-alert";
 import askEnum from "../enums/modules/askEnum";
 import currencyPositionEnum from "../enums/modules/currencyPositionEnum";
 import orderStatusEnum from "../enums/modules/orderStatusEnum";
@@ -290,29 +289,33 @@ export default {
         }
     },
     destroyConfirmation: function () {
-        return new VueSimpleAlert.confirm(
-            "You will not be able to recover the deleted record!",
-            "Are you sure?",
-            "warning",
-            {
-                confirmButtonText: "Yes, Delete it!",
-                cancelButtonText: "No, Cancel!",
-                confirmButtonColor: "#696cff",
-                cancelButtonColor: "#8592a3",
-            }
+        return import("vue3-simple-alert").then(({ default: VueSimpleAlert }) =>
+            new VueSimpleAlert.confirm(
+                "You will not be able to recover the deleted record!",
+                "Are you sure?",
+                "warning",
+                {
+                    confirmButtonText: "Yes, Delete it!",
+                    cancelButtonText: "No, Cancel!",
+                    confirmButtonColor: "#696cff",
+                    cancelButtonColor: "#8592a3",
+                }
+            )
         );
     },
     submitConfirmation: function () {
-        return new VueSimpleAlert.confirm(
-            "The action cannot be reversed!",
-            "Are you sure?",
-            "warning",
-            {
-                confirmButtonText: "Yes, Confirm!",
-                cancelButtonText: "No, Cancel!",
-                confirmButtonColor: "#696cff",
-                cancelButtonColor: "#8592a3",
-            }
+        return import("vue3-simple-alert").then(({ default: VueSimpleAlert }) =>
+            new VueSimpleAlert.confirm(
+                "The action cannot be reversed!",
+                "Are you sure?",
+                "warning",
+                {
+                    confirmButtonText: "Yes, Confirm!",
+                    cancelButtonText: "No, Cancel!",
+                    confirmButtonColor: "#696cff",
+                    cancelButtonColor: "#8592a3",
+                }
+            )
         );
     },
     taxTypeClass: function (type) {
@@ -376,30 +379,34 @@ export default {
     },
 
     cancelOrder: function () {
-        return new VueSimpleAlert.confirm(
-            "You want to cancel your order?",
-            "Are you sure?",
-            "warning",
-            {
-                confirmButtonText: "Yes, Cancel it!",
-                cancelButtonText: "No, Cancel",
-                confirmButtonColor: "#696cff",
-                cancelButtonColor: "#8592a3",
-            }
+        return import("vue3-simple-alert").then(({ default: VueSimpleAlert }) =>
+            new VueSimpleAlert.confirm(
+                "You want to cancel your order?",
+                "Are you sure?",
+                "warning",
+                {
+                    confirmButtonText: "Yes, Cancel it!",
+                    cancelButtonText: "No, Cancel",
+                    confirmButtonColor: "#696cff",
+                    cancelButtonColor: "#8592a3",
+                }
+            )
         );
     },
 
     acceptOrder: function () {
-        return new VueSimpleAlert.confirm(
-            "You will not be able to cancel the order!",
-            "Are you sure?",
-            "warning",
-            {
-                confirmButtonText: "Yes, Accept it!",
-                cancelButtonText: "No, Cancel!",
-                confirmButtonColor: "#696cff",
-                cancelButtonColor: "#8592a3",
-            }
+        return import("vue3-simple-alert").then(({ default: VueSimpleAlert }) =>
+            new VueSimpleAlert.confirm(
+                "You will not be able to cancel the order!",
+                "Are you sure?",
+                "warning",
+                {
+                    confirmButtonText: "Yes, Accept it!",
+                    cancelButtonText: "No, Cancel!",
+                    confirmButtonColor: "#696cff",
+                    cancelButtonColor: "#8592a3",
+                }
+            )
         );
     },
     handleSlide: function (id) {

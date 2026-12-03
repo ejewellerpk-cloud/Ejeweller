@@ -17,7 +17,7 @@
                 <ul class="px-4 pt-4 pb-4">
                     <li v-for="(cart, index) in carts"
                         class="flex items-start gap-3 pb-4 mb-4 border-b last:mb-0 last:pb-0 last:border-none border-gray-100">
-                        <img :src="cart.image" alt="products" class="w-28 rounded-lg flex-shrink-0" />
+                        <img :src="cart.image" alt="products" width="112" height="112" loading="lazy" decoding="async" class="w-28 h-28 object-cover rounded-lg flex-shrink-0 bg-gray-50" />
 
                         <div class="relative w-full min-w-0">
                             <h4 class="font-semibold capitalize whitespace-nowrap overflow-hidden text-ellipsis mb-1 pr-1">

@@ -80,6 +80,16 @@
             background: #ffffff;
         }
 
+        /* Reserve mobile bottom nav before Vue mounts (LH shift ~0.024 on nav appear). */
+        html.boot-storefront {
+            --mobile-bottom-nav-height: 73px;
+        }
+        @media (min-width: 1024px) {
+            html.boot-storefront {
+                --mobile-bottom-nav-height: 0px;
+            }
+        }
+
         #boot-lcp-hero {
             margin: 1rem auto 2.5rem;
             padding-left: 1rem;
@@ -195,6 +205,8 @@
         <link rel="preload" as="image" href="{{ $heroPreloadImage }}" fetchpriority="high">
     @elseif (!empty($productPreloadImage))
         <link rel="preload" as="image" href="{{ $productPreloadImage }}" fetchpriority="high">
+    @elseif (!empty($listingPreloadImage))
+        <link rel="preload" as="image" href="{{ $listingPreloadImage }}" fetchpriority="high">
     @endif
 
     <!-- FAV ICON -->
@@ -238,14 +250,39 @@
             fbq('track', 'PageView', {}, {eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
             window.__FB_PIXEL_PV_SENT__ = true;
             (function deferFbEvents(){
-                var load = function(){ if(window.__loadFbEvents) window.__loadFbEvents(); };
-                if('requestIdleCallback' in window){
-                    requestIdleCallback(load, {timeout: 2500});
+                var loaded = false;
+                var load = function(){
+                    if (loaded) return;
+                    loaded = true;
+                    if(window.__loadFbEvents) window.__loadFbEvents();
+                };
+                var afterLcp = function(){
+                    if ('requestIdleCallback' in window) {
+                        requestIdleCallback(load, {timeout: 4000});
+                    } else {
+                        setTimeout(load, 1200);
+                    }
+                };
+                // Wait for hero/PDP LCP handoff so fbevents doesn't fight LCP/TBT.
+                var watchLcp = function(){
+                    if (document.documentElement.classList.contains('hero-lcp-ready')) {
+                        afterLcp();
+                        return;
+                    }
+                    var mo = new MutationObserver(function(){
+                        if (document.documentElement.classList.contains('hero-lcp-ready')) {
+                            mo.disconnect();
+                            afterLcp();
+                        }
+                    });
+                    mo.observe(document.documentElement, {attributes:true, attributeFilter:['class']});
+                };
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', watchLcp, {once:true});
                 } else {
-                    window.addEventListener('load', function(){ setTimeout(load, 1); });
+                    watchLcp();
                 }
-                document.addEventListener('app-ready', load, {once:true});
-                setTimeout(load, 3500);
+                setTimeout(load, 6000);
             })();
         </script>
         <noscript>
@@ -289,10 +326,29 @@
                         });
                     });
                 };
-                if ('requestIdleCallback' in window) requestIdleCallback(run, {timeout: 3000});
-                else window.addEventListener('load', function(){ setTimeout(run, 50); });
-                document.addEventListener('app-ready', run, {once:true});
-                setTimeout(run, 4000);
+                var afterLcp = function(){
+                    if ('requestIdleCallback' in window) requestIdleCallback(run, {timeout: 4500});
+                    else setTimeout(run, 1200);
+                };
+                var watchLcp = function(){
+                    if (document.documentElement.classList.contains('hero-lcp-ready')) {
+                        afterLcp();
+                        return;
+                    }
+                    var mo = new MutationObserver(function(){
+                        if (document.documentElement.classList.contains('hero-lcp-ready')) {
+                            mo.disconnect();
+                            afterLcp();
+                        }
+                    });
+                    mo.observe(document.documentElement, {attributes:true, attributeFilter:['class']});
+                };
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', watchLcp, {once:true});
+                } else {
+                    watchLcp();
+                }
+                setTimeout(run, 6500);
             })();
         </script>
     @endif
@@ -348,10 +404,29 @@
                     document.head.appendChild(b);
                     @endif
                 };
-                if ('requestIdleCallback' in window) requestIdleCallback(load, {timeout: 3500});
-                else window.addEventListener('load', function(){ setTimeout(load, 1); });
-                document.addEventListener('app-ready', load, {once:true});
-                setTimeout(load, 4500);
+                var afterLcp = function(){
+                    if ('requestIdleCallback' in window) requestIdleCallback(load, {timeout: 4500});
+                    else setTimeout(load, 1200);
+                };
+                var watchLcp = function(){
+                    if (document.documentElement.classList.contains('hero-lcp-ready')) {
+                        afterLcp();
+                        return;
+                    }
+                    var mo = new MutationObserver(function(){
+                        if (document.documentElement.classList.contains('hero-lcp-ready')) {
+                            mo.disconnect();
+                            afterLcp();
+                        }
+                    });
+                    mo.observe(document.documentElement, {attributes:true, attributeFilter:['class']});
+                };
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', watchLcp, {once:true});
+                } else {
+                    watchLcp();
+                }
+                setTimeout(load, 7000);
             })();
         </script>
     @endif
@@ -427,6 +502,12 @@
         window.FACEBOOK_PIXEL_CURRENCY = window.FACEBOOK_PIXEL_CURRENCY || @json($fbPixelCurrency ?? 'PKR');
         @if (!empty($heroSliders))
         window.__HOME_HERO_SLIDERS__ = @json($heroSliders);
+        @endif
+        @if (!empty($productBoot))
+        window.__PRODUCT_BOOT__ = @json($productBoot);
+        @endif
+        @if (!empty($settingBoot))
+        window.__SETTING_BOOT__ = @json($settingBoot);
         @endif
     </script>
     @php

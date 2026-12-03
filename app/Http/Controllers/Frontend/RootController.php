@@ -40,7 +40,11 @@ class RootController extends Controller
         $heroSliders    = [];
         $heroPreloadImage = null;
         $productPreloadImage = null;
+        $productBoot    = null;
+        $settingBoot    = null;
+        $listingPreloadImage = null;
         $isProductPage = (bool) preg_match('/^product\/([^\/]+)$/', $path, $productPathMatches);
+        $isProductListing = ($path === 'product') && ! $isProductPage;
 
         if ($isHomepage) {
             $heroSliders = Cache::remember('frontend_home_hero_sliders_v1', 120, function () {
@@ -65,6 +69,7 @@ class RootController extends Controller
         if ($isProductPage) {
             $slug    = $productPathMatches[1];
             $product = Product::with(['seo', 'brand', 'category', 'media'])
+                ->withCount('variations')
                 ->withReviewRating()
                 ->where('slug', $slug)
                 ->first();
@@ -121,8 +126,104 @@ class RootController extends Controller
                 }
 
                 $jsonLd = array_filter($jsonLd, fn ($v) => $v !== null);
+
+                // Minimal safe PDP boot payload — enough for first paint before show API.
+                // Full gallery/reviews/taxes still come from the JSON show endpoint.
+                $hasVariations = (int) ($product->variations_count ?? 0) > 0;
+                $basePrice = (float) ($hasVariations
+                    ? ($product->variation_price ?: $product->selling_price)
+                    : $product->selling_price);
+                $cover = (string) ($product->cover ?? '');
+                $productBoot = [
+                    'id'              => $product->id,
+                    'name'            => $product->name,
+                    'slug'            => $product->slug,
+                    'image'           => $cover,
+                    'images'          => ($cover !== '' && !str_contains($cover, 'default/product'))
+                        ? [$cover]
+                        : [],
+                    'price'           => $basePrice,
+                    'old_price'       => $basePrice,
+                    'currency_price'  => number_format($basePrice, (int) (env('CURRENCY_DECIMAL_POINT') ?: 2), '.', ''),
+                    'stock'           => (int) ($product->stock ?? 0),
+                    'sku'             => $product->sku,
+                    'variation_count' => (int) ($product->variations_count ?? 0),
+                    'wishlist'        => false,
+                    'details'         => null,
+                    'reviews'         => [],
+                    'videos'          => [],
+                    'seo'             => null,
+                    'taxes'           => [],
+                    'flash_sale'      => false,
+                    'is_offer'        => false,
+                    'discount_percentage' => 0,
+                    '_boot'           => true,
+                ];
             }
         }
+
+        // Listing LCP: preload the first visible product cover for ?category= / ?brand=.
+        if ($isProductListing) {
+            $categorySlug = trim((string) request()->query('category', ''));
+            $brandSlug = trim((string) request()->query('brand', ''));
+            if ($categorySlug !== '' || $brandSlug !== '') {
+                $listingPreloadImage = Cache::remember(
+                    'frontend_listing_lcp_v1_' . md5($categorySlug . '|' . $brandSlug),
+                    180,
+                    function () use ($categorySlug, $brandSlug) {
+                        $q = Product::query()
+                            ->where('status', Status::ACTIVE)
+                            ->with('media')
+                            ->orderByDesc('id');
+                        if ($categorySlug !== '') {
+                            $cat = \App\Models\ProductCategory::query()
+                                ->where('slug', $categorySlug)
+                                ->first();
+                            if (! $cat) {
+                                return null;
+                            }
+                            $ids = method_exists($cat, 'descendantsAndSelf')
+                                ? $cat->descendantsAndSelf()->pluck('id')->all()
+                                : [$cat->id];
+                            $q->whereIn('product_category_id', $ids);
+                        }
+                        if ($brandSlug !== '') {
+                            $q->whereHas('brand', fn ($b) => $b->where('slug', $brandSlug));
+                        }
+                        $first = $q->first();
+                        $cover = (string) ($first?->cover ?? '');
+                        if ($cover === '' || str_contains($cover, 'default/product')) {
+                            return null;
+                        }
+                        return preg_match('#^https?://#i', $cover) ? $cover : url($cover);
+                    }
+                );
+            }
+        }
+
+        // Top-bar / theme keys for storefront chrome — prevents header CLS waiting on settings XHR.
+        $settingBoot = Cache::remember('frontend_setting_boot_v1', 300, function () {
+            try {
+                $site = \Dipokhalder\Settings\Facades\Settings::group('site');
+                return [
+                    'top_bar_status'      => (string) ($site->get('top_bar_status') ?? 'inactive'),
+                    'top_bar_text'        => (string) ($site->get('top_bar_text') ?? ''),
+                    'top_bar_link'        => (string) ($site->get('top_bar_link') ?? ''),
+                    'top_bar_bg_color'    => (string) ($site->get('top_bar_bg_color') ?? '#ff5c00'),
+                    'top_bar_text_color'  => (string) ($site->get('top_bar_text_color') ?? '#ffffff'),
+                    'site_homepage_theme' => (string) ($site->get('site_homepage_theme') ?? 'default'),
+                ];
+            } catch (\Throwable $e) {
+                return [
+                    'top_bar_status' => 'inactive',
+                    'top_bar_text' => '',
+                    'top_bar_link' => '',
+                    'top_bar_bg_color' => '#ff5c00',
+                    'top_bar_text_color' => '#ffffff',
+                    'site_homepage_theme' => 'default',
+                ];
+            }
+        });
 
         return view('master', [
             'analytics'            => $analytics,
@@ -138,6 +239,9 @@ class RootController extends Controller
             'heroSliders'          => $heroSliders,
             'heroPreloadImage'     => $heroPreloadImage,
             'productPreloadImage'  => $productPreloadImage,
+            'listingPreloadImage'  => $listingPreloadImage,
+            'productBoot'          => $productBoot,
+            'settingBoot'          => $settingBoot,
         ]);
     }
 }

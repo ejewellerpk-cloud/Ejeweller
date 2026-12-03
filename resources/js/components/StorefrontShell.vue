@@ -62,7 +62,6 @@
 import { defineAsyncComponent } from "vue";
 import FrontendNavbarComponent from "./layouts/frontend/FrontendNavBarComponent";
 import FrontendFooterComponent from "./layouts/frontend/FrontendFooterComponent";
-import FrontendCartComponent from "./layouts/frontend/FrontendCartComponent";
 import FrontendMobileNavBarComponent from "./layouts/frontend/FrontendMobileNavBarComponent";
 import FrontendCookiesComponent from "./layouts/frontend/FrontendCookiesComponent";
 import { identifyAnalyticsUser } from "../services/analyticsEcommerceBridge";
@@ -82,7 +81,9 @@ export default {
             import("./layouts/frontend/FrontendMobileCategoryComponent.vue")
         ),
         FrontendMobileNavBarComponent,
-        FrontendCartComponent,
+        FrontendCartComponent: defineAsyncComponent(() =>
+            import("./layouts/frontend/FrontendCartComponent.vue")
+        ),
         FrontendNavbarComponent,
         FrontendFooterComponent,
         FrontendCookiesComponent,

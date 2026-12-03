@@ -22,10 +22,7 @@ export default {
     data() {
         return {
             visible: typeof IntersectionObserver === "undefined",
-            /** Keep reserved height until async child has had a chance to paint. */
-            settled: typeof IntersectionObserver === "undefined",
             observer: null,
-            settleTimer: null,
         };
     },
     computed: {
@@ -33,24 +30,13 @@ export default {
             return { minHeight: this.minHeight };
         },
         rootStyle() {
-            // Avoid 140px → 0 → skeleton → content CLS when the slot mounts empty.
-            if (this.settled) {
-                return undefined;
-            }
+            // Keep the floor forever. Clearing min-height on settle caused the largest
+            // homepage CLS (LH layout-shifts on .homepage-deferred-section).
             return { minHeight: this.minHeight };
-        },
-    },
-    watch: {
-        visible(now) {
-            if (!now) {
-                return;
-            }
-            this.scheduleSettle();
         },
     },
     mounted() {
         if (this.visible) {
-            this.scheduleSettle();
             return;
         }
         this.observer = new IntersectionObserver(
@@ -66,22 +52,8 @@ export default {
     },
     beforeUnmount() {
         this.teardown();
-        if (this.settleTimer) {
-            clearTimeout(this.settleTimer);
-            this.settleTimer = null;
-        }
     },
     methods: {
-        scheduleSettle() {
-            if (this.settleTimer) {
-                clearTimeout(this.settleTimer);
-            }
-            // Allow async chunk + skeleton/content to mount before releasing the floor.
-            this.settleTimer = setTimeout(() => {
-                this.settled = true;
-                this.settleTimer = null;
-            }, 450);
-        },
         teardown() {
             if (this.observer) {
                 this.observer.disconnect();

@@ -500,14 +500,17 @@ export default {
             }
             return this.getCardMediaSlides(product).length > 1;
         },
-        /** First two cards' primary image: eager for listing LCP; rest stay lazy. */
+        /**
+         * Only the true ATF LCP candidate gets eager+high.
+         * Second card stays eager on mobile 2-col but auto priority (Phase 4 LH guidance).
+         */
         cardImageLoading(cardIndex, mediaIndex = 0) {
             return cardIndex < 2 && mediaIndex === 0 ? 'eager' : 'lazy';
         },
         cardImagePriority(cardIndex, mediaIndex = 0) {
-            return cardIndex < 2 && mediaIndex === 0 ? 'high' : 'auto';
+            return cardIndex === 0 && mediaIndex === 0 ? 'high' : 'auto';
         },
-        /** Eager LCP candidates stay visible immediately (opacity gate delayed paint/CLS). */
+        /** First-row images stay visible immediately (opacity gate delayed paint/CLS). */
         cardImageVisible(key, cardIndex, mediaIndex = 0) {
             if (cardIndex < 2 && mediaIndex === 0) {
                 return true;
