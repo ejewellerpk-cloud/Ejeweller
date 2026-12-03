@@ -157,6 +157,23 @@ class FbCapiService
         SendFbCapiEvent::dispatch($eventName, $eventData, $formattedUserData, $customData, null);
     }
 
+    /**
+     * Meta requires ISO-4217 currency codes (e.g. PKR). Store display codes like "Rs" must be mapped.
+     */
+    public function metaCurrencyCode(?string $code): string
+    {
+        $raw = strtoupper(trim((string) $code));
+        if ($raw === '' || $raw === 'RS' || $raw === 'RS.' || $raw === 'PKR.' || $raw === 'RUPEE' || $raw === 'RUPEES') {
+            return 'PKR';
+        }
+        // Already ISO-ish (3 letters)
+        if (preg_match('/^[A-Z]{3}$/', $raw)) {
+            return $raw;
+        }
+
+        return 'PKR';
+    }
+
     public function normalizeCustomData(array $customData): array
     {
         if (isset($customData['content_ids']) && is_array($customData['content_ids'])) {
@@ -170,6 +187,11 @@ class FbCapiService
         }
         if (isset($customData['num_items'])) {
             $customData['num_items'] = (int) $customData['num_items'];
+        }
+        if (array_key_exists('currency', $customData)) {
+            $customData['currency'] = $this->metaCurrencyCode(
+                $customData['currency'] !== null ? (string) $customData['currency'] : null
+            );
         }
 
         return $customData;
@@ -265,7 +287,7 @@ class FbCapiService
 
         $currencyId = \Dipokhalder\Settings\Facades\Settings::group('site')->get('site_default_currency');
         $currency = \App\Models\Currency::find($currencyId);
-        $currencyCode = $currency ? $currency->code : 'PKR';
+        $currencyCode = $this->metaCurrencyCode($currency?->code);
 
         $customData = $this->normalizeCustomData([
             'value' => (float) $order->total,

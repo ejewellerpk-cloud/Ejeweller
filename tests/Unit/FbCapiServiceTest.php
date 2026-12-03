@@ -55,4 +55,14 @@ class FbCapiServiceTest extends TestCase
         $serial = '03122699';
         $this->assertSame('purchase_' . $serial, 'purchase_' . $serial);
     }
+
+    public function test_meta_currency_maps_rs_to_pkr(): void
+    {
+        $this->assertSame('PKR', $this->service->metaCurrencyCode('Rs'));
+        $this->assertSame('PKR', $this->service->metaCurrencyCode('rs'));
+        $this->assertSame('PKR', $this->service->metaCurrencyCode('PKR'));
+        $this->assertSame('USD', $this->service->metaCurrencyCode('usd'));
+        $out = $this->service->normalizeCustomData(['currency' => 'Rs', 'value' => 10]);
+        $this->assertSame('PKR', $out['currency']);
+    }
 }

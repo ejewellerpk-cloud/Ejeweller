@@ -96,7 +96,12 @@ function parseMoney(value) {
 }
 
 function currencyCode() {
-    return window.FACEBOOK_PIXEL_CURRENCY || 'PKR';
+    const raw = String(window.FACEBOOK_PIXEL_CURRENCY || 'PKR').trim().toUpperCase();
+    // Meta requires ISO-4217; store may use display code "Rs".
+    if (!raw || raw === 'RS' || raw === 'RS.' || raw === 'PKR.' || raw === 'RUPEE' || raw === 'RUPEES') {
+        return 'PKR';
+    }
+    return /^[A-Z]{3}$/.test(raw) ? raw : 'PKR';
 }
 
 function pixelId() {

@@ -31,7 +31,7 @@ Purchase        → fbq browser + server outbox only (public CAPI ignores Purcha
 | `site_facebook_capi_token` | CAPI only |
 | `site_facebook_capi_status` = Enable | CAPI only |
 | `site_facebook_capi_test_code` | Optional Test Events |
-| Currency from `site_default_currency` | Event `currency` (default PKR) |
+| Currency from `site_default_currency` | Event `currency` — mapped to ISO-4217 (`Rs` → `PKR`) for Pixel + CAPI |
 
 If CAPI disabled/missing token → job no-ops; Pixel can still fire.
 

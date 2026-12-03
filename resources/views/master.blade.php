@@ -151,7 +151,12 @@
     {{-- Meta Pixel: load in <head> so Meta Pixel Helper / Events Manager see it on every device --}}
     @php
         $fbPixelId = trim((string) Settings::group('site')->get('site_facebook_pixel_id'));
-        $fbPixelCurrency = \App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR';
+        $fbPixelCurrencyRaw = strtoupper(trim((string) (\App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR')));
+        // Meta Pixel/CAPI need ISO-4217 (PKR), not store display symbols like "Rs".
+        $fbPixelCurrency = in_array($fbPixelCurrencyRaw, ['', 'RS', 'RS.', 'PKR.', 'RUPEE', 'RUPEES'], true)
+            || !preg_match('/^[A-Z]{3}$/', $fbPixelCurrencyRaw)
+            ? 'PKR'
+            : $fbPixelCurrencyRaw;
         $fbBootStorefront = !request()->is('admin')
             && !request()->is('admin/*')
             && !request()->is('exception');
@@ -291,7 +296,7 @@
         window.APP_DEMO = "{{ config('app.demo') }}";
         window.APP_KEY = "{{ config('app.api_key') }}";
         window.FACEBOOK_PIXEL_ID = window.FACEBOOK_PIXEL_ID || "{{ Settings::group('site')->get('site_facebook_pixel_id') }}";
-        window.FACEBOOK_PIXEL_CURRENCY = window.FACEBOOK_PIXEL_CURRENCY || "{{ \App\Models\Currency::find(Settings::group('site')->get('site_default_currency'))?->code ?? 'PKR' }}";
+        window.FACEBOOK_PIXEL_CURRENCY = window.FACEBOOK_PIXEL_CURRENCY || @json($fbPixelCurrency ?? 'PKR');
         @if (!empty($heroSliders))
         window.__HOME_HERO_SLIDERS__ = @json($heroSliders);
         @endif
