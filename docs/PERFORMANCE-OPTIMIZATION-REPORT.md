@@ -12,6 +12,8 @@ Implemented P0 + high-impact P1/P2 optimizations from the audit. Production Vite
 
 **Largest verified first-party win:** storefront no longer ships the admin Vuex graph (`appZone` ~357 KB removed from storefront initial load). Initial storefront entry graph measured locally after build: **~626 KB** (was ~950 KB including `appZone`).
 
+**Post-deploy PSI (home mobile, 3 Dec 2026 10:36 PM):** Performance **17 → 33**. FCP **0.8 s**, TBT **430 ms**, LCP still **8.5 s**, CLS still **1.665**. Optimized build confirmed live (`storefront-BCd0OeYC.js`, no `appZone`).
+
 ---
 
 ## 2. Changes by priority
@@ -89,20 +91,42 @@ From audit Lighthouse 12 / PSI (3 Dec 2026), production:
 
 ---
 
-## 6. Lab metrics — after
+## 6. Lab metrics — after (measured)
 
-*Filled after deploy + re-measure on the same URLs.*
+### Homepage — PageSpeed Insights mobile (user report, 3 Dec 2026 10:36 PM GMT+5)
+
+Emulated Moto G Power · Lighthouse 13.6.0 · Slow 4G · HeadlessChromium 157.
+
+| Metric | Before (PSI mobile) | After (PSI mobile) | Delta |
+|--------|---------------------|--------------------|-------|
+| **Performance** | **17** | **33** | **+16** (~94% score lift; still “poor” band) |
+| **FCP** | (LH lab 5.5 s) | **0.8 s** | Large improvement vs prior LH lab |
+| **LCP** | (LH lab 11.0 s) | **8.5 s** | ~**23%** faster vs prior LH LCP — **not yet 50%** |
+| **TBT** | (LH lab 8190 ms) | **430 ms** | ~**95%** lower vs prior LH TBT |
+| **CLS** | 1.578 (PSI) / 2.048 (LH) | **1.665** | Still critical — little/no CLS win |
+| **Speed Index** | (LH lab 15.8 s) | **6.4 s** | ~**59%** faster vs prior LH SI |
+| Accessibility | 77 | 77 | — |
+| Best Practices | 96 | 100 | +4 |
+| SEO | 92 | 92 | — |
+
+**Production asset check (same session):** `storefront-BCd0OeYC.js`, no `appZone`, deferred Pixel/GTM stubs present.
+
+### Remaining PSI insights (home mobile)
+
+- Improve image delivery (~1775 KiB) — primary LCP drag
+- Render-blocking requests (~990 ms)
+- Unused JS (~188 KiB) / unused CSS (~50 KiB)
+- CLS culprits + missing width/height on some images
+- 3rd parties still on the page after deferred load
+- Cache lifetimes (~240 KiB est.) for third-party scripts
 
 | Page | Form | Perf | LCP | TBT | CLS | FCP | Notes |
 |------|------|------|-----|-----|-----|------|-------|
-| Home | Mobile LH | _pending deploy_ | | | | | |
-| Home | Desktop LH | | | | | | |
-| Listing | Mobile LH | | | | | | |
-| PDP | Mobile LH | | | | | | |
-| Cart | Mobile LH | | | | | | |
-| Checkout | Mobile LH | | | | | | |
+| Home | Mobile PSI | **33** | **8.5 s** | **430 ms** | **1.665** | **0.8 s** | Measured 10:36 PM |
+| Home | Desktop PSI | _not in this report_ | | | | | |
+| Listing / PDP / Cart / Checkout | — | _not re-measured yet_ | | | | | |
 
-**Claim policy:** No “50% faster” claim until after table is populated with measured values.
+**50% loading-time claim:** **Not met for LCP** yet (8.5 s vs 11.0 s lab ≈ 23%). **SI and TBT** show large measured gains vs prior Lighthouse lab. Next wave should target hero/image LCP + CLS.
 
 ---
 
