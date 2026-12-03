@@ -472,3 +472,14 @@ Base: `/api/admin/campaigns` (auth + `campaigns` permission).
 ---
 
 *Last aligned with Campaign Hub + `MarketingCampaignService` behavior including product-title Meta ad naming and product-page landing enforcement.*
+
+---
+
+## 13. Measurement add-ons (Wave A)
+
+| Action | Endpoint / UI |
+|--------|----------------|
+| Pull Meta Ads Insights into Hub spend | `POST /api/admin/campaigns/sync-meta-spend` — Performance tab → **Sync Meta spend** |
+| Lookalike from customer segment | `POST /api/admin/campaigns/audiences/lookalike` — Audiences → **Create lookalike** (1% / PK default) |
+
+Spend rows from Insights use `notes = meta-insights-sync` and upsert by campaign + date. ROAS still pairs that spend with **UTM-attributed** store orders (not Meta-reported purchases).
