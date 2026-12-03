@@ -3,7 +3,7 @@
         <!-- Eager hero + categories so first viewport is not hero-only -->
         <SliderComponent />
         <CategoryComponent />
-        <DeferUntilVisible class="homepage-deferred-section" min-height="140px" root-margin="80px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="200px" root-margin="80px 0px">
             <PromotionComponent />
         </DeferUntilVisible>
         <DeferUntilVisible class="homepage-deferred-section" min-height="360px" root-margin="140px 0px">

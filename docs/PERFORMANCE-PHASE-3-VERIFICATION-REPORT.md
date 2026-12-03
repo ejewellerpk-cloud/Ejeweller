@@ -148,31 +148,50 @@ Live assets confirmed: `storefront-DYBKVxbL.js`, `app-CXcWy391.css` (Phase 3 fol
 ## 5. Remaining bottlenecks
 
 1. **Main-thread JS** still dominates home TBT (axios / navigation / storefront / third parties).
-2. **Homepage CLS** still ~1.0+ — deferred rails + install modal + late content.
+2. **Homepage CLS** still ~1.0+ — deferred rails + install modal + late content (partially addressed in post-verify follow-up below; **not re-measured**).
 3. **PDP LCP** still waits on Vue chunk + show API despite SSR preload/boot (~9 s lab).
-4. **Listing LCP/CLS** still weak on real `/product?category=` route.
+4. **Listing LCP/CLS** still weak on real `/product?category=` route (duplicate skeleton removed in follow-up; **not re-measured**).
 5. **Facebook + GTM** deferred but still costly after load (must keep).
 6. **Shared-hosting TTFB** ~400–970 ms.
-7. Next high-impact candidates (from Phase 3 explore, not implemented here): inline `__PRODUCT_SHOW__` SSR payload; show-query aggregate cache; further checkout skeleton fidelity.
+7. Next high-impact candidates: inline `__PRODUCT_SHOW__` SSR payload; show-query aggregate cache; settings/top-bar early paint; further checkout skeleton fidelity.
 
 ---
 
-## 6. Recommended next steps
+## 6. Post-verification CLS follow-up (shipped after lab pass)
 
-1. Paste PSI UI results when quota resets (home M/D).
-2. Phase 4 focus: **inline PDP show payload** + skip gallery skeleton when boot image exists.
-3. Home: finish CLS (install modal, category/rail reserved heights, reduce early chrome work).
-4. Listing: confirm eager logic for multi-image cards; reduce layout shift on filter/results paint.
+Implemented from home/listing explore findings. **Lab numbers in §3 are pre-follow-up.** Re-run LH after deploy to update.
+
+| Change | Intent |
+|--------|--------|
+| `DeferUntilVisible` keeps `minHeight` until ~450 ms after mount | Stop placeholder → 0 → content CLS |
+| Category section `min-h-[294px] sm:min-h-[410px]` | Match real category grid height |
+| Larger `contain-intrinsic-size` for deferred sections | Reduce content-visibility CLS |
+| Listing: remove outer `product-grid` skeleton; keep in-grid only | Stop ~1400px skeleton swap CLS |
+| Listing cards `:lite="true"` | Cover-only first paint (no per-card Swiper) |
+| First two cards: no opacity-0 / bounce gate | Eager LCP candidates paint immediately |
+| Sitemap category/brand URLs → `/product?category=` / `?brand=` | Align crawl URLs with SPA routes |
+
+Expected new production hashes after this push: `storefront-B57GxM3E.js`, `app-Dzq50Ucb.css`.
+
+---
+
+## 7. Recommended next steps
+
+1. Deploy follow-up → re-measure home + listing mobile LH (CLS / LCP).
+2. Paste PSI UI results when quota resets (home M/D).
+3. Phase 4 focus: **inline PDP show payload** + skip gallery skeleton when boot image exists.
+4. Home: top-bar / settings early availability; install modal CLS.
 5. Keep Pixel/CAPI/event IDs intact in every change.
 
 ---
 
-## 7. Verdict
+## 8. Verdict
 
 | Area | Verdict |
 |------|---------|
-| Phase 3 **deployed & wired** on production | **Verified** |
-| Phase 3 **CWV targets** | **Not achieved** on lab evidence |
+| Phase 3 **deployed & wired** on production | **Verified** (pre-follow-up hashes in §1) |
+| Phase 3 **CWV targets** | **Not achieved** on lab evidence in §3 |
 | Strongest measured win | **PDP** (score/TBT/FCP/SI; LCP down but still >2.5 s) |
 | Checkout CLS | **Improved**, not green |
-| Ready for further optimization | **Yes** — verification complete; no business-logic/tracking removals in this pass |
+| Post-verify CLS patches | **Shipped locally** — await deploy + re-measure |
+| Ready for further optimization | **Yes** — no business-logic/tracking removals |

@@ -17,7 +17,7 @@ class SitemapController extends Controller
 
         $urls = [
             ['loc' => $base . '/', 'changefreq' => 'daily', 'priority' => '1.0'],
-            ['loc' => $base . '/products', 'changefreq' => 'daily', 'priority' => '0.9'],
+            ['loc' => $base . '/product', 'changefreq' => 'daily', 'priority' => '0.9'],
             ['loc' => $base . '/offers', 'changefreq' => 'daily', 'priority' => '0.8'],
             ['loc' => $base . '/flash-sale', 'changefreq' => 'daily', 'priority' => '0.8'],
             ['loc' => $base . '/track-order', 'changefreq' => 'monthly', 'priority' => '0.4'],
@@ -32,8 +32,9 @@ class SitemapController extends Controller
                 if (!$category->slug) {
                     return;
                 }
+                // Storefront listing uses /product?category={slug} (SPA), not /product-category/...
                 $urls[] = [
-                    'loc'        => $base . '/product-category/' . $category->slug,
+                    'loc'        => $base . '/product?category=' . rawurlencode($category->slug),
                     'lastmod'    => optional($category->updated_at)->toAtomString(),
                     'changefreq' => 'weekly',
                     'priority'   => '0.7',
@@ -50,7 +51,7 @@ class SitemapController extends Controller
                     return;
                 }
                 $urls[] = [
-                    'loc'        => $base . '/product-brand/' . $brand->slug,
+                    'loc'        => $base . '/product?brand=' . rawurlencode($brand->slug),
                     'lastmod'    => optional($brand->updated_at)->toAtomString(),
                     'changefreq' => 'weekly',
                     'priority'   => '0.6',

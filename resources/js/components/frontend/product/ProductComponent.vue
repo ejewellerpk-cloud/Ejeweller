@@ -1,12 +1,13 @@
 <template>
-    <LoadingComponent v-if="loading.isActive" :props="loading" :is-full-screen="false" skeleton="product-grid" skeleton-columns="shop" :skeleton-count="8" />
+    <!-- Single in-grid skeleton only — outer product-grid skeleton caused ~1400px CLS when results arrived. -->
     <section class="shop-page mb-4 sm:mb-6 shop-page--mobile-nav-pad lg:pb-8">
         <div class="container mt-2 sm:mt-4 px-3 sm:px-4 md:px-6">
             <!-- Sticky: search + filters -->
             <div class="shop-page-sticky shop-page-sticky-bar sticky z-40 -mx-3 px-3 sm:-mx-4 sm:px-4 md:-mx-6 md:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-3 mb-2 sm:mb-3 bg-white lg:bg-white/95 lg:backdrop-blur-md border-b border-gray-100 shadow-sm">
-                <CategoryBreadcrumbComponent
-                    v-if="typeof $route.query.category !== 'undefined' && $route.query.category !== ''"
-                    :categories="ancestorsAndSelfCategories" class="mb-2 text-sm" />
+                <div v-if="typeof $route.query.category !== 'undefined' && $route.query.category !== ''" class="min-h-[28px] mb-2">
+                    <CategoryBreadcrumbComponent
+                        :categories="ancestorsAndSelfCategories" class="text-sm" />
+                </div>
 
                 <div class="w-full relative flex items-center gap-1.5 sm:gap-3">
                     <button @click="$router.go(-1)" type="button" class="shop-touch-btn w-9 h-9 sm:w-10 sm:h-10 flex-shrink-0 flex items-center justify-center rounded-full hover:bg-gray-100 transition-colors">
@@ -154,7 +155,8 @@
             <div class="w-full">
                 <div class="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-12 componentLoading min-h-[420px] sm:min-h-[480px]">
                     <LoadingContentComponent :props="loadingContent" />
-                    <ProductListComponent v-if="categoryWiseProducts.length > 0" :products="categoryWiseProducts" />
+                    <!-- lite: cover-only cards on first paint (no per-card Swiper / video) -->
+                    <ProductListComponent v-if="categoryWiseProducts.length > 0" :products="categoryWiseProducts" :lite="true" />
                 </div>
                 <p v-if="!loading.isActive && !loadingContent.isActive && categoryWiseProducts.length === 0"
                     class="text-center text-gray-500 py-12 text-sm sm:text-base">
@@ -194,7 +196,6 @@ export default {
     components: {
         CategoryBreadcrumbComponent,
         LoadingContentComponent,
-        LoadingComponent,
         ProductListComponent,
         VueSimpleRangeSlider
     },

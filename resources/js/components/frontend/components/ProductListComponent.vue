@@ -66,7 +66,7 @@
                             :key="`card-media-${product.id}-${media.type}-${mediaIndex}`"
                         >
                             <div v-if="media.type === 'image'" class="w-full h-full relative bg-gray-50">
-                                <div class="absolute inset-0 flex items-center justify-center" v-if="!loadedImages[product.id + '-img-' + media.imageIndex]">
+                                <div class="absolute inset-0 flex items-center justify-center" v-if="!(cardIndex < 2 && mediaIndex === 0) && !loadedImages[product.id + '-img-' + media.imageIndex]">
                                     <div class="flex gap-1.5">
                                         <div class="w-2 h-2 bg-primary/40 rounded-full animate-bounce"></div>
                                         <div class="w-2 h-2 bg-primary/40 rounded-full animate-bounce" style="animation-delay: 0.15s"></div>
@@ -79,7 +79,7 @@
                                     width="400" height="500"
                                     @load="onImageLoad(product.id + '-img-' + media.imageIndex)"
                                     @error="onImageError($event, product.id + '-img-' + media.imageIndex)"
-                                    :class="loadedImages[product.id + '-img-' + media.imageIndex] ? 'opacity-100' : 'opacity-0'"
+                                    :class="cardImageVisible(product.id + '-img-' + media.imageIndex, cardIndex, mediaIndex) ? 'opacity-100' : 'opacity-0'"
                                     class="product-card__image w-full h-full object-cover transition-all duration-700 relative z-10 pointer-events-none bg-gray-50">
                             </div>
                             <div v-else class="w-full h-full relative">
@@ -139,7 +139,7 @@
 
                     <div v-else class="w-full h-full block relative bg-gray-50">
                         <template v-if="product.cover && !product.cover.includes('default/product')">
-                            <div class="absolute inset-0 flex items-center justify-center" v-if="!loadedImages[product.id + '-cover']">
+                            <div class="absolute inset-0 flex items-center justify-center" v-if="cardIndex >= 2 && !loadedImages[product.id + '-cover']">
                                 <div class="flex gap-1.5">
                                     <div class="w-2 h-2 bg-primary/40 rounded-full animate-bounce"></div>
                                     <div class="w-2 h-2 bg-primary/40 rounded-full animate-bounce" style="animation-delay: 0.15s"></div>
@@ -152,7 +152,7 @@
                                 width="400" height="500"
                                 @load="onImageLoad(product.id + '-cover')"
                                 @error="onImageError($event, product.id + '-cover')"
-                                :class="loadedImages[product.id + '-cover'] ? 'opacity-100' : 'opacity-0'"
+                                :class="cardImageVisible(product.id + '-cover', cardIndex, 0) ? 'opacity-100' : 'opacity-0'"
                                 class="product-card__image w-full h-full object-cover transition-all duration-700 relative z-10 pointer-events-none bg-gray-50">
                         </template>
                         <div v-else class="w-full h-full flex items-center justify-center bg-gray-50/50 absolute inset-0 z-10">
@@ -506,6 +506,13 @@ export default {
         },
         cardImagePriority(cardIndex, mediaIndex = 0) {
             return cardIndex < 2 && mediaIndex === 0 ? 'high' : 'auto';
+        },
+        /** Eager LCP candidates stay visible immediately (opacity gate delayed paint/CLS). */
+        cardImageVisible(key, cardIndex, mediaIndex = 0) {
+            if (cardIndex < 2 && mediaIndex === 0) {
+                return true;
+            }
+            return !!this.loadedImages[key];
         },
         productRoute(product) {
             return { name: 'frontend.product.details', params: { slug: product.slug } };

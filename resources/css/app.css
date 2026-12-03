@@ -741,15 +741,15 @@
         touch-action: pan-y pinch-zoom;
     }
 
-    /* Shopify-style: skip paint work for off-screen homepage blocks */
+    /* Skip paint for off-screen homepage blocks; intrinsic size ≈ real rail height to limit CLS */
     .homepage-deferred-section {
         content-visibility: auto;
-        contain-intrinsic-size: auto 240px;
+        contain-intrinsic-size: auto 360px;
     }
 
     .homepage-section-block {
         content-visibility: auto;
-        contain-intrinsic-size: auto 320px;
+        contain-intrinsic-size: auto 450px;
     }
 
     /* Native product rail — smoother than nested Swiper on mobile */
