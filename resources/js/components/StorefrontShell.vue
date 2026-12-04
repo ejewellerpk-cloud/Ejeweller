@@ -46,7 +46,7 @@
         <a
             v-if="showWhatsappFloating"
             :href="'https://wa.me/' + (setting.whatsapp_calling_code + setting.whatsapp_number).replace(/[^0-9]/g, '')"
-            class="whatsapp-btn fixed z-[10000] flex items-center justify-center rounded-full bg-[#25D366] text-white hover:scale-110 active:scale-95 transition-all duration-300 shadow-[0_4px_15px_rgba(37,211,102,0.35)]"
+            class="whatsapp-btn fixed z-40 flex items-center justify-center rounded-full bg-[#25D366] text-white hover:scale-110 active:scale-95 transition-all duration-300 shadow-[0_4px_15px_rgba(37,211,102,0.35)]"
             :class="whatsappClass"
             target="_blank"
             title="Chat with us on WhatsApp"

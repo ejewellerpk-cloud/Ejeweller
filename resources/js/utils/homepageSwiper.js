@@ -10,7 +10,8 @@ const scrollFriendlyTouch = {
     followFinger: true,
     touchRatio: 1,
     touchAngle: 50,
-    threshold: 8,
+    // Higher threshold reduces swipe-then-navigate on category/brand router-links.
+    threshold: 14,
     touchStartPreventDefault: false,
     passiveListeners: true,
     touchReleaseOnEdges: true,
@@ -21,6 +22,8 @@ const scrollFriendlyTouch = {
     preventInteractionOnTransition: false,
     simulateTouch: true,
     allowTouchMove: true,
+    preventClicks: true,
+    preventClicksPropagation: true,
 };
 
 /** Categories, brands, outlets, promotions */
@@ -31,7 +34,7 @@ export const homepageRowSwiperProps = {
 /** Product rows that contain nested card image swipers */
 export const homepageProductRowSwiperProps = {
     ...scrollFriendlyTouch,
-    threshold: 12,
+    threshold: 18,
     touchAngle: 45,
 };
 
@@ -39,5 +42,5 @@ export const homepageProductRowSwiperProps = {
 export const homepageHeroSwiperProps = {
     ...scrollFriendlyTouch,
     touchAngle: 55,
-    threshold: 10,
+    threshold: 14,
 };

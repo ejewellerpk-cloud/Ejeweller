@@ -9,15 +9,17 @@
 export const TAP_SLOP_PX = 14;
 export const SCROLL_SLOP_PX = 24;
 export const SWIPE_SLOP_PX = 18;
+/** Horizontal pans inside native product rails (homepage sections). */
+export const RAIL_PAN_SLOP_PX = 8;
 export const TOUCH_NAV_DEDUPE_MS = 400;
 
-/** Nested swiper inside homepage product rows — vertical scroll stays native. */
+/** Nested swiper inside product cards — threshold must match SWIPE_SLOP_PX. */
 export const productCardSwiperProps = {
     nested: true,
     followFinger: true,
     touchRatio: 1,
     touchAngle: 35,
-    threshold: 12,
+    threshold: SWIPE_SLOP_PX,
     touchStartPreventDefault: false,
     passiveListeners: true,
     touchReleaseOnEdges: true,
@@ -29,6 +31,8 @@ export const productCardSwiperProps = {
     simulateTouch: true,
     allowTouchMove: true,
     slideToClickedSlide: false,
+    preventClicks: true,
+    preventClicksPropagation: true,
 };
 
 export function isFinePointerDevice() {
@@ -73,7 +77,7 @@ export function noteSliderTouchEnd(session, endSlideIndex = null) {
     }
 }
 
-export function classifyTouchIntent(session, endPoint) {
+export function classifyTouchIntent(session, endPoint, options = {}) {
     if (!session || !endPoint) {
         return 'unknown';
     }
@@ -82,13 +86,15 @@ export function classifyTouchIntent(session, endPoint) {
     const dy = endPoint.y - session.startY;
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
+    const inRail = Boolean(options.inRail);
 
     const slideChanged =
         session.startSlideIndex != null
         && session.endSlideIndex != null
         && session.startSlideIndex !== session.endSlideIndex;
 
-    if (slideChanged) {
+    // Swiper already consumed the gesture — never treat as product tap.
+    if (session.sliderDragged || slideChanged) {
         return 'swipe';
     }
 
@@ -100,12 +106,30 @@ export function classifyTouchIntent(session, endPoint) {
         return 'swipe';
     }
 
-    // Tiny jitter / Swiper first-move without a real slide change = tap
-    return 'tap';
+    // Homepage rails scroll with smaller pans than card swipe slop.
+    if (inRail && absX >= RAIL_PAN_SLOP_PX && absX > absY) {
+        return 'swipe';
+    }
+
+    // Only near-zero movement counts as a tap; mid-range gestures stay unknown
+    // so synthetic click can still open when touch classification is ambiguous.
+    if (absX <= TAP_SLOP_PX && absY <= TAP_SLOP_PX) {
+        return 'tap';
+    }
+
+    return 'unknown';
 }
 
-export function shouldOpenProductFromTouch(session, endPoint) {
-    return classifyTouchIntent(session, endPoint) === 'tap';
+export function shouldOpenProductFromTouch(session, endPoint, options = {}) {
+    return classifyTouchIntent(session, endPoint, options) === 'tap';
+}
+
+export function isProductCardInRail(target) {
+    return Boolean(
+        target?.closest?.(
+            '.homepage-product-rail, .related-marquee-viewport, .related-marquee-item, [data-product-rail]'
+        )
+    );
 }
 
 export function shouldSkipDuplicateClick(productId, navTimestamps) {

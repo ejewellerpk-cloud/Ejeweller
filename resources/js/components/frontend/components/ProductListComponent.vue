@@ -20,7 +20,7 @@
 
                 <div class="absolute top-2 left-2 z-30 flex flex-col gap-1 items-start pointer-events-none max-w-[calc(100%-3rem)]">
                     <span v-for="badge in getProductBadges(product)" :key="badge.key"
-                        class="product-card-badge inline-flex items-center gap-0.5 font-extrabold rounded-full pointer-events-auto max-w-full truncate"
+                        class="product-card-badge inline-flex items-center gap-0.5 font-extrabold rounded-full pointer-events-none max-w-full truncate"
                         :class="badgeClass(badge.type)">
                         <i v-if="badge.icon" :class="badge.icon" class="text-[8px] shrink-0"></i>
                         <span class="truncate">{{ badge.label }}</span>
@@ -277,9 +277,10 @@ import {
     createTouchSession,
     markSliderDragged,
     noteSliderTouchEnd,
-    shouldOpenProductFromTouch,
+    classifyTouchIntent,
     shouldSkipDuplicateClick,
     recordTouchNavigation,
+    isProductCardInRail,
 } from "../../../utils/productCardTouch";
 import { onInstantAction } from "../../../utils/instantTap";
 
@@ -561,24 +562,36 @@ export default {
                 return;
             }
 
-            if (event.type === 'touchend' || event.type === 'touchcancel') {
+            // Browser cancelled the gesture (often for scroll) — never open PDP.
+            if (event.type === 'touchcancel') {
+                recordTouchNavigation(product.id, this.touchNavTimestamps);
+                delete this.touchSessions[product.id];
+                return;
+            }
+
+            if (event.type === 'touchend') {
                 const endPoint = readTouchPoint(event);
                 const session = this.touchSessions[product.id];
+                const intent = classifyTouchIntent(session, endPoint, {
+                    inRail: isProductCardInRail(event.currentTarget),
+                });
 
-                // Always suppress the follow-up synthetic click after any touch
-                // (tap, swipe, or scroll) — otherwise swipe/scroll can still open PDP.
-                recordTouchNavigation(product.id, this.touchNavTimestamps);
-
-                if (!shouldOpenProductFromTouch(session, endPoint)) {
+                if (intent === 'tap') {
+                    recordTouchNavigation(product.id, this.touchNavTimestamps);
+                    if (event.cancelable) {
+                        event.preventDefault();
+                    }
                     delete this.touchSessions[product.id];
+                    this.navigateToProduct(product);
                     return;
                 }
 
-                if (event.cancelable) {
-                    event.preventDefault();
+                // Swipe/scroll: suppress ghost click so a mid-gesture lift cannot open PDP.
+                if (intent === 'swipe' || intent === 'scroll') {
+                    recordTouchNavigation(product.id, this.touchNavTimestamps);
                 }
+                // unknown: leave click fallback alive (no recordTouchNavigation).
                 delete this.touchSessions[product.id];
-                this.navigateToProduct(product);
                 return;
             }
 
