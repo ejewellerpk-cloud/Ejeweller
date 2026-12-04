@@ -448,7 +448,7 @@
         </div>
     </section>
 
-    <RelatedProductsSection v-if="product.slug" :product-slug="product.slug" />
+    <RelatedProductsSection v-if="$route.params.slug" :product-slug="$route.params.slug" />
 
     <section v-if="recentlyViewedLoading || recentlyViewedProducts.length > 0" class="mb-12 sm:mb-16">
         <div class="container">
@@ -1183,7 +1183,7 @@ export default {
         },
     },
     mounted() {
-        this.show();
+        this.show({ softNav: false });
         this.scheduleEngagementWidgets();
         // Failsafe: never leave boot PDP overlay stuck if image events miss.
         setTimeout(() => this.signalProductLcpReady(), 1800);
@@ -1199,15 +1199,7 @@ export default {
         if (this.viewersInterval) {
             clearInterval(this.viewersInterval);
         }
-        if (this._onLightboxPopState) {
-            window.removeEventListener('popstate', this._onLightboxPopState);
-        }
-        if (this._onPreviewPopState) {
-            window.removeEventListener('popstate', this._onPreviewPopState);
-        }
-        document.body.style.overflow = '';
-        document.body.classList.remove('media-lightbox-open');
-        document.body.classList.remove('image-preview-open');
+        this.resetTransientUiState({ skipHistory: true });
         this.resetGallerySwipers();
         this.signalProductLcpReady();
     },
@@ -1477,6 +1469,57 @@ export default {
                 }
             }).catch(() => {});
         },
+        /**
+         * Clear overlays / body locks / history listeners without tearing down the PDP.
+         * skipHistory: true on slug changes — never history.back() while Vue Router is navigating
+         * (that desyncs the stack and freezes product→product hops after lightbox/preview use).
+         */
+        resetTransientUiState: function (options = {}) {
+            const skipHistory = options.skipHistory !== false;
+
+            if (this.showMediaLightbox) {
+                this.showMediaLightbox = false;
+                this.lightboxSwiperDragging = false;
+                this.pauseLightboxVideos();
+                this.resetLightboxPinch();
+            }
+            if (this._onLightboxPopState) {
+                window.removeEventListener('popstate', this._onLightboxPopState);
+                this._onLightboxPopState = null;
+            }
+            if (this.lightboxHistoryActive) {
+                this.lightboxHistoryActive = false;
+                if (!skipHistory) {
+                    history.back();
+                }
+            }
+
+            if (this.previewSlides.length || this.previewHistoryActive) {
+                try {
+                    appService.modalHide('#imagePreviewModal');
+                } catch (e) {}
+                this.resetPreviewPinch();
+                this.previewSlides = [];
+                this.previewIndex = 0;
+                this.previewReview = null;
+                this.previewSwiperInstance = null;
+                this.previewGalleryLoading = false;
+            }
+            if (this._onPreviewPopState) {
+                window.removeEventListener('popstate', this._onPreviewPopState);
+                this._onPreviewPopState = null;
+            }
+            if (this.previewHistoryActive) {
+                this.previewHistoryActive = false;
+                if (!skipHistory) {
+                    history.back();
+                }
+            }
+
+            document.body.style.overflow = '';
+            document.body.style.overflowY = '';
+            document.body.classList.remove('media-lightbox-open', 'image-preview-open', 'overflow-hidden');
+        },
         openMediaLightbox: function (index) {
             this.mediaLightboxIndex = index;
             this.mediaLightboxPlaybackIndex = index;
@@ -1486,7 +1529,8 @@ export default {
             document.body.style.overflow = 'hidden';
             document.body.classList.add('media-lightbox-open');
             if (!this.lightboxHistoryActive) {
-                history.pushState({ productGallery: 1 }, '');
+                // Preserve Vue Router's history.state — bare pushState desyncs SPA back stack.
+                history.pushState({ ...(history.state || {}), productGallery: 1 }, '');
                 this.lightboxHistoryActive = true;
                 this._onLightboxPopState = () => {
                     if (this.showMediaLightbox) {
@@ -1505,6 +1549,7 @@ export default {
             this.pauseLightboxVideos();
             this.resetLightboxPinch();
             document.body.style.overflow = '';
+            document.body.style.overflowY = '';
             document.body.classList.remove('media-lightbox-open');
             if (fromPopState) {
                 if (this._onLightboxPopState) {
@@ -2038,7 +2083,7 @@ export default {
             document.body.classList.add('image-preview-open');
             appService.modalShow('#imagePreviewModal');
             if (!this.previewHistoryActive) {
-                history.pushState({ productReviewPreview: 1 }, '');
+                history.pushState({ ...(history.state || {}), productReviewPreview: 1 }, '');
                 this.previewHistoryActive = true;
                 this._onPreviewPopState = () => {
                     if (this.previewSlides.length > 0) {
@@ -2097,6 +2142,8 @@ export default {
         hidePreviewImage: function (fromPopState = false) {
             appService.modalHide('#imagePreviewModal');
             document.body.classList.remove('image-preview-open');
+            document.body.style.overflow = '';
+            document.body.style.overflowY = '';
             this.resetPreviewPinch();
             this.previewSlides = [];
             this.previewIndex = 0;
@@ -2420,14 +2467,21 @@ export default {
                 this.loading.isActive = false;
             });
         },
-        show: function () {
+        show: function (options = {}) {
             if (typeof this.$route.params.slug === 'undefined') {
                 return;
             }
 
             const token = ++this.loadToken;
+            // Soft PDP hops reuse this component — always clear overlays/locks first or the
+            // page freezes after a few product→product navigations (overflow + history.back).
+            this.resetTransientUiState({ skipHistory: true });
+            this.stopFlashSaleTimer();
             this.resetGallerySwipers();
-            this.loading.isActive = true;
+
+            const softNav = options.softNav === true;
+            // Keep the shell mounted on in-app product hops to avoid Swiper/related remount churn.
+            this.loading.isActive = !softNav;
             this.selectedVariation = null;
             this.showVariationComponent = false;
             this.variationsLoading = false;
@@ -2885,7 +2939,7 @@ export default {
     watch: {
         '$route.params.slug'(newSlug, oldSlug) {
             if (newSlug && newSlug !== oldSlug) {
-                this.show();
+                this.show({ softNav: !!oldSlug });
             }
         },
         videos: {

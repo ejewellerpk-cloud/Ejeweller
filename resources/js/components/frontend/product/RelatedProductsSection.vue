@@ -105,6 +105,8 @@ export default {
         return {
             loading: false,
             loaded: false,
+            relatedFetchToken: 0,
+            relatedFetchInFlight: false,
             products: [],
             observer: null,
             visibilityObserver: null,
@@ -240,6 +242,9 @@ export default {
         resetAndObserve() {
             this.loaded = false;
             this.products = [];
+            this.loading = true;
+            this.relatedFetchInFlight = false;
+            this.relatedFetchToken = (this.relatedFetchToken || 0) + 1;
             this.clearResumeTimer();
             this.marqueeTouchPaused = false;
             this.marqueeHoverPaused = false;
@@ -247,12 +252,15 @@ export default {
             this.teardownVisibilityObserver();
             if (this.sectionEnabled) {
                 this.setupObserver();
+            } else {
+                this.loading = false;
             }
         },
         fetchProducts() {
-            if (this.loaded || this.loading || !this.productSlug) {
+            if (this.loaded || !this.productSlug || this.relatedFetchInFlight) {
                 return;
             }
+            const fetchToken = this.relatedFetchToken || 0;
             // Reuse vuex if already fetched for this slug (PDP prefetch / revisits).
             const cached = this.$store.getters["frontendProduct/relatedProducts"] || [];
             const cachedSlug = this.$store.getters["frontendProduct/relatedProductsSlug"];
@@ -264,21 +272,33 @@ export default {
                 return;
             }
             this.loading = true;
+            this.relatedFetchInFlight = true;
             this.$store
                 .dispatch("frontendProduct/relatedProducts", {
                     slug: this.productSlug,
                     limit: 8,
                 })
                 .then((res) => {
+                    if (fetchToken !== (this.relatedFetchToken || 0)) {
+                        return;
+                    }
                     this.products = res.data.data || [];
                     this.loaded = true;
                     this.loading = false;
                     this.$nextTick(() => this.setupVisibilityObserver());
                 })
                 .catch(() => {
+                    if (fetchToken !== (this.relatedFetchToken || 0)) {
+                        return;
+                    }
                     this.products = [];
                     this.loaded = true;
                     this.loading = false;
+                })
+                .finally(() => {
+                    if (fetchToken === (this.relatedFetchToken || 0)) {
+                        this.relatedFetchInFlight = false;
+                    }
                 });
         },
         setupVisibilityObserver() {
