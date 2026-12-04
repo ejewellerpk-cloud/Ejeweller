@@ -11,9 +11,13 @@
 
     <script>
         (function () {
-            var path = window.location.pathname || '';
+            var path = (window.location.pathname || '').replace(/\/+$/, '') || '/';
             var isAdmin = path.indexOf('/admin') === 0 || path === '/exception';
             document.documentElement.classList.add(isAdmin ? 'boot-admin' : 'boot-storefront');
+            // Homepage: skip boot splash overlay entirely.
+            if (!isAdmin && (path === '/' || path === '/home')) {
+                document.documentElement.classList.add('boot-home');
+            }
         })();
     </script>
     <style>
@@ -26,9 +30,8 @@
         }
 
         /*
-         * Storefront: paint LCP hero from HTML immediately.
-         * Keep #app hidden until Vue is ready so we do not double-paint hero (CLS).
-         * Admin: no boot chrome — show blank body until mount.
+         * Storefront: keep #app hidden until Vue mounts (avoids empty flash).
+         * Homepage has no boot splash chrome — only PDP keeps SSR product overlay.
          */
         html.boot-storefront:not(.app-ready) #app {
             display: none !important;
@@ -38,15 +41,12 @@
             display: none;
         }
 
-        html.boot-storefront:not(.app-ready) #boot-chrome {
+        /* Non-home: show SSR boot chrome before Vue (PDP LCP shell). */
+        html.boot-storefront:not(.boot-home):not(.app-ready) #boot-chrome {
             display: block;
         }
 
-        /*
-         * After Vue mounts: keep SSR hero as an overlay on the Vue hero slot until
-         * SliderComponent signals hero-lcp-ready — avoids "hero alone → then page pops in".
-         */
-        html.app-ready:not(.hero-lcp-ready) #boot-chrome {
+        html.app-ready:not(.hero-lcp-ready):not(.boot-home) #boot-chrome {
             display: block;
             position: absolute;
             left: 0;
@@ -56,20 +56,17 @@
             pointer-events: none;
         }
 
-        html.app-ready:not(.hero-lcp-ready) #boot-chrome .boot-header-spacer {
-            visibility: hidden; /* real Vue header shows underneath */
+        html.app-ready:not(.hero-lcp-ready):not(.boot-home) #boot-chrome .boot-header-spacer {
+            visibility: hidden;
         }
 
-        html.app-ready:not(.hero-lcp-ready) #app .hero-banner-section {
-            visibility: hidden; /* reserve space; overlay boot hero paints LCP */
+        html.app-ready:not(.hero-lcp-ready):not(.boot-home) #app .gallery-swiper-container,
+        html.app-ready:not(.hero-lcp-ready):not(.boot-home) #app .product-gallery-slide {
+            visibility: hidden;
         }
 
-        html.app-ready:not(.hero-lcp-ready) #app .gallery-swiper-container,
-        html.app-ready:not(.hero-lcp-ready) #app .product-gallery-slide {
-            visibility: hidden; /* reserve PDP gallery space; boot product paints LCP */
-        }
-
-        html.app-ready.hero-lcp-ready #boot-chrome {
+        html.app-ready.hero-lcp-ready #boot-chrome,
+        html.boot-home #boot-chrome {
             display: none !important;
         }
 
@@ -466,37 +463,27 @@
         @endforeach
     @endif
 
+    {{-- Homepage: no boot splash (white header / SSR hero overlay). Hero stays <link rel=preload>. --}}
     <div id="boot-chrome" aria-hidden="true">
-        <div class="boot-header-spacer"></div>
-        @if (!empty($isHomepage) && !empty($heroPreloadImage))
-            <div id="boot-lcp-hero">
-                <div class="boot-lcp-shell">
-                    <img
-                        src="{{ $heroPreloadImage }}"
-                        alt=""
-                        width="900"
-                        height="320"
-                        fetchpriority="high"
-                        decoding="async"
-                    >
-                </div>
-            </div>
-        @elseif (!empty($productPreloadImage))
-            <div id="boot-lcp-product">
-                <div class="boot-lcp-product-grid">
-                    <div class="boot-lcp-product-shell">
-                        <img
-                            src="{{ $productPreloadImage }}"
-                            alt=""
-                            width="800"
-                            height="800"
-                            fetchpriority="high"
-                            decoding="async"
-                        >
+        @if (empty($isHomepage))
+            <div class="boot-header-spacer"></div>
+            @if (!empty($productPreloadImage))
+                <div id="boot-lcp-product">
+                    <div class="boot-lcp-product-grid">
+                        <div class="boot-lcp-product-shell">
+                            <img
+                                src="{{ $productPreloadImage }}"
+                                alt=""
+                                width="800"
+                                height="800"
+                                fetchpriority="high"
+                                decoding="async"
+                            >
+                        </div>
+                        <div class="boot-lcp-product-copy" aria-hidden="true"></div>
                     </div>
-                    <div class="boot-lcp-product-copy" aria-hidden="true"></div>
                 </div>
-            </div>
+            @endif
         @endif
     </div>
 

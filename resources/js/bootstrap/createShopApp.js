@@ -219,14 +219,17 @@ export async function createShopApp(RootComponent, router, options = {}) {
         }
     }
 
-    // Mount while #app is still display:none (boot LCP image stays visible).
+    // Mount while #app is still display:none (PDP boot LCP image stays visible when present).
     app.mount("#app");
     document.documentElement.classList.add("app-ready");
 
+    const isHomeBoot = document.documentElement.classList.contains("boot-home");
     const hasBootLcp =
-        !!document.getElementById("boot-lcp-hero") ||
-        !!document.getElementById("boot-lcp-product");
+        !isHomeBoot &&
+        (!!document.getElementById("boot-lcp-hero") ||
+            !!document.getElementById("boot-lcp-product"));
     if (!hasBootLcp) {
+        // Homepage (and pages without SSR LCP shell): reveal immediately — no splash hold.
         document.documentElement.classList.add("hero-lcp-ready");
     } else {
         setTimeout(() => {
