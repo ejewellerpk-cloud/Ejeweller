@@ -1,5 +1,5 @@
 <template>
-    <aside id="cart-canvas" @click="closeBackdrop" class="fixed inset-0 z-50 bg-black/50 duration-500 transition-all invisible opacity-0">
+    <aside id="cart-canvas" @click="closeBackdrop" class="fixed inset-0 z-50 bg-black/50 duration-500 transition-all invisible opacity-0 pointer-events-none">
         <div
             class="w-[85%] sm:w-full sm:max-w-md h-dvh overflow-x-hidden overflow-y-hidden flex flex-col bg-white duration-500 transition-all ms-auto translate-x-full">
             <div class="py-5 flex items-center justify-between px-4 border-b border-slate-100">

@@ -222,7 +222,7 @@
                     </button>
 
                     <ul
-                        class="header-account-dropdown-menu w-40 absolute top-16 ltr:right-0 rtl:left-0 shadow-paper rounded-lg p-2 bg-white transition-all duration-300 origin-top scale-y-0 group-hover:scale-y-100">
+                        class="header-account-dropdown-menu w-40 absolute top-16 ltr:right-0 rtl:left-0 shadow-paper rounded-lg p-2 bg-white transition-all duration-300 origin-top scale-y-0 pointer-events-none group-hover:scale-y-100 group-hover:pointer-events-auto">
                         <li v-for="(LoopLanguage, index) in languages" :key="index"
                             @click.prevent="changeLanguage(LoopLanguage.id, LoopLanguage.code, LoopLanguage.display_mode)"
                             class="flex items-center gap-3 px-2 py-1.5 rounded-lg relative w-full cursor-pointer transition-all duration-300 hover:bg-slate-100">
@@ -249,7 +249,7 @@
                 <div class="relative hidden lg:block group header-account-dropdown">
                     <button type="button" class="lab-line-user text-xl py-5"></button>
                     <div v-if="logged"
-                        class="header-account-dropdown-menu w-60 absolute top-15 ltr:-right-10 rtl:-left-10 rounded-2xl overflow-hidden shadow-card bg-white transition-all duration-300 origin-top scale-y-0 group-hover:scale-y-100">
+                        class="header-account-dropdown-menu w-60 absolute top-15 ltr:-right-10 rtl:-left-10 rounded-2xl overflow-hidden shadow-card bg-white transition-all duration-300 origin-top scale-y-0 pointer-events-none group-hover:scale-y-100 group-hover:pointer-events-auto">
                         <div class="flex items-center gap-3 p-4 border-b border-[#EFF0F6]">
                             <img :src="profile.image" alt="avatar" loading="lazy"
                                 class="w-11 h-11 rounded-full object-cover flex-shrink-0">
@@ -338,7 +338,7 @@
                     </div>
 
                     <div v-else
-                        class="header-account-dropdown-menu w-64 absolute top-15 ltr:-right-10 rtl:-left-10 p-4 rounded-2xl overflow-hidden shadow-card bg-white transition-all duration-300 origin-top scale-y-0 group-hover:scale-y-100">
+                        class="header-account-dropdown-menu w-64 absolute top-15 ltr:-right-10 rtl:-left-10 p-4 rounded-2xl overflow-hidden shadow-card bg-white transition-all duration-300 origin-top scale-y-0 pointer-events-none group-hover:scale-y-100 group-hover:pointer-events-auto">
                         <router-link
                             class="!text-primary !bg-[#FFF4F1] w-full text-center h-12 leading-12 font-semibold tracking-wide rounded-full whitespace-nowrap"
                             :to="{ name: 'auth.signup' }">
@@ -371,7 +371,7 @@
 
     <!-- Mobile Search Start -->
     <form @submit.prevent="search" id="search"
-        class="w-full  lg:w-auto fixed inset-0 z-50 py-5 px-4 bg-white transition-all duration-500 origin-top scale-y-0">
+        class="w-full lg:w-auto fixed inset-0 z-50 py-5 px-4 bg-white transition-all duration-500 origin-top scale-y-0 pointer-events-none">
         <div class="flex items-center justify-between mb-4">
             <router-link :to="{ name: 'frontend.home' }"
                 class="router-link-active router-link-exact-active flex-shrink-0">

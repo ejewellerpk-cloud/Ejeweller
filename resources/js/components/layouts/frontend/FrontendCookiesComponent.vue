@@ -1,6 +1,6 @@
 <template>
     <div v-if="status && setting.cookies_summary" :class="activeClass"
-        class="cookies-banner w-full max-w-full sm:max-w-xs p-4 fixed bottom-0 ltr:left-0 rtl:right-0 sm:bottom-6 ltr:sm:left-6 rtl:sm:right-6 z-50 rounded-t-2xl sm:rounded-2xl shadow-cookies bg-white">
+        class="cookies-banner w-full max-w-full sm:max-w-xs p-4 fixed bottom-[calc(var(--mobile-bottom-nav-height,5rem)+0.25rem)] ltr:left-0 rtl:right-0 sm:bottom-6 ltr:sm:left-6 rtl:sm:right-6 z-40 rounded-t-2xl sm:rounded-2xl shadow-cookies bg-white">
         <div class="flex items-center gap-2 mb-4">
             <i class="lab-fill-cookie-bite text-heading"></i>
             <h3 class="font-bold capitalize">{{ $t('label.about_our_privacy') }}</h3>

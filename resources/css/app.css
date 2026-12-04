@@ -180,11 +180,12 @@
         visibility: hidden;
         pointer-events: none;
     }
-    .canvas-active { @apply !opacity-100 !visible pointer-events-auto }
+    .canvas-active { @apply !opacity-100 !visible !pointer-events-auto }
     .canvas-active > div { @apply !translate-x-0 }
 
+    /* Closed search is fixed inset-0 + scale-y-0 — must not steal product/header taps. */
     .search-active {
-        @apply !scale-y-100
+        @apply !scale-y-100 !pointer-events-auto
     }
 
     .language-toggle.active i {
