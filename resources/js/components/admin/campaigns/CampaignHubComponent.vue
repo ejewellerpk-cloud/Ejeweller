@@ -2089,8 +2089,6 @@
                         :key="'rel-a-' + a.id"
                         type="button"
                         class="ch-browse-row"
-                        :disabled="relocate.mode === 'copy' && !!a.external_adset_id"
-                        :title="a.external_adset_id && relocate.mode === 'copy' ? 'Already on Meta — use New ad set' : ''"
                         @click="confirmRelocate(a)"
                     >
                         <div class="ch-thumb-stack" aria-hidden="true">
@@ -2109,9 +2107,8 @@
                             <span :class="a.external_adset_id ? adsetLiveClass(a) : 'is-draft'">
                                 {{ a.external_adset_id ? adsetLiveLabel(a) : 'Draft' }}
                                 · {{ (a.products || []).length || 0 }} product(s)
-                                <template v-if="relocate.mode === 'copy' && !a.external_adset_id">
-                                    · merge products into this
-                                </template>
+                                · merge into this
+                                <template v-if="a.external_adset_id"> · creatives → Meta PAUSED</template>
                             </span>
                         </div>
                     </button>
@@ -5255,19 +5252,15 @@ export default {
             const mode = this.relocate.mode;
             if (!a?.id || !campaignId || !this.plannerCampaign?.id) return;
 
-            if (targetAdset?.external_adset_id) {
-                alertService.error('That ad set is already on Meta. Use “New ad set in this campaign”.');
-                return;
-            }
-
             if (mode === 'move') {
                 if (targetAdset) {
-                    // Merge into draft ad set, then remove source draft (or pause if pushed).
+                    // Merge into ad set, then remove source draft (or pause if pushed).
                     const go = await this.showNotice({
                         type: 'confirm',
                         variant: 'meta',
                         title: 'Move into ad set?',
                         message: `Move products from “${a.name || 'Ad set'}” into “${targetAdset.name || 'Ad set'}”?`
+                            + (targetAdset.external_adset_id ? '\nTarget is on Meta — new creatives will push as PAUSED.' : '')
                             + (a.external_adset_id ? '\nSource stays on Meta but will be paused.' : '\nSource draft will be removed after merge.'),
                         confirmLabel: 'Move',
                         cancelLabel: 'Cancel',
@@ -5284,7 +5277,7 @@ export default {
                     return;
                 }
                 if (Number(campaignId) === Number(this.plannerCampaign.id)) {
-                    alertService.error('To move within this campaign, pick a draft ad set — or Copy → New ad set.');
+                    alertService.error('To move within this campaign, pick an ad set — or Copy → New ad set.');
                     return;
                 }
                 this.closeRelocatePicker();
@@ -5313,6 +5306,9 @@ export default {
                     title: destAdset ? 'Copy into ad set?' : 'Copy ad set?',
                     message: destAdset
                         ? `Copy products from “${a.name || 'Ad set'}” into “${destAdset.name || 'Ad set'}” on “${target.name}”?`
+                            + (destAdset.external_adset_id
+                                ? '\nThat ad set is already on Meta — new creatives will be pushed as PAUSED.'
+                                : '')
                         : `Copy “${a.name || 'Ad set'}” as a new draft into “${target.name}”? Products/copy/budget come along — push when ready.`,
                     confirmLabel: 'Copy',
                     cancelLabel: 'Cancel',

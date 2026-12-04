@@ -1127,12 +1127,6 @@ class MarketingCampaignService
             if ((int) $dest->id === (int) $adset->id) {
                 return ['ok' => false, 'message' => 'Pick a different ad set.'];
             }
-            if ($dest->isPushed()) {
-                return [
-                    'ok' => false,
-                    'message' => 'That ad set is already on Meta. Choose “New ad set” or a draft ad set.',
-                ];
-            }
 
             $ids = $dest->products()->pluck('products.id')->map(fn ($id) => (int) $id)->all();
             if ($ids === [] && $dest->product_id) {
@@ -1144,12 +1138,18 @@ class MarketingCampaignService
                 }
             }
             $ids = array_values(array_unique(array_filter($ids)));
-            $updated = $this->updateAdsetPlan($target, $dest, ['product_ids' => $ids]);
+            $planPayload = ['product_ids' => $ids];
+            if ($dest->isPushed()) {
+                // Allow product merge into live Meta ad sets, then refresh creatives below.
+                $planPayload['force_pushed_edit'] = true;
+            }
+            $updated = $this->updateAdsetPlan($target, $dest, $planPayload);
             if (!($updated['ok'] ?? false)) {
                 return $updated;
             }
 
             // Merge useful creative picks when destination has none for a product.
+            $dest->refresh();
             $srcTargeting = is_array($adset->targeting) ? $adset->targeting : [];
             $dstTargeting = is_array($dest->targeting) ? $dest->targeting : [];
             foreach (['creative_media_ids', 'creative_video_ids'] as $key) {
@@ -1167,17 +1167,36 @@ class MarketingCampaignService
                 }
                 $dstTargeting[$key] = $dstMap;
             }
-            $dest->update(['targeting' => $dstTargeting]);
+            $dest->update([
+                'targeting' => $this->normalizeTargetingForStorage($dstTargeting),
+            ]);
+
+            $metaNote = '';
+            $refreshed = null;
+            if ($dest->isPushed()) {
+                $refreshed = $this->refreshAdsetCreativesOnMeta($target, $dest->fresh(), false);
+                if ($refreshed['ok'] ?? false) {
+                    $metaNote = ' New creatives pushed to Meta as PAUSED'
+                        . (isset($refreshed['ads_created']) ? ' (' . (int) $refreshed['ads_created'] . ' ad(s)).' : '.');
+                } else {
+                    $metaNote = ' Saved locally — open that ad set and use “Update creatives on Meta”'
+                        . (! empty($refreshed['message']) ? ' (' . $refreshed['message'] . ')' : '')
+                        . '.';
+                }
+            }
 
             return [
                 'ok' => true,
                 'message' => 'Products copied into “'
                     . ($dest->name ?: 'Ad set')
-                    . '” on “' . $target->name . '”.',
+                    . '” on “' . $target->name . '”.'
+                    . $metaNote,
                 'adset' => $dest->fresh(['products.media', 'product']),
                 'target_campaign_id' => (int) $target->id,
                 'target_adset_id' => (int) $dest->id,
                 'merged' => true,
+                'pushed_target' => $dest->isPushed(),
+                'meta_refresh' => $refreshed,
             ];
         }
 
