@@ -1,5 +1,5 @@
 // Increment VERSION whenever you deploy — forces clients to drop old caches
-const VERSION = 'v2.9-fcm-data-only';
+const VERSION = 'v2.10-media-bypass';
 const staticCacheName = 'pwa-' + VERSION;
 
 // Safety net: older FCM tokens may be bound to this PWA SW (root scope).

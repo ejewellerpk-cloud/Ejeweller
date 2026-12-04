@@ -360,10 +360,22 @@ class RootController extends Controller
         $out = [
             ['as' => 'script', 'href' => asset('build/' . ltrim((string) $entry['file'], '/'))],
         ];
-        foreach ($entry['css'] ?? [] as $css) {
-            if (is_string($css) && $css !== '') {
-                $out[] = ['as' => 'style', 'href' => asset('build/' . ltrim($css, '/'))];
+
+        // Only the primary scoped CSS — secondary shared CSS (e.g. swiper pagination)
+        // often trips "preloaded but not used" when the async chunk paints later.
+        $cssList = array_values(array_filter($entry['css'] ?? [], static fn ($css) => is_string($css) && $css !== ''));
+        if ($cssList !== []) {
+            $primaryCss = $cssList[0];
+            foreach ($cssList as $css) {
+                // Prefer the route component stylesheet when present.
+                if (str_contains($css, 'ProductDetailsComponent')
+                    || str_contains($css, 'HomeComponent')
+                    || str_contains($css, 'ProductComponent')) {
+                    $primaryCss = $css;
+                    break;
+                }
             }
+            $out[] = ['as' => 'style', 'href' => asset('build/' . ltrim($primaryCss, '/'))];
         }
 
         // Preload route-unique heavy deps not already in the storefront entry graph.

@@ -91,7 +91,7 @@
                                             loop
                                             playsinline
                                             webkit-playsinline
-                                            preload="auto"
+                                            preload="metadata"
                                             class="w-full h-full object-cover relative z-[1] pointer-events-none"
                                         ></video>
                                     </div>
@@ -567,7 +567,7 @@
                                 loop
                                 playsinline
                                 webkit-playsinline
-                                preload="auto"
+                                preload="metadata"
                                 class="w-full h-full max-h-[85vh] object-cover relative z-[1] pointer-events-none"
                                 @canplay="onLightboxVideoCanPlay($event, index)"
                             ></video>

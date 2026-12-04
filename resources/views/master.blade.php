@@ -166,11 +166,12 @@
             ? $seoDescription
             : ($siteName . ' — Shop authentic jewelry online with secure checkout and fast delivery across Pakistan.');
     @endphp
+    {{-- crossorigin must match Vite's module/CSS fetch mode or Chrome drops the preload. --}}
     @foreach (($routeModulePreloads ?? []) as $preload)
         @if (($preload['as'] ?? '') === 'script')
-            <link rel="modulepreload" href="{{ $preload['href'] }}">
+            <link rel="modulepreload" href="{{ $preload['href'] }}" crossorigin>
         @elseif (($preload['as'] ?? '') === 'style')
-            <link rel="preload" as="style" href="{{ $preload['href'] }}">
+            <link rel="preload" as="style" href="{{ $preload['href'] }}" crossorigin>
         @endif
     @endforeach
     <link rel="canonical" href="{{ $canonicalUrl ?? url()->current() }}">
