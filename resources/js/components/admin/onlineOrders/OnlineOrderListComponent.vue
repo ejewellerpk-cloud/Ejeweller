@@ -68,48 +68,111 @@
                 </div>
 
                 <div class="flex flex-col gap-2.5">
-                    <!-- Status -->
-                    <div class="flex flex-wrap items-center gap-2">
+                    <!-- Status — only actions valid for at least one selected order -->
+                    <div v-if="bulkShowStatusRow" class="flex flex-wrap items-center gap-2">
                         <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 w-16 shrink-0">{{ $t('label.status') }}</span>
-                        <button type="button" class="bulk-btn bg-emerald-600 hover:bg-emerald-700" :disabled="bulkBusy" @click="bulkSetStatus(enums.orderStatusEnum.CONFIRMED)">
+                        <button
+                            v-if="bulkCanConfirm"
+                            type="button"
+                            class="bulk-btn bg-emerald-600 hover:bg-emerald-700"
+                            :disabled="bulkBusy"
+                            @click="bulkSetStatus(enums.orderStatusEnum.CONFIRMED)"
+                        >
                             <i class="fa-solid fa-check"></i> {{ $t('label.confirmed') }}
+                            <span v-if="bulkConfirmCount" class="bulk-count">{{ bulkConfirmCount }}</span>
                         </button>
-                        <button type="button" class="bulk-btn bg-sky-600 hover:bg-sky-700" :disabled="bulkBusy" @click="bulkSetStatus(enums.orderStatusEnum.ON_THE_WAY)">
+                        <button
+                            v-if="bulkCanShip"
+                            type="button"
+                            class="bulk-btn bg-sky-600 hover:bg-sky-700"
+                            :disabled="bulkBusy"
+                            @click="bulkSetStatus(enums.orderStatusEnum.ON_THE_WAY)"
+                        >
                             <i class="fa-solid fa-truck-fast"></i> {{ $t('label.on_the_way') }}
+                            <span v-if="bulkShipCount" class="bulk-count">{{ bulkShipCount }}</span>
                         </button>
-                        <button type="button" class="bulk-btn bg-violet-600 hover:bg-violet-700" :disabled="bulkBusy" @click="bulkSetStatus(enums.orderStatusEnum.DELIVERED)">
+                        <button
+                            v-if="bulkCanDeliver"
+                            type="button"
+                            class="bulk-btn bg-violet-600 hover:bg-violet-700"
+                            :disabled="bulkBusy"
+                            @click="bulkSetStatus(enums.orderStatusEnum.DELIVERED)"
+                        >
                             <i class="fa-solid fa-box-open"></i> {{ $t('label.delivered') }}
+                            <span v-if="bulkDeliverCount" class="bulk-count">{{ bulkDeliverCount }}</span>
                         </button>
-                        <button type="button" class="bulk-btn bg-amber-500 hover:bg-amber-600" :disabled="bulkBusy" @click="bulkSetStatus(enums.orderStatusEnum.CANCELED)">
+                        <button
+                            v-if="bulkCanCancel"
+                            type="button"
+                            class="bulk-btn bg-amber-500 hover:bg-amber-600"
+                            :disabled="bulkBusy"
+                            @click="bulkSetStatus(enums.orderStatusEnum.CANCELED)"
+                        >
                             <i class="fa-solid fa-ban"></i> {{ $t('label.canceled') }}
+                            <span v-if="bulkCancelCount" class="bulk-count">{{ bulkCancelCount }}</span>
                         </button>
-                        <button type="button" class="bulk-btn bg-rose-600 hover:bg-rose-700" :disabled="bulkBusy" @click="bulkSetStatus(enums.orderStatusEnum.REJECTED)">
+                        <button
+                            v-if="bulkCanReject"
+                            type="button"
+                            class="bulk-btn bg-rose-600 hover:bg-rose-700"
+                            :disabled="bulkBusy"
+                            @click="bulkSetStatus(enums.orderStatusEnum.REJECTED)"
+                        >
                             <i class="fa-solid fa-xmark"></i> {{ $t('label.rejected') }}
+                            <span v-if="bulkRejectCount" class="bulk-count">{{ bulkRejectCount }}</span>
                         </button>
                     </div>
 
                     <!-- Payment -->
-                    <div class="flex flex-wrap items-center gap-2">
+                    <div v-if="bulkShowPaymentRow" class="flex flex-wrap items-center gap-2">
                         <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 w-16 shrink-0">{{ $t('label.payment') }}</span>
-                        <button type="button" class="bulk-btn bg-teal-600 hover:bg-teal-700" :disabled="bulkBusy" @click="bulkSetPayment(enums.paymentStatusEnum.PAID)">
+                        <button
+                            v-if="bulkCanMarkPaid"
+                            type="button"
+                            class="bulk-btn bg-teal-600 hover:bg-teal-700"
+                            :disabled="bulkBusy"
+                            @click="bulkSetPayment(enums.paymentStatusEnum.PAID)"
+                        >
                             <i class="fa-solid fa-money-bill"></i> {{ $t('label.paid') }}
+                            <span v-if="bulkMarkPaidCount" class="bulk-count">{{ bulkMarkPaidCount }}</span>
                         </button>
-                        <button type="button" class="bulk-btn bg-slate-500 hover:bg-slate-600" :disabled="bulkBusy" @click="bulkSetPayment(enums.paymentStatusEnum.UNPAID)">
+                        <button
+                            v-if="bulkCanMarkUnpaid"
+                            type="button"
+                            class="bulk-btn bg-slate-500 hover:bg-slate-600"
+                            :disabled="bulkBusy"
+                            @click="bulkSetPayment(enums.paymentStatusEnum.UNPAID)"
+                        >
                             <i class="fa-regular fa-circle-xmark"></i> {{ $t('label.unpaid') }}
+                            <span v-if="bulkMarkUnpaidCount" class="bulk-count">{{ bulkMarkUnpaidCount }}</span>
                         </button>
                     </div>
 
                     <!-- Shipping / tools -->
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 w-16 shrink-0">{{ $t('label.action') }}</span>
-                        <button type="button" class="bulk-btn bg-indigo-600 hover:bg-indigo-700" :disabled="bulkBusy" @click="bulkBookPostEx">
+                        <button
+                            v-if="bulkCanBookPostEx"
+                            type="button"
+                            class="bulk-btn bg-indigo-600 hover:bg-indigo-700"
+                            :disabled="bulkBusy"
+                            @click="bulkBookPostEx"
+                        >
                             <i class="fa-solid fa-truck"></i> {{ $t('button.bulk_book_postex') }}
+                            <span v-if="bulkBookPostExCount" class="bulk-count">{{ bulkBookPostExCount }}</span>
                         </button>
                         <button type="button" class="bulk-btn bg-primary hover:opacity-90" :disabled="bulkBusy" @click="printSelectedSlips">
                             <i class="lab lab-line-printer"></i> {{ $t('button.print_selected_slips') }}
                         </button>
-                        <button type="button" class="bulk-btn bg-violet-600 hover:bg-violet-700" :disabled="bulkBusy" @click="printSelectedAirwayBills">
+                        <button
+                            v-if="bulkCanPrintAirwayBill"
+                            type="button"
+                            class="bulk-btn bg-violet-600 hover:bg-violet-700"
+                            :disabled="bulkBusy"
+                            @click="printSelectedAirwayBills"
+                        >
                             <i class="fa-solid fa-file-invoice"></i> {{ $t('button.print_selected_airway_bills') || 'Print Selected Airway Bill' }}
+                            <span v-if="bulkAirwayBillCount" class="bulk-count">{{ bulkAirwayBillCount }}</span>
                         </button>
                         <button type="button" class="bulk-btn bg-red-600 hover:bg-red-700" :disabled="bulkBusy" @click="bulkDeleteOrders">
                             <i class="fa-regular fa-trash-can"></i> {{ $t('button.delete') || 'Delete' }}
@@ -659,6 +722,78 @@ export default {
             }
             return this.orders.every((order) => this.selectedOrderIds.includes(order.id));
         },
+        /** Selected rows visible on the current page (status known). */
+        selectedOrdersOnPage: function () {
+            if (!this.selectedOrderIds.length) {
+                return [];
+            }
+            const idSet = new Set(this.selectedOrderIds);
+            return (this.orders || []).filter((order) => idSet.has(order.id));
+        },
+        bulkConfirmCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canConfirm(o)).length;
+        },
+        bulkShipCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canShip(o)).length;
+        },
+        bulkDeliverCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canDeliver(o)).length;
+        },
+        bulkCancelCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canCancel(o)).length;
+        },
+        bulkRejectCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canReject(o)).length;
+        },
+        bulkMarkPaidCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canMarkPaid(o)).length;
+        },
+        bulkMarkUnpaidCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canMarkUnpaid(o)).length;
+        },
+        bulkBookPostExCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canBookPostEx(o)).length;
+        },
+        bulkAirwayBillCount() {
+            return this.selectedOrdersOnPage.filter((o) => this.canPrintAirwayBill(o)).length;
+        },
+        bulkCanConfirm() {
+            return this.bulkConfirmCount > 0;
+        },
+        bulkCanShip() {
+            return this.bulkShipCount > 0;
+        },
+        bulkCanDeliver() {
+            return this.bulkDeliverCount > 0;
+        },
+        bulkCanCancel() {
+            return this.bulkCancelCount > 0;
+        },
+        bulkCanReject() {
+            return this.bulkRejectCount > 0;
+        },
+        bulkCanMarkPaid() {
+            return this.bulkMarkPaidCount > 0;
+        },
+        bulkCanMarkUnpaid() {
+            return this.bulkMarkUnpaidCount > 0;
+        },
+        bulkCanBookPostEx() {
+            return this.bulkBookPostExCount > 0;
+        },
+        bulkCanPrintAirwayBill() {
+            return this.bulkAirwayBillCount > 0;
+        },
+        bulkShowStatusRow() {
+            return this.bulkCanConfirm
+                || this.bulkCanShip
+                || this.bulkCanDeliver
+                || this.bulkCanCancel
+                || this.bulkCanReject;
+        },
+        bulkShowPaymentRow() {
+            return this.bulkCanMarkPaid || this.bulkCanMarkUnpaid;
+        },
     },
     methods: {
         permissionChecker(e) {
@@ -714,6 +849,10 @@ export default {
                 && status !== orderStatusEnum.REJECTED
                 && status !== orderStatusEnum.DELIVERED;
         },
+        canReject(order) {
+            // Same eligibility as cancel — hide once already rejected/canceled/delivered.
+            return this.canCancel(order);
+        },
         canBookPostEx(order) {
             const status = this.orderStatusInt(order);
             return !order?.postex_tracking_number
@@ -721,8 +860,14 @@ export default {
                 && status !== orderStatusEnum.CANCELED
                 && status !== orderStatusEnum.REJECTED;
         },
+        canPrintAirwayBill(order) {
+            return !!String(order?.postex_tracking_number || '').trim();
+        },
         canMarkPaid(order) {
             return this.orderPaymentInt(order) !== paymentStatusEnum.PAID;
+        },
+        canMarkUnpaid(order) {
+            return this.orderPaymentInt(order) === paymentStatusEnum.PAID;
         },
         openCancelModal(order) {
             this.$refs.cancelModal?.open(order);
@@ -1106,13 +1251,41 @@ export default {
             }
             appService.submitConfirmation().then(run).catch(() => {});
         },
+        eligibleIdsForBulkStatus(status) {
+            const selected = this.selectedOrdersOnPage;
+            if (status === orderStatusEnum.CONFIRMED) {
+                return selected.filter((o) => this.canConfirm(o)).map((o) => o.id);
+            }
+            if (status === orderStatusEnum.ON_THE_WAY) {
+                return selected.filter((o) => this.canShip(o)).map((o) => o.id);
+            }
+            if (status === orderStatusEnum.DELIVERED) {
+                return selected.filter((o) => this.canDeliver(o)).map((o) => o.id);
+            }
+            if (status === orderStatusEnum.CANCELED) {
+                return selected.filter((o) => this.canCancel(o)).map((o) => o.id);
+            }
+            if (status === orderStatusEnum.REJECTED) {
+                return selected.filter((o) => this.canReject(o)).map((o) => o.id);
+            }
+            return selected.map((o) => o.id);
+        },
         bulkSetStatus: function (status) {
             if (!this.selectedOrderIds.length || !status) {
                 return;
             }
 
-            if (status === orderStatusEnum.CANCELED && this.selectedOrderIds.length === 1) {
-                const order = this.orders.find((o) => o.id === this.selectedOrderIds[0]);
+            const eligibleIds = this.eligibleIdsForBulkStatus(status);
+            if (!eligibleIds.length) {
+                alertService.error(
+                    this.$t('message.bulk_status_none_eligible')
+                    || 'None of the selected orders can use this status action.'
+                );
+                return;
+            }
+
+            if (status === orderStatusEnum.CANCELED && eligibleIds.length === 1) {
+                const order = this.orders.find((o) => o.id === eligibleIds[0]);
                 if (order) {
                     this.openCancelModal(order);
                     return;
@@ -1130,11 +1303,11 @@ export default {
                 reason = String(reason).trim();
             }
 
-            const selected = this.orders.filter((o) => this.selectedOrderIds.includes(o.id));
-            const deliveryRisk = selected.filter((o) =>
+            const eligible = this.orders.filter((o) => eligibleIds.includes(o.id));
+            const deliveryRisk = eligible.filter((o) =>
                 this.orderStatusInt(o) === orderStatusEnum.ON_THE_WAY || !!o.postex_tracking_number
             );
-            const postExIds = selected.filter((o) => o.postex_tracking_number).map((o) => o.id);
+            const postExIds = eligible.filter((o) => o.postex_tracking_number).map((o) => o.id);
 
             if (status === orderStatusEnum.CANCELED && deliveryRisk.length > 0) {
                 const warn = this.$t('message.cancel_delivery_warning_body')
@@ -1153,11 +1326,16 @@ export default {
                 );
             }
 
-            appService.submitConfirmation().then(() => {
+            const skipped = this.selectedOrderIds.length - eligibleIds.length;
+            const confirmMsg = skipped > 0
+                ? `Apply to ${eligibleIds.length} eligible order(s)? ${skipped} selected order(s) will be skipped.`
+                : null;
+
+            const run = () => {
                 this.bulkBusy = true;
                 this.loading.isActive = true;
                 axios.post('admin/online-order/bulk-change-status', {
-                    ids: this.selectedOrderIds,
+                    ids: eligibleIds,
                     status: status,
                     reason: reason,
                 }).then(async (res) => {
@@ -1177,17 +1355,43 @@ export default {
                     this.bulkBusy = false;
                     this.loading.isActive = false;
                 });
-            }).catch(() => {});
+            };
+
+            if (confirmMsg) {
+                if (window.confirm(confirmMsg)) {
+                    run();
+                }
+                return;
+            }
+            appService.submitConfirmation().then(run).catch(() => {});
         },
         bulkSetPayment: function (paymentStatus) {
             if (!this.selectedOrderIds.length || !paymentStatus) {
                 return;
             }
-            appService.submitConfirmation().then(() => {
+            const eligibleIds = this.selectedOrdersOnPage
+                .filter((o) => (
+                    paymentStatus === paymentStatusEnum.PAID
+                        ? this.canMarkPaid(o)
+                        : this.canMarkUnpaid(o)
+                ))
+                .map((o) => o.id);
+            if (!eligibleIds.length) {
+                alertService.error(
+                    this.$t('message.bulk_payment_none_eligible')
+                    || 'None of the selected orders need this payment change.'
+                );
+                return;
+            }
+            const skipped = this.selectedOrderIds.length - eligibleIds.length;
+            const confirmMsg = skipped > 0
+                ? `Update payment for ${eligibleIds.length} order(s)? ${skipped} will be skipped.`
+                : null;
+            const run = () => {
                 this.bulkBusy = true;
                 this.loading.isActive = true;
                 axios.post('admin/online-order/bulk-change-payment-status', {
-                    ids: this.selectedOrderIds,
+                    ids: eligibleIds,
                     payment_status: paymentStatus,
                 }).then((res) => {
                     this.handleBulkResult(res, 'Payment updated');
@@ -1197,7 +1401,14 @@ export default {
                     this.bulkBusy = false;
                     this.loading.isActive = false;
                 });
-            }).catch(() => {});
+            };
+            if (confirmMsg) {
+                if (window.confirm(confirmMsg)) {
+                    run();
+                }
+                return;
+            }
+            appService.submitConfirmation().then(run).catch(() => {});
         },
         bulkDeleteOrders: function () {
             if (!this.selectedOrderIds.length) {
@@ -1276,6 +1487,10 @@ export default {
 
 .bulk-btn {
     @apply inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white transition disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.bulk-count {
+    @apply inline-flex min-w-[1.15rem] items-center justify-center rounded-full bg-white/25 px-1.5 py-0.5 text-[10px] font-bold leading-none;
 }
 
 .order-menu-item {
