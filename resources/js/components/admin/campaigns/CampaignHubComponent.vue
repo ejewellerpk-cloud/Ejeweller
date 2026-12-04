@@ -129,8 +129,8 @@
                                 <span>New campaign</span>
                             </button>
                         </template>
-                        <template v-else-if="activeTab === 'overview' || activeTab === 'performance'">
-                            <button type="button" class="ch-btn ch-btn--meta" @click="syncMetaSpend">
+                        <template v-else-if="activeTab === 'overview' || activeTab === 'performance' || activeTab === 'product-pnl'">
+                            <button type="button" class="ch-btn ch-btn--meta" @click="syncMetaSpendThenPnL">
                                 <i class="fa-brands fa-meta"></i>
                                 <span>Sync Meta spend</span>
                             </button>
@@ -1520,6 +1520,217 @@
                 </div>
             </section>
 
+            <!-- PRODUCT P&L -->
+            <section v-show="!workspaceOpen && activeTab === 'product-pnl'" class="ch-panel">
+                <div class="ch-panel__head">
+                    <div>
+                        <h2 class="ch-panel__title">Product profit &amp; loss</h2>
+                        <p class="ch-panel__hint">
+                            Per product: live ads, allocated spend, store UTM revenue, and Ad P&amp;L for {{ from }} → {{ to }}.
+                            Spend is split from campaign totals by Meta ads weight — not Meta product Insights.
+                        </p>
+                    </div>
+                    <div class="ch-panel__head-actions">
+                        <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="loadProductPnL()">
+                            <i class="fa-solid fa-rotate"></i>
+                            <span>Refresh</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="ch-kpi-grid ch-kpi-grid--dense">
+                    <div
+                        v-for="kpi in productPnLKpis"
+                        :key="'pp-' + kpi.label"
+                        class="ch-kpi"
+                        :class="kpi.tone"
+                    >
+                        <span class="ch-kpi__label">{{ kpi.label }}</span>
+                        <strong class="ch-kpi__value">{{ kpi.value }}</strong>
+                    </div>
+                </div>
+
+                <p class="ch-panel__hint mb-3">
+                    <strong>Ad P&amp;L</strong> = store revenue − allocated spend.
+                    <strong>Est. net</strong> also subtracts buying price + shipping when available.
+                    Revenue only counts Hub UTM traffic where <code>utm_content</code> matches the product slug.
+                </p>
+
+                <div class="ch-list-toolbar">
+                    <input
+                        v-model="productPnLSearch"
+                        type="search"
+                        class="ch-list-toolbar__search"
+                        placeholder="Search product, SKU, slug…"
+                    />
+                    <select v-model="productPnLFilter" class="ch-list-toolbar__select">
+                        <option value="all">All products</option>
+                        <option value="loss">In loss</option>
+                        <option value="profit">In profit</option>
+                        <option value="live">Live ads only</option>
+                        <option value="break_even">Break-even</option>
+                    </select>
+                    <select v-model="productPnLSort" class="ch-list-toolbar__select">
+                        <option value="result">Loss → profit</option>
+                        <option value="profit_asc">P&amp;L low → high</option>
+                        <option value="profit_desc">P&amp;L high → low</option>
+                        <option value="spend">Spend high → low</option>
+                        <option value="revenue">Revenue high → low</option>
+                        <option value="ads">Live ads</option>
+                        <option value="name">Name A–Z</option>
+                    </select>
+                </div>
+
+                <div v-if="productPnL.message && !(productPnL.products || []).length" class="ch-empty ch-empty--compact">
+                    <p>{{ productPnL.message }}</p>
+                </div>
+
+                <div v-else class="ch-table-wrap ch-pnl-table-wrap">
+                    <table class="ch-table ch-table--compact ch-pnl-table">
+                        <thead>
+                            <tr>
+                                <th></th>
+                                <th>Product</th>
+                                <th class="text-right">Live ads</th>
+                                <th class="text-right hidden sm:table-cell">Sets</th>
+                                <th class="text-right">Spend</th>
+                                <th class="text-right hidden md:table-cell">Orders</th>
+                                <th class="text-right">Store rev.</th>
+                                <th class="text-right hidden lg:table-cell">ROAS</th>
+                                <th class="text-right">Ad P&amp;L</th>
+                                <th class="text-right hidden xl:table-cell">Est. net</th>
+                                <th>Result</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template v-for="row in filteredProductPnL" :key="'pnl-' + row.id">
+                                <tr
+                                    class="ch-pnl-row"
+                                    :class="'is-' + row.result"
+                                    @click="toggleProductPnLRow(row.id)"
+                                >
+                                    <td class="ch-pnl-expand">
+                                        <i
+                                            class="fa-solid"
+                                            :class="productPnLExpanded[row.id] ? 'fa-chevron-down' : 'fa-chevron-right'"
+                                        ></i>
+                                    </td>
+                                    <td>
+                                        <div class="ch-pnl-product">
+                                            <img
+                                                v-if="row.thumb"
+                                                :src="row.thumb"
+                                                alt=""
+                                                class="ch-pnl-product__thumb"
+                                            />
+                                            <div class="min-w-0">
+                                                <strong class="ch-pnl-product__name">{{ row.name }}</strong>
+                                                <span class="ch-pnl-product__meta">
+                                                    <template v-if="row.sku">{{ row.sku }} · </template>
+                                                    {{ row.ads_on_meta }} on Meta
+                                                    · {{ (row.campaigns || []).length }} campaign(s)
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td class="text-right tabular-nums">
+                                        <strong>{{ row.ads_running }}</strong>
+                                        <span class="ch-muted-n">/{{ row.ads_on_meta }}</span>
+                                    </td>
+                                    <td class="text-right tabular-nums hidden sm:table-cell">
+                                        {{ row.adsets_active }}/{{ row.adsets_total }}
+                                    </td>
+                                    <td class="text-right tabular-nums">{{ formatMoney(row.spend) }}</td>
+                                    <td class="text-right tabular-nums hidden md:table-cell">{{ row.orders }}</td>
+                                    <td class="text-right tabular-nums">{{ formatMoney(row.revenue) }}</td>
+                                    <td class="text-right tabular-nums hidden lg:table-cell">
+                                        {{ row.roas != null ? row.roas + 'x' : '—' }}
+                                    </td>
+                                    <td
+                                        class="text-right tabular-nums font-bold"
+                                        :class="pnlTone(row.result)"
+                                    >
+                                        {{ formatSignedMoney(row.profit) }}
+                                    </td>
+                                    <td class="text-right tabular-nums hidden xl:table-cell">
+                                        {{ row.net_est != null ? formatSignedMoney(row.net_est) : '—' }}
+                                    </td>
+                                    <td>
+                                        <span class="ch-pnl-badge" :class="'is-' + row.result">
+                                            {{ productPnLBadge(row.result) }}
+                                        </span>
+                                    </td>
+                                </tr>
+                                <tr v-if="productPnLExpanded[row.id]" class="ch-pnl-detail-row">
+                                    <td colspan="11">
+                                        <div class="ch-pnl-detail">
+                                            <div class="ch-pnl-detail__stats">
+                                                <div>
+                                                    <span>Sessions</span>
+                                                    <strong>{{ row.sessions }}</strong>
+                                                </div>
+                                                <div>
+                                                    <span>CPA</span>
+                                                    <strong>{{ row.cpa != null ? formatMoney(row.cpa) : '—' }}</strong>
+                                                </div>
+                                                <div>
+                                                    <span>Unit COGS est.</span>
+                                                    <strong>{{ row.unit_cogs_est != null ? formatMoney(row.unit_cogs_est) : '—' }}</strong>
+                                                </div>
+                                                <div>
+                                                    <span>Daily budget</span>
+                                                    <strong>{{ formatMoney(row.daily_budget) }}</strong>
+                                                </div>
+                                                <div>
+                                                    <span>UTM content</span>
+                                                    <strong class="truncate">{{ row.utm_content || '—' }}</strong>
+                                                </div>
+                                            </div>
+
+                                            <h4 class="ch-pnl-detail__title">Ads on this product</h4>
+                                            <div v-if="(row.ads || []).length" class="ch-pnl-ads">
+                                                <div
+                                                    v-for="ad in row.ads"
+                                                    :key="'pnlad-' + row.id + '-' + ad.id + '-' + ad.adset_id"
+                                                    class="ch-pnl-ad"
+                                                    :class="{ 'is-live': ad.is_active }"
+                                                >
+                                                    <img
+                                                        v-if="ad.thumbnail"
+                                                        :src="ad.thumbnail"
+                                                        alt=""
+                                                        class="ch-pnl-ad__thumb"
+                                                    />
+                                                    <div class="ch-pnl-ad__main min-w-0">
+                                                        <strong class="truncate">{{ ad.name }}</strong>
+                                                        <span>
+                                                            {{ ad.effective_status || ad.status }}
+                                                            · {{ ad.campaign_name }}
+                                                            · {{ ad.adset_name || ('Ad set #' + ad.adset_id) }}
+                                                        </span>
+                                                    </div>
+                                                    <div class="ch-pnl-ad__nums">
+                                                        <span>Spend share {{ formatMoney(ad.spend_share) }}</span>
+                                                        <span>Rev share {{ formatMoney(ad.revenue_share) }}</span>
+                                                        <strong :class="(ad.profit_share || 0) >= 0 ? 'is-profit' : 'is-loss'">
+                                                            {{ formatSignedMoney(ad.profit_share) }}
+                                                        </strong>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <p v-else class="ch-panel__hint">No Meta ads linked yet for this product.</p>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                            <tr v-if="!filteredProductPnL.length">
+                                <td colspan="11" class="ch-empty-cell">No products match these filters.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
             <!-- PERFORMANCE -->
             <section v-show="!workspaceOpen && activeTab === 'performance'" class="ch-panel">
                 <div class="ch-kpi-grid">
@@ -2607,12 +2818,18 @@ export default {
             tabs: [
                 { id: 'overview', label: 'Overview', icon: 'fa-solid fa-gauge-high' },
                 { id: 'campaigns', label: 'Campaigns', icon: 'lab lab-line-promotion' },
+                { id: 'product-pnl', label: 'Product P&L', icon: 'fa-solid fa-scale-balanced' },
                 { id: 'performance', label: 'Performance', icon: 'fa-solid fa-chart-line' },
                 { id: 'funnel', label: 'Funnel', icon: 'fa-solid fa-filter' },
                 { id: 'recovery', label: 'Recovery', icon: 'lab lab-line-refresh' },
                 { id: 'audiences', label: 'Audiences', icon: 'fa-solid fa-users' },
                 { id: 'catalog', label: 'Catalog', icon: 'lab lab-line-box' },
             ],
+            productPnL: { products: [], totals: {}, labels: {}, message: null },
+            productPnLSearch: '',
+            productPnLFilter: 'all',
+            productPnLSort: 'result',
+            productPnLExpanded: {},
             campaignSearch: '',
             campaignStatusFilter: 'all',
             campaignChannelFilter: 'all',
@@ -3011,6 +3228,45 @@ export default {
         catalogTotals() {
             return this.catalogSync.totals || {};
         },
+        productPnLKpis() {
+            const t = this.productPnL.totals || {};
+            return [
+                { label: 'Ad spend', value: this.formatMoney(t.spend), tone: '' },
+                { label: 'Store revenue', value: this.formatMoney(t.revenue), tone: '' },
+                { label: 'Ad P&L', value: this.formatSignedMoney(t.profit), tone: this.pnlTone(t.result) },
+                { label: 'Est. net', value: t.net_est != null ? this.formatSignedMoney(t.net_est) : '—', tone: t.net_est != null ? (t.net_est >= 0 ? 'is-profit' : 'is-loss') : '' },
+                { label: 'In profit', value: t.products_profit ?? 0, tone: 'is-profit' },
+                { label: 'In loss', value: t.products_loss ?? 0, tone: 'is-loss' },
+                { label: 'Live ads', value: t.ads_running ?? 0, tone: '' },
+                { label: 'ROAS', value: t.roas != null ? `${t.roas}x` : '—', tone: '' },
+            ];
+        },
+        filteredProductPnL() {
+            const q = (this.productPnLSearch || '').trim().toLowerCase();
+            let rows = [...(this.productPnL.products || [])];
+            if (this.productPnLFilter === 'profit') rows = rows.filter((r) => r.result === 'profit');
+            else if (this.productPnLFilter === 'loss') rows = rows.filter((r) => r.result === 'loss');
+            else if (this.productPnLFilter === 'live') rows = rows.filter((r) => (r.ads_running || 0) > 0);
+            else if (this.productPnLFilter === 'break_even') rows = rows.filter((r) => r.result === 'break_even');
+            if (q) {
+                rows = rows.filter((r) => {
+                    const hay = [r.name, r.sku, r.slug, r.utm_content].map((v) => String(v || '').toLowerCase()).join(' ');
+                    return hay.includes(q);
+                });
+            }
+            const sort = this.productPnLSort;
+            rows.sort((a, b) => {
+                if (sort === 'spend') return (b.spend || 0) - (a.spend || 0);
+                if (sort === 'revenue') return (b.revenue || 0) - (a.revenue || 0);
+                if (sort === 'profit_desc') return (b.profit || 0) - (a.profit || 0);
+                if (sort === 'profit_asc') return (a.profit || 0) - (b.profit || 0);
+                if (sort === 'ads') return (b.ads_running || 0) - (a.ads_running || 0);
+                if (sort === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+                // result: keep API order (loss first)
+                return 0;
+            });
+            return rows;
+        },
     },
     async mounted() {
         await this.loadCampaigns();
@@ -3048,6 +3304,7 @@ export default {
                 this.loadPerformance();
                 if (!(this.campaigns || []).length) this.loadCampaigns(true);
             }
+            if (this.activeTab === 'product-pnl') this.loadProductPnL();
             if (this.activeTab === 'performance') this.loadPerformance();
             if (this.activeTab === 'funnel') this.loadFunnel();
             if (this.activeTab === 'recovery') this.loadRecovery();
@@ -3526,6 +3783,49 @@ export default {
             } finally {
                 if (!silent) this.loading.isActive = false;
             }
+        },
+        async loadProductPnL(silent = false) {
+            if (!silent) this.loading.isActive = true;
+            try {
+                const res = await axios.get('admin/campaigns/product-profit-loss', {
+                    params: { from: this.from, to: this.to },
+                });
+                this.productPnL = res.data?.data || { products: [], totals: {}, labels: {} };
+            } catch (e) {
+                if (!silent) alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                if (!silent) this.loading.isActive = false;
+            }
+        },
+        async syncMetaSpendThenPnL() {
+            await this.syncMetaSpend();
+            if (this.activeTab === 'product-pnl') await this.loadProductPnL(true);
+        },
+        toggleProductPnLRow(id) {
+            this.productPnLExpanded = {
+                ...this.productPnLExpanded,
+                [id]: !this.productPnLExpanded[id],
+            };
+        },
+        pnlTone(result) {
+            if (result === 'profit') return 'is-profit';
+            if (result === 'loss') return 'is-loss';
+            return '';
+        },
+        formatSignedMoney(v) {
+            const n = Number(v || 0);
+            const abs = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+            if (n > 0) return `+${abs}`;
+            if (n < 0) return `−${abs}`;
+            return abs;
+        },
+        productPnLBadge(result) {
+            return {
+                profit: 'Profit',
+                loss: 'Loss',
+                break_even: 'Break-even',
+                no_data: 'No data',
+            }[result] || result;
         },
         campaignPerf(c) {
             return this.performanceById[c.id] || {};
@@ -7478,6 +7778,165 @@ export default {
     max-height: 2.6em;
     overflow: hidden;
 }
+
+.ch-kpi.is-profit .ch-kpi__value,
+.is-profit { color: #047857; }
+.ch-kpi.is-loss .ch-kpi__value,
+.is-loss { color: #b91c1c; }
+
+.ch-pnl-table-wrap { margin-top: 0.75rem; }
+
+.ch-pnl-row { cursor: pointer; }
+.ch-pnl-row:hover { background: #fafafa; }
+.ch-pnl-row.is-loss { box-shadow: inset 3px 0 0 #f87171; }
+.ch-pnl-row.is-profit { box-shadow: inset 3px 0 0 #34d399; }
+
+.ch-pnl-expand {
+    width: 1.5rem;
+    color: var(--ch-muted);
+    font-size: 0.7rem;
+}
+
+.ch-pnl-product {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+}
+
+.ch-pnl-product__thumb {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    object-fit: cover;
+    border: 1px solid var(--ch-line);
+    flex: 0 0 auto;
+    background: #f8fafc;
+}
+
+.ch-pnl-product__name {
+    display: block;
+    font-size: 0.875rem;
+    line-height: 1.25;
+}
+
+.ch-pnl-product__meta {
+    display: block;
+    font-size: 0.7rem;
+    color: var(--ch-muted);
+}
+
+.ch-pnl-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    background: #f1f5f9;
+    color: #475569;
+}
+.ch-pnl-badge.is-profit { background: #ecfdf5; color: #047857; }
+.ch-pnl-badge.is-loss { background: #fef2f2; color: #b91c1c; }
+.ch-pnl-badge.is-break_even { background: #fffbeb; color: #b45309; }
+
+.ch-pnl-detail-row > td {
+    background: #f8fafc;
+    padding: 0.75rem 0.85rem !important;
+}
+
+.ch-pnl-detail__stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 0.85rem;
+}
+
+@media (min-width: 768px) {
+    .ch-pnl-detail__stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+.ch-pnl-detail__stats > div {
+    padding: 0.45rem 0.55rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 8px;
+    background: #fff;
+}
+
+.ch-pnl-detail__stats span {
+    display: block;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ch-muted);
+}
+
+.ch-pnl-detail__stats strong {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.85rem;
+}
+
+.ch-pnl-detail__title {
+    margin: 0 0 0.45rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.ch-pnl-ads {
+    display: grid;
+    gap: 0.4rem;
+}
+
+.ch-pnl-ad {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 0.55rem;
+    align-items: center;
+    padding: 0.45rem 0.55rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 10px;
+    background: #fff;
+}
+
+@media (min-width: 900px) {
+    .ch-pnl-ad { grid-template-columns: 40px minmax(0, 1fr) auto; }
+}
+
+.ch-pnl-ad.is-live { border-color: #a7f3d0; background: #f0fdf4; }
+
+.ch-pnl-ad__thumb {
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    object-fit: cover;
+    background: #f1f5f9;
+}
+
+.ch-pnl-ad__main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+}
+
+.ch-pnl-ad__main span {
+    font-size: 0.7rem;
+    color: var(--ch-muted);
+}
+
+.ch-pnl-ad__nums {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    font-size: 0.72rem;
+    color: var(--ch-muted);
+    justify-content: flex-end;
+}
+
+.ch-pnl-ad__nums strong { font-size: 0.8rem; }
 
 .ch-kpi-grid--dense {
     grid-template-columns: repeat(2, minmax(0, 1fr));

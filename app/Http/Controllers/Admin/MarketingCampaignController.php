@@ -378,6 +378,24 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
+    /**
+     * Product-level ads spend / store revenue / profit & loss.
+     */
+    public function productProfitLoss(Request $request)
+    {
+        try {
+            return response([
+                'status' => true,
+                'data' => $this->campaigns->productProfitLoss(
+                    $request->input('from'),
+                    $request->input('to')
+                ),
+            ]);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
     public function catalog(Request $request)
     {
         try {

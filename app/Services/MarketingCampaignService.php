@@ -1567,6 +1567,452 @@ class MarketingCampaignService
         ];
     }
 
+    /**
+     * Product-level ads P&amp;L for Campaign Hub.
+     * Spend is allocated from campaign Meta/manual spends (no product-level Insights yet).
+     * Revenue is store UTM (utm_content = product slug), session-deduped.
+     *
+     * @return array<string, mixed>
+     */
+    public function productProfitLoss(?string $from = null, ?string $to = null): array
+    {
+        $from = $from ?: now()->subDays(29)->toDateString();
+        $to = $to ?: now()->toDateString();
+
+        $labels = [
+            'spend' => 'Allocated ad spend (campaign Meta Insights preferred; split across products by live/Meta ads weight)',
+            'revenue' => 'Store revenue from Hub UTM where utm_content matches product slug (not Meta Ads Manager)',
+            'profit' => 'Ad P&L = store revenue − allocated spend',
+            'net_est' => 'Est. net = store revenue − est. COGS − allocated spend (uses product/ad-set buying + shipping when available)',
+        ];
+
+        if (! Schema::hasTable('marketing_campaigns') || ! Schema::hasTable('marketing_campaign_adsets')) {
+            return [
+                'from' => $from,
+                'to' => $to,
+                'products' => [],
+                'totals' => $this->emptyProductProfitTotals(),
+                'labels' => $labels,
+                'message' => 'Run php artisan migrate --force to create campaign tables.',
+            ];
+        }
+
+        $campaigns = MarketingCampaign::query()
+            ->with([
+                'spends' => fn ($q) => $q->whereBetween('spend_date', [$from, $to]),
+                'adsets' => fn ($q) => $q->with([
+                    'product' => fn ($pq) => $pq->select('id', 'name', 'slug', 'sku', 'buying_price', 'selling_price', 'shipping_cost')->with('media'),
+                    'products' => fn ($pq) => $pq->select('products.id', 'products.name', 'products.slug', 'products.sku', 'products.buying_price', 'products.selling_price', 'products.shipping_cost')->with('media'),
+                ])->orderBy('sort_order')->orderByDesc('id'),
+            ])
+            ->orderByDesc('id')
+            ->get();
+
+        /** @var array<int, array<string, mixed>> $byProduct */
+        $byProduct = [];
+        /** @var array<int, float> $campaignSpendById */
+        $campaignSpendById = [];
+        /** @var array<int, array<int, float>> $weights [campaignId][productId] */
+        $weights = [];
+
+        foreach ($campaigns as $campaign) {
+            $metrics = $this->aggregateCampaignSpendMetrics($campaign->spends);
+            $campaignSpendById[(int) $campaign->id] = (float) $metrics['spend'];
+            $weights[(int) $campaign->id] = [];
+
+            foreach ($campaign->adsets as $adset) {
+                $productModels = $adset->products;
+                if ($productModels->isEmpty() && $adset->product) {
+                    $productModels = collect([$adset->product]);
+                }
+                if ($productModels->isEmpty()) {
+                    continue;
+                }
+
+                $metaAds = is_array($adset->meta_ads) ? array_values($adset->meta_ads) : [];
+                $adsOnMeta = 0;
+                $adsRunning = 0;
+                $adRows = [];
+                foreach ($metaAds as $ad) {
+                    if (! is_array($ad) && ! is_object($ad)) {
+                        continue;
+                    }
+                    $row = (array) $ad;
+                    $id = (string) ($row['id'] ?? '');
+                    if ($id === '') {
+                        continue;
+                    }
+                    $eff = strtoupper((string) ($row['effective_status'] ?? $row['status'] ?? ''));
+                    $configured = strtoupper((string) ($row['configured_status'] ?? $row['status'] ?? ''));
+                    $isActive = $eff === 'ACTIVE' || ($eff === '' && $configured === 'ACTIVE');
+                    $adsOnMeta++;
+                    if ($isActive) {
+                        $adsRunning++;
+                    }
+                    $adRows[] = [
+                        'id' => $id,
+                        'name' => (string) ($row['name'] ?? ('Ad '.$id)),
+                        'status' => $configured ?: $eff ?: 'UNKNOWN',
+                        'effective_status' => $eff ?: $configured,
+                        'is_active' => $isActive,
+                        'thumbnail' => $row['thumbnail_url'] ?? $row['thumbnail'] ?? $row['image_url'] ?? null,
+                        'adset_id' => (int) $adset->id,
+                        'adset_name' => (string) ($adset->name ?: ''),
+                        'campaign_id' => (int) $campaign->id,
+                        'campaign_name' => (string) $campaign->name,
+                    ];
+                }
+
+                $productCount = max(1, $productModels->count());
+                $adWeightBase = $adsOnMeta > 0 ? $adsOnMeta : 1.0;
+                $weightEach = $adWeightBase / $productCount;
+                $adsetActive = strtoupper((string) ($adset->meta_effective_status ?: $adset->status)) === 'ACTIVE'
+                    && ! empty($adset->external_adset_id);
+                $isDraft = (bool) ($adset->is_draft ?? empty($adset->external_adset_id));
+
+                foreach ($productModels as $product) {
+                    $pid = (int) $product->id;
+                    if (! isset($byProduct[$pid])) {
+                        $slug = Str::slug((string) ($product->slug ?: $product->name ?: ('product-'.$pid)))
+                            ?: ('product-'.$pid);
+                        $byProduct[$pid] = [
+                            'id' => $pid,
+                            'name' => (string) $product->name,
+                            'sku' => (string) ($product->sku ?? ''),
+                            'slug' => (string) ($product->slug ?? ''),
+                            'utm_content' => $slug,
+                            'thumb' => (string) ($product->thumb ?? ''),
+                            'selling_price' => (float) ($product->selling_price ?? 0),
+                            'buying_price' => (float) ($product->buying_price ?? 0),
+                            'shipping_cost' => (float) ($product->shipping_cost ?? 0),
+                            'ads_on_meta' => 0,
+                            'ads_running' => 0,
+                            'adsets_total' => 0,
+                            'adsets_on_meta' => 0,
+                            'adsets_active' => 0,
+                            'daily_budget' => 0.0,
+                            'campaigns' => [],
+                            'ads' => [],
+                            'unit_cogs_est' => null,
+                        ];
+                    }
+
+                    $byProduct[$pid]['adsets_total']++;
+                    if (! empty($adset->external_adset_id)) {
+                        $byProduct[$pid]['adsets_on_meta']++;
+                    }
+                    if ($adsetActive) {
+                        $byProduct[$pid]['adsets_active']++;
+                    }
+                    if (! $isDraft) {
+                        $byProduct[$pid]['daily_budget'] += (float) ($adset->daily_budget ?? 0);
+                    }
+
+                    // Same Meta ads appear under each product in a multi-product ad set.
+                    $byProduct[$pid]['ads_on_meta'] += $adsOnMeta;
+                    $byProduct[$pid]['ads_running'] += $adsRunning;
+
+                    $cid = (int) $campaign->id;
+                    if (! isset($byProduct[$pid]['campaigns'][$cid])) {
+                        $byProduct[$pid]['campaigns'][$cid] = [
+                            'id' => $cid,
+                            'name' => (string) $campaign->name,
+                            'utm_campaign' => (string) ($campaign->utm_campaign ?? ''),
+                        ];
+                    }
+
+                    foreach ($adRows as $adRow) {
+                        $key = $adRow['id'].'@'.$adRow['adset_id'];
+                        if (! isset($byProduct[$pid]['ads'][$key])) {
+                            $byProduct[$pid]['ads'][$key] = $adRow;
+                        }
+                    }
+
+                    $unitCogs = null;
+                    $buy = (float) ($adset->buying_price ?? 0);
+                    $ship = (float) ($adset->shipping_cost ?? 0);
+                    if ($buy > 0 || $ship > 0) {
+                        $unitCogs = $buy + $ship;
+                    } elseif ((float) ($product->buying_price ?? 0) > 0 || (float) ($product->shipping_cost ?? 0) > 0) {
+                        $unitCogs = (float) $product->buying_price + (float) $product->shipping_cost;
+                    }
+                    if ($unitCogs !== null) {
+                        $prev = $byProduct[$pid]['unit_cogs_est'];
+                        $byProduct[$pid]['unit_cogs_est'] = $prev === null
+                            ? $unitCogs
+                            : min((float) $prev, $unitCogs);
+                    }
+
+                    $weights[$cid][$pid] = ($weights[$cid][$pid] ?? 0) + $weightEach;
+                }
+            }
+        }
+
+        // Allocate campaign spend by product weights.
+        foreach ($campaignSpendById as $cid => $spend) {
+            $w = $weights[$cid] ?? [];
+            $sum = array_sum($w);
+            if ($spend <= 0 || $sum <= 0) {
+                continue;
+            }
+            foreach ($w as $pid => $weight) {
+                if (! isset($byProduct[$pid])) {
+                    continue;
+                }
+                $byProduct[$pid]['spend'] = ($byProduct[$pid]['spend'] ?? 0)
+                    + ($spend * ((float) $weight / $sum));
+            }
+        }
+
+        $siteId = $this->defaultAnalyticsSiteId();
+        $contentAttribution = $this->productContentAttribution($siteId, $from, $to);
+
+        $productsOut = [];
+        $totalSpend = 0.0;
+        $totalRevenue = 0.0;
+        $totalOrders = 0;
+        $totalCogs = 0.0;
+        $profitCount = 0;
+        $lossCount = 0;
+        $breakEvenCount = 0;
+        $uniqueLiveAds = [];
+
+        foreach ($byProduct as $pid => $row) {
+            $slugKey = strtolower((string) $row['utm_content']);
+            $attr = $contentAttribution[$slugKey]
+                ?? $contentAttribution[strtolower((string) ($row['slug'] ?? ''))]
+                ?? ['orders' => 0, 'revenue' => 0.0, 'sessions' => 0];
+
+            // Also try product-{id}
+            $alt = 'product-'.$pid;
+            if (($attr['orders'] ?? 0) === 0 && isset($contentAttribution[$alt])) {
+                $attr = $contentAttribution[$alt];
+            }
+
+            $spend = round((float) ($row['spend'] ?? 0), 2);
+            $revenue = round((float) ($attr['revenue'] ?? 0), 2);
+            $orders = (int) ($attr['orders'] ?? 0);
+            $sessions = (int) ($attr['sessions'] ?? 0);
+            $unitCogs = $row['unit_cogs_est'] !== null ? round((float) $row['unit_cogs_est'], 2) : null;
+            $cogs = $unitCogs !== null ? round($unitCogs * $orders, 2) : null;
+            $profit = round($revenue - $spend, 2);
+            $netEst = $cogs !== null ? round($revenue - $cogs - $spend, 2) : null;
+
+            $result = 'no_data';
+            if ($spend > 0 || $revenue > 0) {
+                if ($profit > 0.5) {
+                    $result = 'profit';
+                    $profitCount++;
+                } elseif ($profit < -0.5) {
+                    $result = 'loss';
+                    $lossCount++;
+                } else {
+                    $result = 'break_even';
+                    $breakEvenCount++;
+                }
+            }
+
+            $ads = array_values($row['ads']);
+            usort($ads, function ($a, $b) {
+                return ((int) ($b['is_active'] ?? false)) <=> ((int) ($a['is_active'] ?? false))
+                    ?: strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''));
+            });
+
+            // Spread product store metrics evenly across ads for visibility (not Meta ad Insights).
+            $adCount = max(1, count($ads));
+            $adsWithShare = array_map(function ($ad) use ($revenue, $orders, $sessions, $spend, $adCount) {
+                return [
+                    ...$ad,
+                    'sessions_share' => round($sessions / $adCount, 1),
+                    'orders_share' => round($orders / $adCount, 2),
+                    'revenue_share' => round($revenue / $adCount, 2),
+                    'spend_share' => round($spend / $adCount, 2),
+                    'profit_share' => round(($revenue - $spend) / $adCount, 2),
+                ];
+            }, $ads);
+
+            $productsOut[] = [
+                'id' => $pid,
+                'name' => $row['name'],
+                'sku' => $row['sku'],
+                'slug' => $row['slug'],
+                'utm_content' => $row['utm_content'],
+                'thumb' => $row['thumb'],
+                'selling_price' => round((float) $row['selling_price'], 2),
+                'ads_on_meta' => (int) $row['ads_on_meta'],
+                'ads_running' => (int) $row['ads_running'],
+                'adsets_total' => (int) $row['adsets_total'],
+                'adsets_on_meta' => (int) $row['adsets_on_meta'],
+                'adsets_active' => (int) $row['adsets_active'],
+                'daily_budget' => round((float) $row['daily_budget'], 2),
+                'campaigns' => array_values($row['campaigns']),
+                'sessions' => $sessions,
+                'orders' => $orders,
+                'spend' => $spend,
+                'revenue' => $revenue,
+                'roas' => $spend > 0 ? round($revenue / $spend, 2) : null,
+                'cpa' => $orders > 0 && $spend > 0 ? round($spend / $orders, 2) : null,
+                'unit_cogs_est' => $unitCogs,
+                'cogs_est' => $cogs,
+                'profit' => $profit,
+                'net_est' => $netEst,
+                'result' => $result,
+                'ads' => $adsWithShare,
+            ];
+
+            $totalSpend += $spend;
+            $totalRevenue += $revenue;
+            $totalOrders += $orders;
+            if ($cogs !== null) {
+                $totalCogs += $cogs;
+            }
+            foreach ($ads as $ad) {
+                if (! empty($ad['is_active'])) {
+                    $uniqueLiveAds[(string) $ad['id']] = true;
+                }
+            }
+        }
+
+        usort($productsOut, function ($a, $b) {
+            // Loss first (most negative), then profit, then no_data by spend/ads.
+            $rank = ['loss' => 0, 'break_even' => 1, 'profit' => 2, 'no_data' => 3];
+            $ra = $rank[$a['result']] ?? 9;
+            $rb = $rank[$b['result']] ?? 9;
+            if ($ra !== $rb) {
+                return $ra <=> $rb;
+            }
+            if ($a['result'] === 'loss') {
+                return $a['profit'] <=> $b['profit'];
+            }
+
+            return $b['spend'] <=> $a['spend'];
+        });
+
+        $totalProfit = round($totalRevenue - $totalSpend, 2);
+        $hasCogs = collect($productsOut)->contains(fn ($p) => $p['cogs_est'] !== null);
+
+        return [
+            'from' => $from,
+            'to' => $to,
+            'products' => $productsOut,
+            'totals' => [
+                'products' => count($productsOut),
+                'products_profit' => $profitCount,
+                'products_loss' => $lossCount,
+                'products_break_even' => $breakEvenCount,
+                'ads_running' => count($uniqueLiveAds),
+                'spend' => round($totalSpend, 2),
+                'revenue' => round($totalRevenue, 2),
+                'orders' => $totalOrders,
+                'roas' => $totalSpend > 0 ? round($totalRevenue / $totalSpend, 2) : null,
+                'cpa' => $totalOrders > 0 && $totalSpend > 0 ? round($totalSpend / $totalOrders, 2) : null,
+                'cogs_est' => $hasCogs ? round($totalCogs, 2) : null,
+                'profit' => $totalProfit,
+                'net_est' => $hasCogs ? round($totalRevenue - $totalCogs - $totalSpend, 2) : null,
+                'result' => $totalSpend > 0 || $totalRevenue > 0
+                    ? ($totalProfit > 0.5 ? 'profit' : ($totalProfit < -0.5 ? 'loss' : 'break_even'))
+                    : 'no_data',
+            ],
+            'labels' => $labels,
+            'message' => $productsOut === []
+                ? 'No campaign products yet. Plan / push ad sets with products to see P&L.'
+                : null,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function emptyProductProfitTotals(): array
+    {
+        return [
+            'products' => 0,
+            'products_profit' => 0,
+            'products_loss' => 0,
+            'products_break_even' => 0,
+            'ads_running' => 0,
+            'spend' => 0,
+            'revenue' => 0,
+            'orders' => 0,
+            'roas' => null,
+            'cpa' => null,
+            'cogs_est' => null,
+            'profit' => 0,
+            'net_est' => null,
+            'result' => 'no_data',
+        ];
+    }
+
+    /**
+     * Store purchases keyed by analytics_sessions.content (utm_content), 1 order/session.
+     *
+     * @return array<string, array{sessions:int,orders:int,revenue:float}>
+     */
+    private function productContentAttribution(?int $siteId, string $from, string $to): array
+    {
+        if (! $siteId || ! AnalyticsSchema::hasTable('analytics_sessions') || ! AnalyticsSchema::hasTable('analytics_events')) {
+            return [];
+        }
+
+        $tz = config('app.timezone', 'UTC');
+        $fromAt = Carbon::parse($from, $tz)->startOfDay();
+        $toAt = Carbon::parse($to, $tz)->endOfDay();
+
+        $sessions = DB::table('analytics_sessions')
+            ->where('site_id', $siteId)
+            ->whereNotNull('content')
+            ->where('content', '!=', '')
+            ->whereBetween('started_at', [$fromAt, $toAt])
+            ->select('content', DB::raw('COUNT(*) as sessions'))
+            ->groupBy('content')
+            ->pluck('sessions', 'content')
+            ->all();
+
+        $orders = DB::query()
+            ->fromSub(function ($q) use ($siteId, $fromAt, $toAt) {
+                $q->from('analytics_events as e')
+                    ->join('analytics_sessions as s', 's.id', '=', 'e.session_id')
+                    ->where('e.site_id', $siteId)
+                    ->whereIn('e.event_name', ['order_placed', 'order_confirmed', 'Purchase'])
+                    ->whereNotNull('s.content')
+                    ->where('s.content', '!=', '')
+                    ->whereBetween('e.occurred_at', [$fromAt, $toAt])
+                    ->groupBy('s.content', 'e.session_id')
+                    ->select(
+                        's.content',
+                        'e.session_id',
+                        DB::raw('MAX(COALESCE(e.revenue, 0)) as revenue')
+                    );
+            }, 'purchase_sessions')
+            ->select(
+                'content',
+                DB::raw('COUNT(*) as orders'),
+                DB::raw('SUM(revenue) as revenue')
+            )
+            ->groupBy('content')
+            ->get();
+
+        $out = [];
+        foreach ($sessions as $content => $count) {
+            $key = strtolower((string) $content);
+            $out[$key] = [
+                'sessions' => (int) $count,
+                'orders' => 0,
+                'revenue' => 0.0,
+            ];
+        }
+        foreach ($orders as $row) {
+            $key = strtolower((string) $row->content);
+            $out[$key] = [
+                'sessions' => (int) ($out[$key]['sessions'] ?? 0),
+                'orders' => (int) $row->orders,
+                'revenue' => (float) $row->revenue,
+            ];
+        }
+
+        return $out;
+    }
+
     public function catalogFeed(bool $includeItems = true): array
     {
         $currency = $this->defaultCurrency();
