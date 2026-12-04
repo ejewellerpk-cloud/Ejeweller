@@ -7,17 +7,31 @@
             <header ref="campaignHubHero" class="ch-hero">
                 <div class="ch-hero__copy min-w-0">
                     <p class="ch-kicker">
-                        <template v-if="plannerOpen">Meta · Ad set planner</template>
+                        <template v-if="plannerOpen && plannerFocusAdId">Meta · Ad editor</template>
+                        <template v-else-if="plannerOpen && plannerFocusAdsetId">Meta · Ad set editor</template>
+                        <template v-else-if="plannerOpen">Meta · Ad set planner</template>
                         <template v-else-if="editorOpen">Campaign workspace</template>
                         <template v-else>Growth workspace</template>
                     </p>
                     <h1 class="ch-title">
-                        <template v-if="plannerOpen">{{ plannerCampaign?.name || 'Plan ad sets' }}</template>
+                        <template v-if="plannerOpen && plannerFocusAdId">
+                            {{ plannerFocusedAd?.name || 'Edit ad' }}
+                        </template>
+                        <template v-else-if="plannerOpen && plannerFocusAdset">
+                            {{ plannerFocusAdset.name || 'Edit ad set' }}
+                        </template>
+                        <template v-else-if="plannerOpen">{{ plannerCampaign?.name || 'Plan ad sets' }}</template>
                         <template v-else-if="editorOpen">{{ form.id ? 'Edit campaign' : 'New campaign' }}</template>
                         <template v-else>{{ $t('menu.campaigns') || 'Campaigns' }}</template>
                     </h1>
                     <p class="ch-sub">
-                        <template v-if="plannerOpen">
+                        <template v-if="plannerOpen && plannerFocusAdId">
+                            Only this ad — enable/pause and review status. Other ads stay hidden.
+                        </template>
+                        <template v-else-if="plannerOpen && plannerFocusAdsetId">
+                            Editing this ad set only — other ad sets are hidden until you go back.
+                        </template>
+                        <template v-else-if="plannerOpen">
                             Review each ad set, merge products, edit audience & budget — then push drafts to Meta as PAUSED.
                         </template>
                         <template v-else-if="editorOpen">
@@ -31,11 +45,24 @@
 
                 <div class="ch-hero__actions">
                     <template v-if="plannerOpen">
-                        <button type="button" class="ch-btn ch-btn--soft" @click="closePlanner">
+                        <button type="button" class="ch-btn ch-btn--soft" @click="plannerBack">
                             <i class="fa-solid fa-arrow-left"></i>
-                            <span>Back to list</span>
+                            <span>{{ plannerFocusAdsetId ? 'Back' : 'Back to list' }}</span>
                         </button>
-                        <button type="button" class="ch-btn ch-btn--soft" @click="rebuildPlanner(true)">
+                        <button
+                            v-if="plannerFocusAdsetId"
+                            type="button"
+                            class="ch-btn ch-btn--soft"
+                            @click="clearPlannerFocus"
+                        >
+                            <span>All ad sets</span>
+                        </button>
+                        <button
+                            v-if="!plannerFocusAdsetId"
+                            type="button"
+                            class="ch-btn ch-btn--soft"
+                            @click="rebuildPlanner(true)"
+                        >
                             <i class="fa-solid fa-rotate"></i>
                             <span>Reset 1:1</span>
                         </button>
@@ -271,10 +298,26 @@
             >
                 <div class="ch-planner__layout">
                     <aside class="ch-planner__rail" aria-label="Planner summary">
-                        <p class="ch-planner__rail-kicker">Before Meta push</p>
-                        <h2 id="planner-workspace-title" class="ch-planner__rail-title">Ad set plan</h2>
+                        <p class="ch-planner__rail-kicker">
+                            <template v-if="plannerFocusAdId">Single ad</template>
+                            <template v-else-if="plannerFocusAdsetId">Single ad set</template>
+                            <template v-else>Before Meta push</template>
+                        </p>
+                        <h2 id="planner-workspace-title" class="ch-planner__rail-title">
+                            <template v-if="plannerFocusAdId">Ad editor</template>
+                            <template v-else-if="plannerFocusAdsetId">Ad set editor</template>
+                            <template v-else>Ad set plan</template>
+                        </h2>
                         <p class="ch-planner__rail-copy">
-                            Default is 1 product = 1 ad set. Merge products, tweak audience &amp; budget, then push drafts as PAUSED.
+                            <template v-if="plannerFocusAdId">
+                                Only this Meta ad is open. Use Enable/Pause here, or open the ad set editor for creatives.
+                            </template>
+                            <template v-else-if="plannerFocusAdsetId">
+                                Only this ad set is open — edit audience, budget, creatives &amp; ads without the rest of the campaign.
+                            </template>
+                            <template v-else>
+                                Default is 1 product = 1 ad set. Merge products, tweak audience &amp; budget, then push drafts as PAUSED.
+                            </template>
                         </p>
                         <div class="ch-planner__stats">
                             <div class="ch-planner__stat">
@@ -286,12 +329,26 @@
                                 <strong>{{ plannerPushed.length }}</strong>
                             </div>
                             <div class="ch-planner__stat">
-                                <span>Total sets</span>
+                                <span>{{ plannerFocusAdsetId ? 'Showing' : 'Total sets' }}</span>
                                 <strong>{{ plannerAdsets.length }}</strong>
                             </div>
                         </div>
                         <div class="ch-planner__rail-actions">
-                            <button type="button" class="ch-btn ch-btn--soft" @click="rebuildPlanner(true)">
+                            <button
+                                v-if="plannerFocusAdsetId"
+                                type="button"
+                                class="ch-btn ch-btn--soft"
+                                @click="clearPlannerFocus"
+                            >
+                                <i class="fa-solid fa-layer-group"></i>
+                                <span>All ad sets</span>
+                            </button>
+                            <button
+                                v-if="!plannerFocusAdsetId"
+                                type="button"
+                                class="ch-btn ch-btn--soft"
+                                @click="rebuildPlanner(true)"
+                            >
                                 <i class="fa-solid fa-diagram-project"></i>
                                 <span>Reset 1:1 plan</span>
                             </button>
@@ -310,16 +367,33 @@
                             </button>
                         </div>
                         <p class="ch-planner__rail-note">
-                            Pushed sets stay editable here for products/status; new drafts need Push again.
+                            <template v-if="plannerFocusAdsetId">
+                                Other ad sets are hidden. Use All ad sets to manage the full campaign plan.
+                            </template>
+                            <template v-else>
+                                Pushed sets stay editable here for products/status; new drafts need Push again.
+                            </template>
                         </p>
                     </aside>
 
                     <div class="ch-planner__main">
                         <div class="ch-planner__toolbar">
                             <div class="ch-planner__toolbar-copy">
-                                <h3 class="ch-planner__section-title">Ad sets</h3>
+                                <h3 class="ch-planner__section-title">
+                                    <template v-if="plannerFocusAdId">Ad</template>
+                                    <template v-else-if="plannerFocusAdsetId">Ad set</template>
+                                    <template v-else>Ad sets</template>
+                                </h3>
                                 <p class="ch-panel__hint" style="margin:0">
-                                    {{ plannerDrafts.length }} ready to push · {{ plannerPushed.length }} already on Meta
+                                    <template v-if="plannerFocusAdId">
+                                        Focused on 1 ad · other ads hidden
+                                    </template>
+                                    <template v-else-if="plannerFocusAdsetId">
+                                        Focused on 1 ad set · {{ plannerDrafts.length }} draft · {{ plannerPushed.length }} on Meta
+                                    </template>
+                                    <template v-else>
+                                        {{ plannerDrafts.length }} ready to push · {{ plannerPushed.length }} already on Meta
+                                    </template>
                                 </p>
                             </div>
                             <button
@@ -371,11 +445,12 @@
                                         </button>
                                         <template v-if="a.external_adset_id">
                                             <button
+                                                v-if="!plannerFocusAdId"
                                                 type="button"
                                                 class="ch-btn ch-btn--ghost ch-btn--sm"
-                                                @click="toggleAdsetAdsExpand(plannerCampaign.id, a.id)"
+                                                @click="togglePlannerAdsPanel(a)"
                                             >
-                                                {{ isAdsetAdsExpanded(plannerCampaign.id, a.id) ? 'Hide ads' : 'Ads' }}
+                                                {{ plannerAdsPanelOpen(a) ? 'Hide ads' : 'Ads' }}
                                             </button>
                                             <button
                                                 v-if="!adsetIsConfiguredActive(a)"
@@ -438,11 +513,11 @@
                                 </div>
 
                                 <div
-                                    v-if="a.external_adset_id && isAdsetAdsExpanded(plannerCampaign.id, a.id)"
+                                    v-if="a.external_adset_id && plannerAdsPanelOpen(a)"
                                     class="ch-campaign-ads ch-campaign-ads--planner"
                                 >
                                     <div
-                                        v-for="ad in visibleMetaAds(a.meta_ads)"
+                                        v-for="ad in plannerVisibleAds(a)"
                                         :key="'pad-' + a.id + '-' + ad.id"
                                         class="ch-campaign-ad"
                                     >
@@ -453,6 +528,14 @@
                                                 <template v-if="ad.id"> · #{{ shortMetaId(ad.id) }}</template>
                                             </span>
                                         </div>
+                                        <button
+                                            v-if="!plannerFocusAdId"
+                                            type="button"
+                                            class="ch-btn ch-btn--ghost ch-btn--sm"
+                                            @click="focusPlannerAd(a, ad)"
+                                        >
+                                            Open
+                                        </button>
                                         <button
                                             v-if="!metaAdIsActive(ad)"
                                             type="button"
@@ -470,7 +553,7 @@
                                             Pause
                                         </button>
                                     </div>
-                                    <p v-if="!visibleMetaAds(a.meta_ads).length" class="ch-campaign-ads__empty">
+                                    <p v-if="!plannerVisibleAds(a).length" class="ch-campaign-ads__empty">
                                         No ads on Meta — deleted ads are cleared after Refresh.
                                     </p>
                                 </div>
@@ -1076,6 +1159,13 @@
                             </div>
                             <div class="ch-browse-row__side" @click.stop>
                                 <button
+                                    type="button"
+                                    class="ch-btn ch-btn--meta ch-btn--sm"
+                                    @click="openAdsetEditor(browseCampaign, a)"
+                                >
+                                    Edit
+                                </button>
+                                <button
                                     v-if="a.external_adset_id && !adsetIsConfiguredActive(a)"
                                     type="button"
                                     class="ch-btn ch-btn--primary ch-btn--sm"
@@ -1143,9 +1233,9 @@
                             <button
                                 type="button"
                                 class="ch-btn ch-btn--meta ch-btn--sm"
-                                @click="attachMetaAds(browseCampaign)"
+                                @click="openAdsetEditor(browseCampaign, browseAdset)"
                             >
-                                Edit in planner
+                                Edit ad set
                             </button>
                         </div>
                     </div>
@@ -1164,6 +1254,13 @@
                                 </span>
                             </div>
                             <div class="ch-browse-row__side">
+                                <button
+                                    type="button"
+                                    class="ch-btn ch-btn--meta ch-btn--sm"
+                                    @click="openAdEditor(browseCampaign, browseAdset, ad)"
+                                >
+                                    Edit
+                                </button>
                                 <button
                                     v-if="!metaAdIsActive(ad)"
                                     type="button"
@@ -1185,8 +1282,8 @@
                     </div>
                     <div v-else class="ch-empty ch-empty--compact">
                         <p>No ads on Meta for this ad set yet.</p>
-                        <button type="button" class="ch-btn ch-btn--meta" @click="attachMetaAds(browseCampaign)">
-                            Plan / Push Ads
+                        <button type="button" class="ch-btn ch-btn--meta" @click="openAdsetEditor(browseCampaign, browseAdset)">
+                            Edit ad set
                         </button>
                     </div>
                 </div>
@@ -2145,6 +2242,9 @@ export default {
             plannerOpen: false,
             plannerCampaign: null,
             plannerEditId: null,
+            plannerFocusAdsetId: null,
+            plannerFocusAdId: null,
+            plannerAdsForceHidden: {},
             creativeDrag: null,
             creativeDragMoved: false,
             plannerEditForm: {
@@ -2328,8 +2428,23 @@ export default {
             if (this.metaStatus.billingReady) return 'is-ok';
             return 'is-warn';
         },
-        plannerAdsets() {
+        plannerAllAdsets() {
             return this.plannerCampaign?.adsets || [];
+        },
+        plannerAdsets() {
+            const all = this.plannerAllAdsets;
+            if (!this.plannerFocusAdsetId) return all;
+            return all.filter((a) => Number(a.id) === Number(this.plannerFocusAdsetId));
+        },
+        plannerFocusAdset() {
+            if (!this.plannerFocusAdsetId) return null;
+            return this.plannerAllAdsets.find((a) => Number(a.id) === Number(this.plannerFocusAdsetId)) || null;
+        },
+        plannerFocusedAd() {
+            if (!this.plannerFocusAdId || !this.plannerFocusAdset) return null;
+            return this.visibleMetaAds(this.plannerFocusAdset.meta_ads).find(
+                (ad) => String(ad.id) === String(this.plannerFocusAdId)
+            ) || null;
         },
         plannerDrafts() {
             return this.plannerAdsets.filter((a) => a.is_draft || !a.external_adset_id);
@@ -3869,7 +3984,7 @@ export default {
                 this.loading.isActive = false;
             }
         },
-        async attachMetaAds(c) {
+        async attachMetaAds(c, options = {}) {
             const productCount = (c.products || []).length;
             if (!productCount) {
                 await this.showNotice({
@@ -3880,12 +3995,71 @@ export default {
                 });
                 return;
             }
-            await this.openPlanner(c);
+            await this.openPlanner(c, options);
+        },
+        async openAdsetEditor(c, a) {
+            if (!c || !a) return;
+            await this.attachMetaAds(c, { adsetId: a.id, autoEdit: true });
+        },
+        async openAdEditor(c, a, ad) {
+            if (!c || !a || !ad) return;
+            await this.attachMetaAds(c, { adsetId: a.id, adId: ad.id, autoEdit: false });
+        },
+        clearPlannerFocus() {
+            this.plannerFocusAdsetId = null;
+            this.plannerFocusAdId = null;
+            this.plannerEditId = null;
+            this.plannerAdsForceHidden = {};
+        },
+        plannerBack() {
+            if (this.plannerFocusAdId) {
+                this.plannerFocusAdId = null;
+                return;
+            }
+            if (this.plannerFocusAdsetId) {
+                this.clearPlannerFocus();
+                this.closePlanner();
+                return;
+            }
+            this.closePlanner();
+        },
+        focusPlannerAd(a, ad) {
+            if (!a || !ad) return;
+            this.plannerFocusAdsetId = a.id;
+            this.plannerFocusAdId = ad.id;
+            this.plannerAdsForceHidden = {};
+        },
+        plannerVisibleAds(a) {
+            const ads = this.visibleMetaAds(a?.meta_ads);
+            if (!this.plannerFocusAdId) return ads;
+            return ads.filter((ad) => String(ad.id) === String(this.plannerFocusAdId));
+        },
+        plannerAdsPanelOpen(a) {
+            if (!a) return false;
+            if (this.plannerFocusAdId && Number(a.id) === Number(this.plannerFocusAdsetId)) return true;
+            if (this.plannerAdsForceHidden[a.id]) return false;
+            if (this.plannerFocusAdsetId && Number(a.id) === Number(this.plannerFocusAdsetId)) return true;
+            return this.isAdsetAdsExpanded(this.plannerCampaign?.id, a.id);
+        },
+        togglePlannerAdsPanel(a) {
+            if (!a || !this.plannerCampaign) return;
+            if (this.plannerFocusAdsetId && Number(a.id) === Number(this.plannerFocusAdsetId) && !this.plannerFocusAdId) {
+                const hidden = !!this.plannerAdsForceHidden[a.id];
+                this.plannerAdsForceHidden = {
+                    ...this.plannerAdsForceHidden,
+                    [a.id]: !hidden,
+                };
+                return;
+            }
+            this.toggleAdsetAdsExpand(this.plannerCampaign.id, a.id);
         },
         closePlanner() {
             this.plannerOpen = false;
             this.plannerCampaign = null;
             this.plannerEditId = null;
+            this.plannerFocusAdsetId = null;
+            this.plannerFocusAdId = null;
+            this.plannerAdsForceHidden = {};
             this.$nextTick(() => this.scrollWorkspaceToTop());
         },
         /** Jump viewport to hub/planner top (window + common admin scroll parents). */
@@ -3943,8 +4117,16 @@ export default {
                 });
             });
         },
-        async openPlanner(c) {
+        async openPlanner(c, options = {}) {
+            const focusAdsetId = options.adsetId || null;
+            const focusAdId = options.adId || null;
+            const autoEdit = options.autoEdit !== false && !!focusAdsetId && !focusAdId
+                ? true
+                : !!options.autoEdit;
             this.editorOpen = false;
+            this.plannerFocusAdsetId = focusAdsetId;
+            this.plannerFocusAdId = focusAdId;
+            this.plannerAdsForceHidden = {};
             // Leave list scroll behind immediately so planner never opens mid-page.
             this.scrollWorkspaceToTop();
             this.loading.isActive = true;
@@ -3961,7 +4143,19 @@ export default {
                 this.plannerOpen = true;
                 this.loading.isActive = false;
                 this.scheduleScrollWorkspaceToTop();
-                if (d.message) alertService.success(d.message);
+                if (focusAdsetId) {
+                    const focused = (fresh.adsets || []).find((x) => Number(x.id) === Number(focusAdsetId));
+                    if (focused) {
+                        if (autoEdit) {
+                            this.$nextTick(() => this.togglePlannerEdit(focused, { keepFocus: true }));
+                        }
+                        if (focusAdId || focused.external_adset_id) {
+                            const key = this.adsetAdsKey(fresh.id, focused.id);
+                            this.expandedAdsetAds = { ...this.expandedAdsetAds, [key]: true };
+                        }
+                    }
+                }
+                if (d.message && !focusAdsetId) alertService.success(d.message);
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
             } finally {
@@ -4189,11 +4383,15 @@ export default {
                     : [...DEFAULT_PLACEMENTS];
             }
         },
-        togglePlannerEdit(a) {
+        togglePlannerEdit(a, options = {}) {
             if (this.plannerEditId === a.id) {
                 this.plannerEditId = null;
                 return;
             }
+            // Opening edit focuses this ad set so other sets disappear (Ads Manager style).
+            this.plannerFocusAdsetId = a.id;
+            this.plannerFocusAdId = null;
+            this.plannerAdsForceHidden = {};
             const t = a.targeting || {};
             const genders = t.genders || [];
             const suggested = this.suggestedPlacementsForAdset(a);
