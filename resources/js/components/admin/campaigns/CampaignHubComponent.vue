@@ -514,6 +514,52 @@
                                             </select>
                                         </div>
                                         <div class="ch-field ch-field--full">
+                                            <label>Ad copy template</label>
+                                            <select
+                                                v-model="plannerEditForm.copy_template_id"
+                                                @change="applyCopyTemplateToForm"
+                                            >
+                                                <option
+                                                    v-for="tpl in adCopyTemplates"
+                                                    :key="tpl.id"
+                                                    :value="tpl.id"
+                                                >
+                                                    {{ tpl.label }}
+                                                </option>
+                                            </select>
+                                            <p class="ch-panel__hint" v-pre>
+                                                Tokens: {{name}} {{price}} {{old_price}} {{discount}} {{cta}}
+                                            </p>
+                                            <p class="ch-panel__hint">{{ selectedCopyTemplate?.blurb || '' }}</p>
+                                        </div>
+                                        <div class="ch-field ch-field--full">
+                                            <label>Primary text</label>
+                                            <textarea
+                                                v-model="plannerEditForm.primary_text"
+                                                rows="4"
+                                                maxlength="2000"
+                                                placeholder="Main ad text shown above the creative"
+                                            />
+                                        </div>
+                                        <div class="ch-field">
+                                            <label>Headline</label>
+                                            <input
+                                                v-model="plannerEditForm.headline"
+                                                type="text"
+                                                maxlength="40"
+                                                placeholder="Short headline under the image"
+                                            />
+                                        </div>
+                                        <div class="ch-field">
+                                            <label>Link description</label>
+                                            <input
+                                                v-model="plannerEditForm.link_description"
+                                                type="text"
+                                                maxlength="30"
+                                                placeholder="Grey line under headline"
+                                            />
+                                        </div>
+                                        <div class="ch-field ch-field--full">
                                             <label>Placements</label>
                                             <label class="ch-placement-auto">
                                                 <input
@@ -1815,6 +1861,57 @@ const PLACEMENT_SHORT = {
     whatsapp: 'WhatsApp',
 };
 
+const AD_COPY_TEMPLATES = [
+    {
+        id: 'cod_order',
+        label: 'COD · Order Now',
+        blurb: 'Cash on delivery + clear Order Now CTA (best default for PK).',
+        primary_text: '{{name}}\n\nCash on delivery available across Pakistan.\nTap Order Now — confirm size/color on the product page.',
+        headline: '{{name}}',
+        link_description: 'Order now · COD available',
+    },
+    {
+        id: 'sale_urgency',
+        label: 'Sale · Limited offer',
+        blurb: 'Discount / flash-sale pressure when product has a live offer.',
+        primary_text: '{{discount}} OFF on {{name}}\n\nLimited-time offer — order today before the deal ends.\nSecure checkout · fast dispatch.',
+        headline: '{{discount}} OFF · {{name}}',
+        link_description: 'Was {{old_price}} · now {{price}}',
+    },
+    {
+        id: 'social_proof',
+        label: 'Social proof · Trending',
+        blurb: 'Trust / trending angle without fake numbers.',
+        primary_text: 'Trending now: {{name}}\n\nLoved by shoppers for everyday wear.\nOrder Now — easy returns & COD.',
+        headline: 'Trending · {{name}}',
+        link_description: 'Shop the look · {{price}}',
+    },
+    {
+        id: 'quality_style',
+        label: 'Quality · Style',
+        blurb: 'Premium / finish focused for jewellery & accessories.',
+        primary_text: '{{name}}\n\nPremium finish · everyday comfort · gift-ready packing.\nOrder Now — see full details & photos on site.',
+        headline: '{{name}}',
+        link_description: 'Premium style · {{price}}',
+    },
+    {
+        id: 'short_clean',
+        label: 'Short · Clean',
+        blurb: 'Minimal primary text for feed/Reels.',
+        primary_text: '{{name}} — {{price}}\nOrder Now.',
+        headline: '{{name}}',
+        link_description: '{{price}} · Order now',
+    },
+    {
+        id: 'custom',
+        label: 'Custom copy',
+        blurb: 'Write your own primary text, headline, and description.',
+        primary_text: '',
+        headline: '',
+        link_description: '',
+    },
+];
+
 const CTA_OPTIONS = [
     { key: 'ORDER_NOW', label: 'Order Now' },
     { key: 'SHOP_NOW', label: 'Shop Now' },
@@ -1935,10 +2032,15 @@ export default {
                 placements_manual: false,
                 call_to_action: 'ORDER_NOW',
                 creative_format: 'multi',
+                copy_template_id: 'cod_order',
+                primary_text: '',
+                headline: '',
+                link_description: '',
             },
             objectiveOptions: OBJECTIVE_OPTIONS,
             placementOptions: PLACEMENT_OPTIONS,
             ctaOptions: CTA_OPTIONS,
+            adCopyTemplates: AD_COPY_TEMPLATES,
             pushProgress: {
                 open: false,
                 phase: 'idle',
@@ -1994,6 +2096,10 @@ export default {
         };
     },
     computed: {
+        selectedCopyTemplate() {
+            const id = this.plannerEditForm?.copy_template_id || 'cod_order';
+            return (this.adCopyTemplates || []).find((t) => t.id === id) || this.adCopyTemplates?.[0] || null;
+        },
         lastLiveSyncLabel() {
             void this.liveSyncTick;
             if (!this.lastLiveSyncAt) return '';
@@ -3910,6 +4016,8 @@ export default {
             const raw = Array.isArray(t.placements) && t.placements.length ? t.placements : suggested;
             const automatic = raw.includes('automatic');
             const cta = String(t.call_to_action || 'ORDER_NOW').toUpperCase();
+            const tplId = String(t.copy_template_id || 'cod_order').toLowerCase();
+            const tpl = AD_COPY_TEMPLATES.find((x) => x.id === tplId) || AD_COPY_TEMPLATES[0];
             this.plannerEditForm = {
                 name: a.name || '',
                 landing_path: this.adsetLandingPath(a),
@@ -3925,8 +4033,28 @@ export default {
                 placements_manual: !!t.placements_manual,
                 call_to_action: CTA_OPTIONS.some((x) => x.key === cta) ? cta : 'ORDER_NOW',
                 creative_format: this.normalizeFormat(t.creative_format),
+                copy_template_id: tpl.id,
+                primary_text: t.primary_text != null && String(t.primary_text).trim() !== ''
+                    ? String(t.primary_text)
+                    : (tpl.primary_text || ''),
+                headline: t.headline != null && String(t.headline).trim() !== ''
+                    ? String(t.headline)
+                    : (tpl.headline || ''),
+                link_description: t.link_description != null && String(t.link_description).trim() !== ''
+                    ? String(t.link_description)
+                    : (tpl.link_description || ''),
             };
             this.plannerEditId = a.id;
+        },
+        applyCopyTemplateToForm() {
+            const tpl = this.selectedCopyTemplate;
+            if (!tpl) return;
+            if (tpl.id === 'custom') {
+                return;
+            }
+            this.plannerEditForm.primary_text = tpl.primary_text || '';
+            this.plannerEditForm.headline = tpl.headline || '';
+            this.plannerEditForm.link_description = tpl.link_description || '';
         },
         defaultProductLandingPath(product) {
             if (!product) return '/';
@@ -4321,6 +4449,10 @@ export default {
                     : !!this.plannerEditForm.placements_manual,
                 call_to_action: this.plannerEditForm.call_to_action || 'ORDER_NOW',
                 creative_format: this.normalizeFormat(this.plannerEditForm.creative_format),
+                copy_template_id: this.plannerEditForm.copy_template_id || 'cod_order',
+                primary_text: String(this.plannerEditForm.primary_text || '').trim(),
+                headline: String(this.plannerEditForm.headline || '').trim(),
+                link_description: String(this.plannerEditForm.link_description || '').trim(),
                 creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
                 landing_path: landingPath.startsWith('/') || /^https?:\/\//i.test(landingPath)
                     ? landingPath
@@ -4348,6 +4480,10 @@ export default {
                             placements: targeting.placements,
                             placements_manual: targeting.placements_manual,
                             landing_path: targeting.landing_path,
+                            copy_template_id: targeting.copy_template_id,
+                            primary_text: targeting.primary_text,
+                            headline: targeting.headline,
+                            link_description: targeting.link_description,
                         },
                         creative_media_ids: targeting.creative_media_ids || {},
                         creative_video_ids: targeting.creative_video_ids || {},

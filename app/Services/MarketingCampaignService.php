@@ -482,6 +482,11 @@ class MarketingCampaignService
             'call_to_action' => 'ORDER_NOW',
             // multi = many pics → many ads; one = 1 pic → 1 ad; carousel = many pics → 1 ad
             'creative_format' => 'multi',
+            // Professional PK ecommerce copy — operator can switch in planner.
+            'copy_template_id' => 'cod_order',
+            'primary_text' => '',
+            'headline' => '',
+            'link_description' => '',
             'auto_note' => 'Advantage+ audience — Meta requires max age 65; preferred lean '
                 . $ageMin . '–' . $preferredAgeMax . ' is stored as a suggestion only.',
         ];
@@ -640,6 +645,184 @@ class MarketingCampaignService
         return isset($allowed[$cta]) ? $cta : 'ORDER_NOW';
     }
 
+    /**
+     * Built-in Meta ad copy templates (primary text / headline / link description).
+     * Tokens: {{name}} {{price}} {{old_price}} {{discount}} {{currency}} {{cta}}
+     *
+     * @return list<array{id:string,label:string,blurb:string,primary_text:string,headline:string,link_description:string}>
+     */
+    public function adCopyTemplates(): array
+    {
+        return [
+            [
+                'id' => 'cod_order',
+                'label' => 'COD · Order Now',
+                'blurb' => 'Cash on delivery + clear Order Now CTA (best default for PK).',
+                'primary_text' => "{{name}}\n\nCash on delivery available across Pakistan.\nTap Order Now — confirm size/color on the product page.",
+                'headline' => '{{name}}',
+                'link_description' => 'Order now · COD available',
+            ],
+            [
+                'id' => 'sale_urgency',
+                'label' => 'Sale · Limited offer',
+                'blurb' => 'Discount / flash-sale pressure when {{discount}} is present.',
+                'primary_text' => "{{discount}} OFF on {{name}}\n\nLimited-time offer — order today before the deal ends.\nSecure checkout · fast dispatch.",
+                'headline' => '{{discount}} OFF · {{name}}',
+                'link_description' => 'Was {{old_price}} · now {{price}}',
+            ],
+            [
+                'id' => 'social_proof',
+                'label' => 'Social proof · Trending',
+                'blurb' => 'Trust / trending angle without fake numbers.',
+                'primary_text' => "Trending now: {{name}}\n\nLoved by shoppers for everyday wear.\nOrder Now — easy returns & COD.",
+                'headline' => 'Trending · {{name}}',
+                'link_description' => 'Shop the look · {{price}}',
+            ],
+            [
+                'id' => 'quality_style',
+                'label' => 'Quality · Style',
+                'blurb' => 'Premium / finish focused for jewellery & accessories.',
+                'primary_text' => "{{name}}\n\nPremium finish · everyday comfort · gift-ready packing.\nOrder Now — see full details & photos on site.",
+                'headline' => '{{name}}',
+                'link_description' => 'Premium style · {{price}}',
+            ],
+            [
+                'id' => 'short_clean',
+                'label' => 'Short · Clean',
+                'blurb' => 'Minimal primary text for feed/Reels.',
+                'primary_text' => "{{name}} — {{price}}\nOrder Now.",
+                'headline' => '{{name}}',
+                'link_description' => '{{price}} · Order now',
+            ],
+            [
+                'id' => 'custom',
+                'label' => 'Custom copy',
+                'blurb' => 'Use your own primary text, headline, and description below.',
+                'primary_text' => '',
+                'headline' => '',
+                'link_description' => '',
+            ],
+        ];
+    }
+
+    public function normalizeCopyTemplateId($id): string
+    {
+        $id = strtolower(trim((string) $id));
+        foreach ($this->adCopyTemplates() as $tpl) {
+            if ($tpl['id'] === $id) {
+                return $id;
+            }
+        }
+
+        return 'cod_order';
+    }
+
+    /**
+     * Resolve final Meta ad copy for a product from template + optional overrides.
+     *
+     * @return array{primary_text:string,headline:string,link_description:string,copy_template_id:string}
+     */
+    public function resolveProductAdCopy($product, array $targeting = [], ?string $ctaType = null): array
+    {
+        $templateId = $this->normalizeCopyTemplateId($targeting['copy_template_id'] ?? 'cod_order');
+        $templates = collect($this->adCopyTemplates())->keyBy('id');
+        $tpl = $templates->get($templateId) ?: $templates->get('cod_order');
+
+        $overridePrimary = trim((string) ($targeting['primary_text'] ?? ''));
+        $overrideHeadline = trim((string) ($targeting['headline'] ?? ''));
+        $overrideDesc = trim((string) ($targeting['link_description'] ?? ''));
+
+        $primary = $overridePrimary !== '' ? $overridePrimary : (string) ($tpl['primary_text'] ?? '');
+        $headline = $overrideHeadline !== '' ? $overrideHeadline : (string) ($tpl['headline'] ?? '');
+        $linkDesc = $overrideDesc !== '' ? $overrideDesc : (string) ($tpl['link_description'] ?? '');
+
+        // Custom with empty fields → safe product fallback.
+        if ($primary === '') {
+            $primary = (string) ($product->name ?? 'Shop now');
+        }
+        if ($headline === '') {
+            $headline = (string) ($product->name ?? 'Shop now');
+        }
+
+        $vars = $this->adCopyVariables($product, $ctaType ?: ($targeting['call_to_action'] ?? 'ORDER_NOW'));
+        $primary = $this->interpolateAdCopy($primary, $vars);
+        $headline = $this->interpolateAdCopy($headline, $vars);
+        $linkDesc = $this->interpolateAdCopy($linkDesc, $vars);
+
+        // If sale template but no discount, strip empty "OFF" awkwardness.
+        $discountLabel = trim((string) ($vars['discount'] ?? ''));
+        if ($discountLabel === '') {
+            $primary = preg_replace('/\s*OFF\s*/i', ' ', $primary) ?? $primary;
+            $headline = preg_replace('/\s*OFF\s*·?\s*/i', '', $headline) ?? $headline;
+            $primary = preg_replace("/\n{3,}/", "\n\n", trim($primary)) ?? $primary;
+        }
+
+        return [
+            'copy_template_id' => $templateId,
+            'primary_text' => $this->sanitizeMetaAdText($primary, 500),
+            'headline' => $this->sanitizeMetaAdText($headline, 40),
+            'link_description' => $this->sanitizeMetaAdText($linkDesc, 30),
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function adCopyVariables($product, string $ctaType = 'ORDER_NOW'): array
+    {
+        $name = trim((string) ($product->name ?? 'Product'));
+        $selling = (float) ($product->selling_price ?? 0);
+        $discountPct = (float) ($product->discount ?? 0);
+        $effective = AppLibrary::productOfferPrice(
+            $selling,
+            $discountPct,
+            $product->offer_start_date ?? null,
+            $product->offer_end_date ?? null
+        );
+        $currency = 'Rs';
+        try {
+            $currencyId = Settings::group('site')->get('site_default_currency');
+            $cur = \App\Models\Currency::find($currencyId);
+            if ($cur && !empty($cur->symbol)) {
+                $currency = (string) $cur->symbol;
+            } elseif ($cur && !empty($cur->code)) {
+                $currency = (string) $cur->code;
+            }
+        } catch (\Throwable $e) {
+            // keep Rs
+        }
+
+        $hasDiscount = $discountPct > 0 && $effective > 0 && $effective < $selling;
+        $ctaLabel = match (strtoupper($ctaType)) {
+            'SHOP_NOW' => 'Shop Now',
+            'BUY_NOW' => 'Buy Now',
+            'LEARN_MORE' => 'Learn More',
+            default => 'Order Now',
+        };
+
+        return [
+            'name' => $name,
+            'product_name' => $name,
+            'price' => $currency . number_format($hasDiscount ? $effective : $selling, 0),
+            'old_price' => $currency . number_format($selling, 0),
+            'discount' => $hasDiscount ? (rtrim(rtrim(number_format($discountPct, 1), '0'), '.') . '%') : '',
+            'currency' => $currency,
+            'cta' => $ctaLabel,
+        ];
+    }
+
+    private function interpolateAdCopy(string $text, array $vars): string
+    {
+        $out = $text;
+        foreach ($vars as $key => $value) {
+            $out = str_replace(['{{' . $key . '}}', '{' . $key . '}'], (string) $value, $out);
+        }
+        // Drop leftover empty token lines lightly.
+        $out = preg_replace('/\{\{[a-z_]+\}\}/i', '', $out) ?? $out;
+
+        return trim(preg_replace("/[ \t]+\n/", "\n", $out) ?? $out);
+    }
+
     public function normalizeCreativeFormat($format): string
     {
         $f = strtolower(trim((string) $format));
@@ -778,6 +961,10 @@ class MarketingCampaignService
                 'placements',
                 'placements_manual',
                 'landing_path',
+                'copy_template_id',
+                'primary_text',
+                'headline',
+                'link_description',
             ];
             $patch = [];
             foreach ($allowed as $key) {
@@ -2720,6 +2907,14 @@ class MarketingCampaignService
         $targeting['creative_format'] = $this->normalizeCreativeFormat(
             $targeting['creative_format'] ?? 'multi'
         );
+        $targeting['copy_template_id'] = $this->normalizeCopyTemplateId(
+            $targeting['copy_template_id'] ?? 'cod_order'
+        );
+        foreach (['primary_text', 'headline', 'link_description'] as $copyKey) {
+            if (array_key_exists($copyKey, $targeting)) {
+                $targeting[$copyKey] = trim((string) $targeting[$copyKey]);
+            }
+        }
 
         return $targeting;
     }
@@ -2743,7 +2938,7 @@ class MarketingCampaignService
             $out[$key] = $value;
         }
 
-        // Strip UI-only keys if any leaked in (CTA/format are creative-level, not ad set targeting).
+        // Strip UI-only keys if any leaked in (CTA/format/copy are creative-level, not ad set targeting).
         unset(
             $out['auto_note'],
             $out['preferred_age_max'],
@@ -2751,7 +2946,12 @@ class MarketingCampaignService
             $out['placements_manual'],
             $out['creative_media_ids'],
             $out['call_to_action'],
-            $out['creative_format']
+            $out['creative_format'],
+            $out['copy_template_id'],
+            $out['primary_text'],
+            $out['headline'],
+            $out['link_description'],
+            $out['landing_path']
         );
 
         return $out;
@@ -3835,14 +4035,16 @@ class MarketingCampaignService
         $firstCreativeId = null;
         $adsCreated = 0;
 
+        $targeting = is_array($draft->targeting) ? $draft->targeting : [];
         foreach ($products as $product) {
             $link = $this->productTrackingLink($campaign, $product, $base, $draft);
             $urlTags = $this->campaignUrlTags($campaign, $product);
-            $title = $this->sanitizeMetaAdText((string) $product->name, 100);
-            $message = $this->sanitizeMetaAdText(
-                strip_tags((string) ($product->description ?: $product->name)),
-                200
-            ) ?: $title;
+            $copy = $this->resolveProductAdCopy($product, $targeting, $ctaType);
+            $title = $copy['headline'] !== '' ? $copy['headline'] : $this->sanitizeMetaAdText((string) $product->name, 40);
+            $message = $copy['primary_text'] !== ''
+                ? $copy['primary_text']
+                : ($this->sanitizeMetaAdText(strip_tags((string) ($product->description ?: $product->name)), 200) ?: $title);
+            $linkDescription = $copy['link_description'];
 
             // Uploaded product videos (provider UPLOAD=20) selected in planner.
             $videoIds = $this->selectedCreativeVideoIdsForProduct($draft, $product);
@@ -3932,7 +4134,8 @@ class MarketingCampaignService
                         $title,
                         $message,
                         $imagePayload,
-                        $ctaType
+                        $ctaType,
+                        $linkDescription
                     ),
                     $errors,
                     $billingBlocked,
@@ -4128,13 +4331,14 @@ class MarketingCampaignService
     ): array {
         $cards = [];
         $urlTags = $this->campaignUrlTags($campaign);
+        $targeting = is_array($draft->targeting) ? $draft->targeting : [];
         foreach ($products as $product) {
             $link = $this->productTrackingLink($campaign, $product, $base, $draft);
-            $title = $this->sanitizeMetaAdText((string) $product->name, 40);
-            $description = $this->sanitizeMetaAdText(
-                strip_tags((string) ($product->description ?: $product->name)),
-                25
-            );
+            $copy = $this->resolveProductAdCopy($product, $targeting, $ctaType);
+            $title = $copy['headline'] !== '' ? $copy['headline'] : $this->sanitizeMetaAdText((string) $product->name, 40);
+            $description = $copy['link_description'] !== ''
+                ? $copy['link_description']
+                : $this->sanitizeMetaAdText(strip_tags((string) ($product->description ?: $product->name)), 25);
             $mediaIds = $this->selectedCreativeMediaIdsForProduct($draft, $product);
 
             foreach ($mediaIds as $mediaId) {
@@ -4207,7 +4411,16 @@ class MarketingCampaignService
             (string) ($primaryProduct->name ?? $draft->product?->name ?? 'Product'),
             100
         );
-        $primaryMessage = $productTitle !== '' ? $productTitle : 'Shop our collection';
+        $carouselCopy = $primaryProduct
+            ? $this->resolveProductAdCopy(
+                $primaryProduct,
+                is_array($draft->targeting) ? $draft->targeting : [],
+                $ctaType
+            )
+            : ['primary_text' => '', 'headline' => '', 'link_description' => ''];
+        $primaryMessage = $carouselCopy['primary_text'] !== ''
+            ? $carouselCopy['primary_text']
+            : ($productTitle !== '' ? $productTitle : 'Shop our collection');
         // Parent carousel link = first product card (never homepage).
         $seeMoreLink = (string) ($cards[0]['link'] ?? '');
         if ($seeMoreLink === '' && $primaryProduct) {
@@ -4592,7 +4805,8 @@ class MarketingCampaignService
         string $title,
         string $message,
         array $imagePayload,
-        string $ctaType = 'ORDER_NOW'
+        string $ctaType = 'ORDER_NOW',
+        string $linkDescription = ''
     ): array {
         unset($host);
         $ctaType = $this->normalizeCallToActionType($ctaType);
@@ -4604,19 +4818,24 @@ class MarketingCampaignService
         }
 
         $ctaValue = ['link' => $link];
+        $linkDataBase = array_merge($imageFields, [
+            'link' => $link,
+            'message' => $message,
+            'name' => $title,
+            'caption' => $captionUrl,
+            'call_to_action' => [
+                'type' => $ctaType,
+                'value' => $ctaValue,
+            ],
+        ]);
+        if ($linkDescription !== '') {
+            $linkDataBase['description'] = $linkDescription;
+        }
+
         $attempts = [
             [
                 'page_id' => $pageId,
-                'link_data' => array_merge($imageFields, [
-                    'link' => $link,
-                    'message' => $message,
-                    'name' => $title,
-                    'caption' => $captionUrl,
-                    'call_to_action' => [
-                        'type' => $ctaType,
-                        'value' => $ctaValue,
-                    ],
-                ]),
+                'link_data' => $linkDataBase,
             ],
         ];
 
@@ -4625,16 +4844,11 @@ class MarketingCampaignService
             if ($fallback === $ctaType) {
                 continue;
             }
+            $alt = $linkDataBase;
+            $alt['call_to_action']['type'] = $fallback;
             $attempts[] = [
                 'page_id' => $pageId,
-                'link_data' => array_merge($imageFields, [
-                    'link' => $link,
-                    'message' => $message,
-                    'call_to_action' => [
-                        'type' => $fallback,
-                        'value' => $ctaValue,
-                    ],
-                ]),
+                'link_data' => $alt,
             ];
         }
 

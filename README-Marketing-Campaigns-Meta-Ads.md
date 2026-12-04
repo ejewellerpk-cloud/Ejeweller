@@ -143,6 +143,10 @@ Stored on `marketing_campaign_adsets.targeting`. Important keys:
 | `placements_manual` | Operator locked placements vs auto-from-media |
 | `call_to_action` | Meta CTA type (default `ORDER_NOW`) |
 | `creative_format` | `one` \| `multi` \| `carousel` |
+| `copy_template_id` | Built-in copy pack: `cod_order` (default), `sale_urgency`, `social_proof`, `quality_style`, `short_clean`, `custom` |
+| `primary_text` | Meta primary text (supports `{{name}}` `{{price}}` `{{old_price}}` `{{discount}}` `{{cta}}`) |
+| `headline` | Meta headline under creative |
+| `link_description` | Meta grey description under headline |
 | `creative_media_ids` | `{ "productId": [mediaId, …] }` selected gallery images |
 | `creative_video_ids` | `{ "productId": [videoId, …] }` uploaded product videos |
 
@@ -281,6 +285,7 @@ Creatives:
 - Images uploaded to Meta as JPEG (`image_hash`) — WebP alone is unreliable  
 - Uploaded product videos resolved/uploaded for video ads  
 - CTA defaults to `ORDER_NOW` with fallbacks (`SHOP_NOW`, `LEARN_MORE`) if Meta rejects  
+- Ad copy defaults to **COD · Order Now** template; planner can switch packs or write custom primary/headline/description. Tokens (`{{name}}` `{{price}}` …) fill per product at push time.
 
 All new ads: **PAUSED**.
 
