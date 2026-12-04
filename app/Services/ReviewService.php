@@ -175,21 +175,27 @@ class ReviewService
     /**
      * @throws Exception
      */
+    /**
+     * Curated homepage testimonials (professional-store pattern):
+     * a short set of strong written reviews — never the full review catalog.
+     */
     public function featuredForHomepage(?int $limit = null)
     {
         try {
-            $query = ProductReview::with(['user.addresses', 'product:id,name,slug'])
+            // Default 8; hard-cap 12 so the homepage carousel stays scannable.
+            $limit = $limit && $limit > 0 ? min($limit, 12) : 8;
+
+            return ProductReview::with(['user.addresses', 'product:id,name,slug'])
                 ->where('status', ReviewStatus::APPROVED)
                 ->whereIn('star', [4, 5])
+                ->whereNotNull('review')
+                ->whereRaw('CHAR_LENGTH(TRIM(review)) >= 40')
                 ->whereHas('product', fn ($query) => $query->where('status', \App\Enums\Status::ACTIVE))
-                ->orderBy('star', 'desc')
-                ->orderBy('id', 'desc');
-
-            if ($limit) {
-                $query->limit($limit);
-            }
-
-            return $query->get();
+                ->orderByDesc('star')
+                ->orderByDesc('is_verified_purchase')
+                ->orderByDesc('id')
+                ->limit($limit)
+                ->get();
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);

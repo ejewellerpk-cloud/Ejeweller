@@ -110,13 +110,17 @@ export default {
                 return;
             }
             this.loading.isActive = true;
+            // Professional-store pattern: curated slice only (never dump all reviews).
             axios
-                .get('frontend/featured-reviews')
+                .get('frontend/featured-reviews', { params: { limit: 8 } })
                 .then((res) => {
-                    this.reviews = (res.data.data || []).filter((review) => {
-                        const star = Number(review.star);
-                        return star === 4 || star === 5;
-                    });
+                    this.reviews = (res.data.data || [])
+                        .filter((review) => {
+                            const star = Number(review.star);
+                            const text = String(review.review || '').trim();
+                            return (star === 4 || star === 5) && text.length >= 40;
+                        })
+                        .slice(0, 8);
                     this.loading.isActive = false;
                 })
                 .catch(() => {

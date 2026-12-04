@@ -15,11 +15,11 @@ class FeaturedReviewController extends Controller
 
     public function index(Request $request): \Illuminate\Http\Resources\Json\AnonymousResourceCollection|\Illuminate\Http\JsonResponse
     {
-        $limit = $request->filled('limit') ? (int) $request->get('limit') : null;
+        $limit = $request->filled('limit') ? (int) $request->get('limit') : 8;
 
         try {
             return ProductReviewResource::collection(
-                $this->reviewService->featuredForHomepage($limit > 0 ? $limit : null)
+                $this->reviewService->featuredForHomepage($limit > 0 ? $limit : 8)
             );
         } catch (\Throwable $e) {
             report($e);
