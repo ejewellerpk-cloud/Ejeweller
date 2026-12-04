@@ -45,7 +45,7 @@ class MarketingCampaignService
             ->with([
                 'products' => fn ($q) => $q->with(['videos', 'media']),
                 'adsets' => fn ($q) => $q->with([
-                    'product:id,name,slug,sku',
+                    'product' => fn ($pq) => $pq->with('media'),
                     'products' => fn ($pq) => $pq->with(['media', 'videos.media']),
                 ])->orderBy('sort_order')->orderByDesc('id'),
             ])
@@ -93,7 +93,7 @@ class MarketingCampaignService
             'spends' => fn ($q) => $q->orderByDesc('spend_date'),
             'products' => fn ($q) => $q->with(['videos', 'media']),
             'adsets' => fn ($q) => $q->with([
-                'product:id,name,slug,sku',
+                'product' => fn ($pq) => $pq->with('media'),
                 'products' => fn ($pq) => $pq->with(['media', 'videos.media']),
             ])->orderBy('sort_order')->orderByDesc('id'),
         ])->loadSum(['spends as total_spend'], 'spend');
@@ -3463,7 +3463,11 @@ class MarketingCampaignService
         }
 
         $adsets = $this->syncCampaignAdsets($campaign, $token);
-        $fresh = $campaign->fresh(['adsets.product', 'products:id']);
+        $fresh = $campaign->fresh([
+            'adsets.product.media',
+            'adsets.products.media',
+            'products:id',
+        ]);
 
         return [
             'ok' => (bool) ($adsets['ok'] ?? false),
@@ -3512,7 +3516,11 @@ class MarketingCampaignService
             } else {
                 $errors[] = ($campaign->name ?: '#' . $campaign->id) . ': ' . ($result['message'] ?? 'sync failed');
             }
-            $fresh = $campaign->fresh(['adsets.product', 'products:id']);
+            $fresh = $campaign->fresh([
+                'adsets.product.media',
+                'adsets.products.media',
+                'products:id',
+            ]);
             if ($fresh) {
                 $summaries[] = $this->campaignLiveSummary($fresh);
             }
@@ -3544,6 +3552,21 @@ class MarketingCampaignService
             ->map(function ($a) {
                 $metaAds = $this->presentMetaAds(is_array($a->meta_ads) ? array_values($a->meta_ads) : []);
 
+                $productThumbs = [];
+                $products = $a->relationLoaded('products') ? $a->products : collect();
+                if ($products->isEmpty() && $a->product) {
+                    $products = collect([$a->product]);
+                }
+                foreach ($products as $p) {
+                    $url = trim((string) ($p->thumb ?? $p->cover ?? ''));
+                    if ($url !== '') {
+                        $productThumbs[] = $url;
+                    }
+                    if (count($productThumbs) >= 4) {
+                        break;
+                    }
+                }
+
                 return [
                     'id' => (int) $a->id,
                     'status' => $a->status,
@@ -3553,6 +3576,8 @@ class MarketingCampaignService
                     'daily_budget' => (float) $a->daily_budget,
                     'name' => $a->name,
                     'product_name' => $a->product?->name,
+                    'thumb' => $productThumbs[0] ?? null,
+                    'thumbs' => $productThumbs,
                     'meta_ads' => $metaAds,
                     'ads_on_meta' => count($metaAds),
                     'ads_running' => count(array_filter($metaAds, function ($ad) {
@@ -3732,7 +3757,7 @@ class MarketingCampaignService
 
         $res = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$adSetId}/ads", [
             'access_token' => $token,
-            'fields' => 'id,name,status,effective_status,configured_status,updated_time,creative{id}',
+            'fields' => 'id,name,status,effective_status,configured_status,updated_time,creative{id,thumbnail_url,image_url,object_type}',
             'filtering' => json_encode([
                 [
                     'field' => 'effective_status',
@@ -3758,12 +3783,18 @@ class MarketingCampaignService
             if (in_array($status, $dead, true) || in_array($effective, $dead, true)) {
                 continue;
             }
+            $creative = is_array($remote['creative'] ?? null) ? $remote['creative'] : [];
+            $thumb = trim((string) ($creative['thumbnail_url'] ?? ''));
+            if ($thumb === '') {
+                $thumb = trim((string) ($creative['image_url'] ?? ''));
+            }
             $out[] = [
                 'id' => $id,
                 'name' => (string) ($remote['name'] ?? ('Ad '.$id)),
                 'status' => $status,
                 'effective_status' => $effective,
-                'creative_id' => isset($remote['creative']['id']) ? (string) $remote['creative']['id'] : null,
+                'creative_id' => isset($creative['id']) ? (string) $creative['id'] : null,
+                'thumbnail' => $thumb !== '' ? $thumb : null,
                 'on_meta' => true,
                 'updated_time' => $remote['updated_time'] ?? null,
             ];
@@ -3865,7 +3896,11 @@ class MarketingCampaignService
                 'status' => $next,
             ],
             'meta_ads' => $adset->fresh()->meta_ads ?? [],
-            'summary' => $this->campaignLiveSummary($campaign->fresh(['adsets.product', 'products:id'])),
+            'summary' => $this->campaignLiveSummary($campaign->fresh([
+                'adsets.product.media',
+                'adsets.products.media',
+                'products:id',
+            ])),
         ];
     }
 

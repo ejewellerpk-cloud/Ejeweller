@@ -69,11 +69,47 @@ class MarketingCampaignResource extends JsonResource
                         $products = collect([$a->product]);
                     }
 
+                    $productRows = $products->map(fn ($p) => [
+                        'id' => $p->id,
+                        'name' => $p->name,
+                        'sku' => $p->sku,
+                        'slug' => $p->slug,
+                        'url' => rtrim(config('app.url'), '/') . '/product/' . $p->slug,
+                        'thumb' => $p->thumb ?? $p->cover ?? null,
+                        'selling_price' => (float) ($p->selling_price ?? 0),
+                        'image_items' => array_slice($p->image_items ?? [], 0, 12),
+                        'has_video' => ($p->relationLoaded('videos') ? $p->videos : collect())->isNotEmpty(),
+                        'videos' => ($p->relationLoaded('videos') ? $p->videos : collect())->map(function ($v) {
+                            $uploadable = (int) $v->video_provider === 20
+                                && (bool) $v->getFirstMedia('product_video');
+
+                            return [
+                                'id' => $v->id,
+                                'video_provider' => $v->video_provider,
+                                'link' => $v->link,
+                                'thumbnail' => $v->thumbnail_url ?: null,
+                                'uploadable' => $uploadable,
+                            ];
+                        })->values()->all(),
+                    ])->values()->all();
+                    $thumbs = [];
+                    foreach ($productRows as $pr) {
+                        $url = trim((string) ($pr['thumb'] ?? ''));
+                        if ($url !== '') {
+                            $thumbs[] = $url;
+                        }
+                        if (count($thumbs) >= 4) {
+                            break;
+                        }
+                    }
+
                     return [
                         'id' => $a->id,
                         'name' => $a->name,
                         'product_id' => $a->product_id,
                         'product_name' => $a->product?->name,
+                        'thumb' => $thumbs[0] ?? null,
+                        'thumbs' => $thumbs,
                         'is_draft' => (bool) ($a->is_draft ?? empty($a->external_adset_id)),
                         'external_adset_id' => $a->external_adset_id,
                         'external_ad_id' => $a->external_ad_id,
@@ -94,29 +130,7 @@ class MarketingCampaignResource extends JsonResource
                         'budget_reason' => $a->budget_reason,
                         'targeting' => $this->normalizeAdsetTargeting($a->targeting),
                         'sort_order' => (int) ($a->sort_order ?? 0),
-                        'products' => $products->map(fn ($p) => [
-                            'id' => $p->id,
-                            'name' => $p->name,
-                            'sku' => $p->sku,
-                            'slug' => $p->slug,
-                            'url' => rtrim(config('app.url'), '/') . '/product/' . $p->slug,
-                            'thumb' => $p->thumb ?? $p->cover ?? null,
-                            'selling_price' => (float) ($p->selling_price ?? 0),
-                            'image_items' => array_slice($p->image_items ?? [], 0, 12),
-                            'has_video' => ($p->relationLoaded('videos') ? $p->videos : collect())->isNotEmpty(),
-                            'videos' => ($p->relationLoaded('videos') ? $p->videos : collect())->map(function ($v) {
-                                $uploadable = (int) $v->video_provider === 20
-                                    && (bool) $v->getFirstMedia('product_video');
-
-                                return [
-                                    'id' => $v->id,
-                                    'video_provider' => $v->video_provider,
-                                    'link' => $v->link,
-                                    'thumbnail' => $v->thumbnail_url ?: null,
-                                    'uploadable' => $uploadable,
-                                ];
-                            })->values()->all(),
-                        ])->values()->all(),
+                        'products' => $productRows,
                         'last_error' => $a->last_error,
                         'last_synced_at' => optional($a->last_synced_at)->toDateTimeString(),
                     ];
@@ -164,12 +178,14 @@ class MarketingCampaignResource extends JsonResource
             if (! $onMeta || in_array($status, ['DELETED', 'ARCHIVED'], true) || in_array($effective, ['DELETED', 'ARCHIVED'], true)) {
                 continue;
             }
+            $thumb = trim((string) ($row['thumbnail'] ?? $row['thumbnail_url'] ?? $row['image_url'] ?? ''));
             $out[] = [
                 'id' => $id,
                 'name' => (string) ($row['name'] ?? ('Ad '.$id)),
                 'status' => $status,
                 'effective_status' => $effective,
                 'creative_id' => isset($row['creative_id']) ? (string) $row['creative_id'] : null,
+                'thumbnail' => $thumb !== '' ? $thumb : null,
                 'on_meta' => true,
                 'updated_time' => $row['updated_time'] ?? null,
             ];

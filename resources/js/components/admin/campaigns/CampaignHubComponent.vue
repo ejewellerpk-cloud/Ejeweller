@@ -415,6 +415,20 @@
                                 :class="{ 'is-pushed': !a.is_draft && a.external_adset_id, 'is-editing': plannerEditId === a.id }"
                             >
                                 <div class="ch-plan-card__top">
+                                    <div class="ch-thumb-stack ch-thumb-stack--lg" aria-hidden="true">
+                                        <img
+                                            v-for="(src, ti) in adsetThumbList(a).slice(0, 3)"
+                                            :key="'pthumb-' + a.id + '-' + ti"
+                                            :src="src"
+                                            alt=""
+                                        />
+                                        <span
+                                            v-if="!adsetThumbList(a).length"
+                                            class="ch-thumb-stack__empty"
+                                        >
+                                            <i class="fa-regular fa-image"></i>
+                                        </span>
+                                    </div>
                                     <div class="min-w-0">
                                         <input
                                             v-if="plannerEditId === a.id"
@@ -517,10 +531,20 @@
                                     class="ch-campaign-ads ch-campaign-ads--planner"
                                 >
                                     <div
-                                        v-for="ad in plannerVisibleAds(a)"
+                                        v-for="(ad, adIdx) in plannerVisibleAds(a)"
                                         :key="'pad-' + a.id + '-' + ad.id"
                                         class="ch-campaign-ad"
                                     >
+                                        <div class="ch-thumb-stack ch-thumb-stack--sm" aria-hidden="true">
+                                            <img
+                                                v-if="metaAdThumb(ad, a, adIdx)"
+                                                :src="metaAdThumb(ad, a, adIdx)"
+                                                alt=""
+                                            />
+                                            <span v-else class="ch-thumb-stack__empty">
+                                                <i class="fa-regular fa-image"></i>
+                                            </span>
+                                        </div>
                                         <div class="ch-campaign-ad__info min-w-0">
                                             <strong class="truncate">{{ ad.name || ('Ad ' + ad.id) }}</strong>
                                             <span :class="metaAdLiveClass(ad)">
@@ -1148,6 +1172,17 @@
                             class="ch-browse-row"
                             @click="openBrowseAds(browseCampaign, a)"
                         >
+                            <div class="ch-thumb-stack" aria-hidden="true">
+                                <img
+                                    v-for="(src, ti) in adsetThumbList(a).slice(0, 3)"
+                                    :key="'asth-' + a.id + '-' + ti"
+                                    :src="src"
+                                    alt=""
+                                />
+                                <span v-if="!adsetThumbList(a).length" class="ch-thumb-stack__empty">
+                                    <i class="fa-regular fa-image"></i>
+                                </span>
+                            </div>
                             <div class="ch-browse-row__main min-w-0">
                                 <strong class="truncate">{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
                                 <span :class="a.external_adset_id ? adsetLiveClass(a) : 'is-draft'">
@@ -1203,15 +1238,28 @@
                 <!-- Level 3: Ads -->
                 <div v-else-if="browseLevel === 'ads' && browseCampaign && browseAdset" class="ch-browse-table-wrap">
                     <div class="ch-browse-toolbar">
-                        <div class="min-w-0">
-                            <p class="ch-browse-toolbar__label">Ad set</p>
-                            <strong class="ch-browse-toolbar__name">{{ browseAdset.name || browseAdset.product_name || ('Ad set #' + browseAdset.id) }}</strong>
-                            <p class="ch-panel__hint" style="margin:0.25rem 0 0">
-                                <span :class="browseAdset.external_adset_id ? adsetLiveClass(browseAdset) : 'is-draft'">
-                                    {{ browseAdset.external_adset_id ? adsetLiveLabel(browseAdset) : 'Draft' }}
+                        <div class="ch-browse-toolbar__lead min-w-0">
+                            <div class="ch-thumb-stack ch-thumb-stack--lg" aria-hidden="true">
+                                <img
+                                    v-for="(src, ti) in adsetThumbList(browseAdset).slice(0, 3)"
+                                    :key="'btas-' + browseAdset.id + '-' + ti"
+                                    :src="src"
+                                    alt=""
+                                />
+                                <span v-if="!adsetThumbList(browseAdset).length" class="ch-thumb-stack__empty">
+                                    <i class="fa-regular fa-image"></i>
                                 </span>
-                                · {{ formatMoney(browseAdset.daily_budget) }}/day
-                            </p>
+                            </div>
+                            <div class="min-w-0">
+                                <p class="ch-browse-toolbar__label">Ad set</p>
+                                <strong class="ch-browse-toolbar__name">{{ browseAdset.name || browseAdset.product_name || ('Ad set #' + browseAdset.id) }}</strong>
+                                <p class="ch-panel__hint" style="margin:0.25rem 0 0">
+                                    <span :class="browseAdset.external_adset_id ? adsetLiveClass(browseAdset) : 'is-draft'">
+                                        {{ browseAdset.external_adset_id ? adsetLiveLabel(browseAdset) : 'Draft' }}
+                                    </span>
+                                    · {{ formatMoney(browseAdset.daily_budget) }}/day
+                                </p>
+                            </div>
                         </div>
                         <div class="ch-browse-toolbar__actions">
                             <button
@@ -1242,10 +1290,20 @@
 
                     <div v-if="browseAdsList.length" class="ch-browse-rows">
                         <div
-                            v-for="ad in browseAdsList"
+                            v-for="(ad, adIdx) in browseAdsList"
                             :key="'bad-' + browseAdset.id + '-' + ad.id"
                             class="ch-browse-row ch-browse-row--static"
                         >
+                            <div class="ch-thumb-stack" aria-hidden="true">
+                                <img
+                                    v-if="metaAdThumb(ad, browseAdset, adIdx)"
+                                    :src="metaAdThumb(ad, browseAdset, adIdx)"
+                                    alt=""
+                                />
+                                <span v-else class="ch-thumb-stack__empty">
+                                    <i class="fa-regular fa-image"></i>
+                                </span>
+                            </div>
                             <div class="ch-browse-row__main min-w-0">
                                 <strong class="truncate">{{ ad.name || ('Ad ' + ad.id) }}</strong>
                                 <span :class="metaAdLiveClass(ad)">
@@ -2579,6 +2637,8 @@ export default {
                             daily_budget: p.daily_budget ?? a.daily_budget,
                             name: p.name || a.name,
                             product_name: p.product_name || a.product_name,
+                            thumb: p.thumb || a.thumb || null,
+                            thumbs: Array.isArray(p.thumbs) && p.thumbs.length ? p.thumbs : (a.thumbs || []),
                             meta_ads: Array.isArray(p.meta_ads) ? p.meta_ads.map((ad) => ({ ...ad })) : (a.meta_ads || []),
                             ads_on_meta: p.ads_on_meta ?? a.ads_on_meta,
                             ads_running: p.ads_running ?? a.ads_running,
@@ -4498,12 +4558,64 @@ export default {
             if (Array.isArray(p?.image_items) && p.image_items.length) {
                 return p.image_items;
             }
-            const fromCampaign = (this.plannerCampaign?.products || []).find((x) => x.id === p.id);
+            const fromCampaign = (this.plannerCampaign?.products || this.browseCampaign?.products || []).find(
+                (x) => x.id === p.id
+            );
             if (Array.isArray(fromCampaign?.image_items) && fromCampaign.image_items.length) {
                 return fromCampaign.image_items;
             }
             const urls = fromCampaign?.images || p?.images || [];
             return (urls || []).map((url, i) => ({ id: `url-${p.id}-${i}`, url, _urlOnly: true }));
+        },
+        adsetThumbList(a) {
+            if (!a) return [];
+            if (Array.isArray(a.thumbs) && a.thumbs.length) {
+                return a.thumbs.filter(Boolean).slice(0, 4);
+            }
+            if (a.thumb) return [a.thumb];
+            const urls = [];
+            for (const p of (a.products || [])) {
+                const src = p.thumb || p.cover || null;
+                if (src && !urls.includes(src)) urls.push(src);
+                if (urls.length >= 4) break;
+            }
+            return urls;
+        },
+        adsetCreativeThumbList(a) {
+            if (!a) return [];
+            const urls = [];
+            for (const p of (a.products || [])) {
+                const videoIds = this.selectedCreativeVideoIds(a, p.id);
+                for (const vid of this.productUploadableVideos(p)) {
+                    if (!videoIds.includes(Number(vid.id))) continue;
+                    const src = vid.thumbnail || p.thumb || p.cover;
+                    if (src) urls.push(src);
+                }
+                const imageIds = this.effectiveImageIds(a, p.id);
+                const items = this.productImageItems(p);
+                for (const id of imageIds) {
+                    const img = items.find((x) => Number(x.id) === Number(id) || String(x.id) === String(id));
+                    if (img?.url) urls.push(img.url);
+                }
+                if (!imageIds.length && !videoIds.length && (p.thumb || p.cover)) {
+                    urls.push(p.thumb || p.cover);
+                }
+            }
+            return urls.filter(Boolean);
+        },
+        metaAdThumb(ad, adset, adIndex = 0) {
+            const direct = String(ad?.thumbnail || ad?.thumbnail_url || ad?.image_url || '').trim();
+            if (direct) return direct;
+            const creatives = this.adsetCreativeThumbList(adset);
+            if (creatives.length) {
+                const idx = Number.isFinite(adIndex) && adIndex >= 0
+                    ? adIndex
+                    : this.visibleMetaAds(adset?.meta_ads).findIndex((x) => String(x.id) === String(ad?.id));
+                if (idx >= 0 && creatives[idx]) return creatives[idx];
+                if (creatives[0]) return creatives[0];
+            }
+            const thumbs = this.adsetThumbList(adset);
+            return thumbs[0] || null;
         },
         productUploadableVideos(p) {
             const fromCampaign = (this.plannerCampaign?.products || []).find((x) => x.id === p.id);
@@ -5594,6 +5706,67 @@ export default {
     border: 1px solid #e2e8f0;
     background: #f8fafc;
 }
+.ch-browse-toolbar__lead {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+.ch-thumb-stack {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    width: 2.75rem;
+    height: 2.75rem;
+}
+.ch-thumb-stack--sm {
+    width: 2.25rem;
+    height: 2.25rem;
+}
+.ch-thumb-stack--lg {
+    width: 3.25rem;
+    height: 3.25rem;
+}
+.ch-thumb-stack img,
+.ch-thumb-stack__empty {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 10px;
+    border: 2px solid #fff;
+    box-shadow: 0 0 0 1px #e2e8f0;
+    object-fit: cover;
+    background: #f1f5f9;
+}
+.ch-thumb-stack--sm img,
+.ch-thumb-stack--sm .ch-thumb-stack__empty {
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 8px;
+}
+.ch-thumb-stack--lg img,
+.ch-thumb-stack--lg .ch-thumb-stack__empty {
+    width: 3.25rem;
+    height: 3.25rem;
+    border-radius: 12px;
+}
+.ch-thumb-stack img:nth-child(2),
+.ch-thumb-stack span:nth-child(2) {
+    margin-left: -1.15rem;
+    z-index: 1;
+}
+.ch-thumb-stack img:nth-child(3),
+.ch-thumb-stack span:nth-child(3) {
+    margin-left: -1.15rem;
+    z-index: 2;
+}
+.ch-thumb-stack__empty {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #94a3b8;
+    font-size: 0.85rem;
+}
 .ch-browse-toolbar__label {
     margin: 0;
     font-size: 0.65rem;
@@ -5744,8 +5917,8 @@ export default {
 .ch-campaign-ad {
     display: flex;
     align-items: center;
-    gap: 0.45rem;
-    flex-wrap: wrap;
+    gap: 0.65rem;
+    flex-wrap: nowrap;
     min-width: 0;
     max-width: 100%;
 }
