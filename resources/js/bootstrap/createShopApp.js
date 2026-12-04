@@ -169,10 +169,14 @@ export async function createShopApp(RootComponent, router, options = {}) {
         }
     }
 
-    // Homepage top-bar / theme keys — avoid header CLS when settings XHR returns.
+    // Partial top-bar / theme boot — must not block the full /frontend/setting XHR.
     if (window.__SETTING_BOOT__ && typeof window.__SETTING_BOOT__ === "object") {
         const current = store.getters["frontendSetting/lists"] || {};
-        store.commit("frontendSetting/lists", { ...current, ...window.__SETTING_BOOT__ });
+        store.commit("frontendSetting/lists", {
+            ...(typeof current === "object" && !Array.isArray(current) ? current : {}),
+            ...window.__SETTING_BOOT__,
+            _bootPartial: true,
+        });
     }
 
     const app = createApp(RootComponent);

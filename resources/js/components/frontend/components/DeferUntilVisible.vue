@@ -30,9 +30,10 @@ export default {
             return { minHeight: this.minHeight };
         },
         rootStyle() {
-            // Keep the floor forever. Clearing min-height on settle caused the largest
-            // homepage CLS (LH layout-shifts on .homepage-deferred-section).
-            return { minHeight: this.minHeight };
+            // Floor only while waiting to mount. Keeping it forever left huge empty
+            // gaps (e.g. between Categories and Most Popular when promo/sections are
+            // empty or shorter than the CLS estimate).
+            return this.visible ? undefined : { minHeight: this.minHeight };
         },
     },
     mounted() {

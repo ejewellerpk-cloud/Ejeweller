@@ -14,14 +14,18 @@ export const frontendSetting = {
     },
     actions: {
         lists: function (context, payload) {
-            // Shell + navbar both request settings — reuse in-memory result for same tick/session
-            if (
-                !payload &&
-                context.state.lists &&
-                typeof context.state.lists === "object" &&
-                Object.keys(context.state.lists).length > 0
-            ) {
-                return Promise.resolve({ data: { data: context.state.lists } });
+            // Shell + navbar both request settings — reuse full in-memory result only.
+            // Partial __SETTING_BOOT__ (top-bar keys) must NOT skip the XHR (logo/currency/etc).
+            const lists = context.state.lists;
+            // Require non-boot full payload (boot may include theme_logo early).
+            const isFullSettings =
+                lists &&
+                typeof lists === "object" &&
+                !Array.isArray(lists) &&
+                !lists._bootPartial &&
+                lists.site_default_checkout_country !== undefined;
+            if (!payload && isFullSettings) {
+                return Promise.resolve({ data: { data: lists } });
             }
 
             return coalesceInflight(inflateRequestKey('frontendSetting/lists', payload || null), () =>
@@ -31,7 +35,12 @@ export const frontendSetting = {
                         url = url + appService.requestHandler(payload);
                     }
                     axios.get(url).then((res) => {
-                        context.commit("lists", res.data.data);
+                        const data = res.data.data || {};
+                        // Drop boot-only marker once full payload arrives.
+                        if (data && typeof data === "object" && data._bootPartial) {
+                            delete data._bootPartial;
+                        }
+                        context.commit("lists", data);
                         resolve(res);
                     }).catch((err) => {
                         reject(err);

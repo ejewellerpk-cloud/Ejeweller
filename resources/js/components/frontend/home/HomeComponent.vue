@@ -3,29 +3,29 @@
         <!-- Eager hero + categories so first viewport is not hero-only -->
         <SliderComponent />
         <CategoryComponent />
-        <!-- Floors match measured LH layout-shift heights (Flash Sale ~781px); never cleared. -->
-        <DeferUntilVisible class="homepage-deferred-section" min-height="220px" root-margin="80px 0px">
+        <!-- Placeholder floors only (cleared once mounted) — keep modest to avoid empty gaps. -->
+        <DeferUntilVisible class="homepage-deferred-section" min-height="1px" root-margin="120px 0px">
             <PromotionComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="420px" root-margin="140px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="1px" root-margin="160px 0px">
             <ProductSectionComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="420px" root-margin="120px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="240px" root-margin="140px 0px">
             <MostPopularComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="780px" root-margin="100px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="240px" root-margin="120px 0px">
             <FlashSaleComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="200px" root-margin="80px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="1px" root-margin="100px 0px">
             <ProductBrandComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="200px" root-margin="80px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="1px" root-margin="100px 0px">
             <OutletComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="260px" root-margin="80px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="1px" root-margin="100px 0px">
             <HomeReviewsComponent />
         </DeferUntilVisible>
-        <DeferUntilVisible class="homepage-deferred-section" min-height="180px" root-margin="60px 0px">
+        <DeferUntilVisible class="homepage-deferred-section" min-height="1px" root-margin="80px 0px">
             <BenefitComponent />
         </DeferUntilVisible>
     </div>

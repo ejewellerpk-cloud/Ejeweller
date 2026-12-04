@@ -2,7 +2,7 @@
     <div v-if="loading.isActive" class="sm:mb-10 min-h-[294px] sm:min-h-[410px]">
         <LoadingComponent :props="loading" :is-full-screen="false" skeleton="categories" :skeleton-count="6" />
     </div>
-    <section v-else-if="categories.length > 0" class="sm:mb-10 homepage-categories-section min-h-[294px] sm:min-h-[410px]">
+    <section v-else-if="categories.length > 0" class="sm:mb-10 homepage-categories-section">
         <div class="container">
             <h2 class="text-2xl sm:text-4xl font-bold mb-6 sm:mb-8">{{ $t('label.browse_by_categories')}}</h2>
             <Swiper dir="ltr" v-bind="rowTouch" :speed="rowSpeed" :loop="categories.length > 6" :navigation="true" :modules="modules" class="navigate-swiper homepage-touch-swiper" :breakpoints="breakpoints">

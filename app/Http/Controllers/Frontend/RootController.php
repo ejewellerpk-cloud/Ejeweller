@@ -167,14 +167,15 @@ class RootController extends Controller
             $categorySlug = trim((string) request()->query('category', ''));
             $brandSlug = trim((string) request()->query('brand', ''));
             if ($categorySlug !== '' || $brandSlug !== '') {
+                // Match categoryWiseProducts default sort (products.name ASC), not newest-id.
                 $listingPreloadImage = Cache::remember(
-                    'frontend_listing_lcp_v1_' . md5($categorySlug . '|' . $brandSlug),
+                    'frontend_listing_lcp_v2_' . md5($categorySlug . '|' . $brandSlug),
                     180,
                     function () use ($categorySlug, $brandSlug) {
                         $q = Product::query()
                             ->where('status', Status::ACTIVE)
                             ->with('media')
-                            ->orderByDesc('id');
+                            ->orderBy('name', 'asc');
                         if ($categorySlug !== '') {
                             $cat = \App\Models\ProductCategory::query()
                                 ->where('slug', $categorySlug)
@@ -201,27 +202,40 @@ class RootController extends Controller
             }
         }
 
-        // Top-bar / theme keys for storefront chrome — prevents header CLS waiting on settings XHR.
-        $settingBoot = Cache::remember('frontend_setting_boot_v1', 300, function () {
+        // Top-bar = group `top_bar`; homepage theme = `site`; logo from ThemeSetting media.
+        // Partial boot must stay marked so the full /frontend/setting XHR still runs.
+        $settingBoot = Cache::remember('frontend_setting_boot_v3', 300, function () {
+            $defaults = [
+                'top_bar_status'      => 'inactive',
+                'top_bar_text'        => '',
+                'top_bar_link'        => '',
+                'top_bar_bg_color'    => '#ff5c00',
+                'top_bar_text_color'  => '#ffffff',
+                'site_homepage_theme' => 'default',
+                'theme_logo'          => asset('images/required/theme-logo.png'),
+                'company_name'        => (string) config('app.name'),
+            ];
             try {
-                $site = \Dipokhalder\Settings\Facades\Settings::group('site');
+                $topBar = \Dipokhalder\Settings\Facades\Settings::group('top_bar');
+                $site   = \Dipokhalder\Settings\Facades\Settings::group('site');
+                $company = \Dipokhalder\Settings\Facades\Settings::group('company');
+                $logoRow = \App\Models\ThemeSetting::query()
+                    ->where('key', 'theme_logo')
+                    ->with('media')
+                    ->first();
+
                 return [
-                    'top_bar_status'      => (string) ($site->get('top_bar_status') ?? 'inactive'),
-                    'top_bar_text'        => (string) ($site->get('top_bar_text') ?? ''),
-                    'top_bar_link'        => (string) ($site->get('top_bar_link') ?? ''),
-                    'top_bar_bg_color'    => (string) ($site->get('top_bar_bg_color') ?? '#ff5c00'),
-                    'top_bar_text_color'  => (string) ($site->get('top_bar_text_color') ?? '#ffffff'),
+                    'top_bar_status'      => (string) ($topBar->get('top_bar_status') ?? 'inactive'),
+                    'top_bar_text'        => (string) ($topBar->get('top_bar_text') ?? ''),
+                    'top_bar_link'        => (string) ($topBar->get('top_bar_link') ?? ''),
+                    'top_bar_bg_color'    => (string) ($topBar->get('top_bar_bg_color') ?? '#ff5c00'),
+                    'top_bar_text_color'  => (string) ($topBar->get('top_bar_text_color') ?? '#ffffff'),
                     'site_homepage_theme' => (string) ($site->get('site_homepage_theme') ?? 'default'),
+                    'theme_logo'          => (string) ($logoRow?->logo ?: $defaults['theme_logo']),
+                    'company_name'        => (string) ($company->get('company_name') ?: $defaults['company_name']),
                 ];
             } catch (\Throwable $e) {
-                return [
-                    'top_bar_status' => 'inactive',
-                    'top_bar_text' => '',
-                    'top_bar_link' => '',
-                    'top_bar_bg_color' => '#ff5c00',
-                    'top_bar_text_color' => '#ffffff',
-                    'site_homepage_theme' => 'default',
-                ];
+                return $defaults;
             }
         });
 
