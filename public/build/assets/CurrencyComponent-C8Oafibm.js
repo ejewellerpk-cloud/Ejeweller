@@ -1,1 +1,0 @@
-import{_ as e}from"./globalState-CreKdq6r.js";import{C as r,k as t,q as n}from"./vendor-i18n-DmJF8REU.js";import"./vendor-axios-BuNY4Ty6.js";import"./vendor-head-0qN0jnH0.js";const c={name:"CurrencyComponent"};function p(s,a,m,_,i,u){const o=r("router-view");return t(),n(o)}const $=e(c,[["render",p]]);export{$ as default};

@@ -301,6 +301,63 @@ class PostExOrderService
         return $this->apiClient->getAirwayBill([$tracking]);
     }
 
+    /**
+     * Bulk PostEx airway bill PDF (PostEx lays out ~3 labels per A4 page).
+     * Accepts up to 10 tracking numbers per PostEx API call.
+     *
+     * @param  array<int>  $orderIds
+     * @return array{response: \Illuminate\Http\Client\Response, tracking_numbers: array<int, string>, skipped: int}
+     *
+     * @throws Exception
+     */
+    public function bulkAirwayBill(array $orderIds): array
+    {
+        $this->assertEnabled();
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $orderIds))));
+        if ($ids === []) {
+            throw new Exception('Select at least one order.', 422);
+        }
+
+        $orders = Order::query()
+            ->whereIn('id', $ids)
+            ->whereNotNull('postex_tracking_number')
+            ->where('postex_tracking_number', '!=', '')
+            ->get(['id', 'postex_tracking_number', 'order_serial_no']);
+
+        $trackingNumbers = $orders
+            ->pluck('postex_tracking_number')
+            ->map(static fn ($n) => trim((string) $n))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $skipped = count($ids) - $orders->count();
+
+        if ($trackingNumbers === []) {
+            throw new Exception(
+                'None of the selected orders have a PostEx tracking number. Book PostEx first, then print airway bills.',
+                422
+            );
+        }
+
+        if (count($trackingNumbers) > 10) {
+            throw new Exception(
+                'PostEx allows at most 10 airway bills per print. Selected booked orders: '
+                .count($trackingNumbers)
+                .'. Print in batches of 10.',
+                422
+            );
+        }
+
+        return [
+            'response'          => $this->apiClient->getAirwayBill($trackingNumbers),
+            'tracking_numbers'  => $trackingNumbers,
+            'skipped'           => max(0, $skipped),
+        ];
+    }
+
     protected function buildCreateOrderPayload(Order $order, $address, array $settings): array
     {
         $items = max(1, (int) $order->orderProducts->sum(fn ($line) => abs((int) $line->quantity)));

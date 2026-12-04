@@ -940,6 +940,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/change-payment-status/{order}', [OnlineOrderController::class, 'changePaymentStatus']);
         Route::put('/{order}/address', [OnlineOrderController::class, 'updateAddress']);
         Route::post('/postex/bulk-create', [PostExOrderController::class, 'bulkCreate']);
+        Route::post('/postex/bulk-airway-bill', [PostExOrderController::class, 'bulkAirwayBill']);
         Route::post('/{order}/postex/create', [PostExOrderController::class, 'create']);
         Route::get('/{order}/postex/track', [PostExOrderController::class, 'track']);
         Route::put('/{order}/postex/cancel', [PostExOrderController::class, 'cancel']);

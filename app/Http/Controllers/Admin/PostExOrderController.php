@@ -30,6 +30,7 @@ class PostExOrderController extends AdminController implements HasMiddleware
                 'clearBooking',
                 'paymentStatus',
                 'airwayBill',
+                'bulkAirwayBill',
             ]),
         ];
     }
@@ -210,6 +211,49 @@ class PostExOrderController extends AdminController implements HasMiddleware
             $message = trim((string) $exception->getMessage());
             if ($message === '') {
                 $message = 'Unable to generate airway bill. Please try again.';
+            }
+
+            return response()->json(['status' => false, 'message' => $message], 422);
+        }
+    }
+
+    /**
+     * Print selected PostEx airway bills in one PDF (~3 labels per page).
+     */
+    public function bulkAirwayBill(BulkPostExBookRequest $request): \Illuminate\Http\Response|\Illuminate\Http\JsonResponse|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory
+    {
+        try {
+            $result = $this->postExOrderService->bulkAirwayBill($request->validated('ids'));
+            $response = $result['response'];
+            $body = $response->body();
+
+            if (!$response->successful() || !str_starts_with($body, '%PDF')) {
+                $message = $response->json('statusMessage')
+                    ?? $response->json('message')
+                    ?? 'Unable to generate airway bills.';
+
+                return response()->json(['status' => false, 'message' => $message], 422);
+            }
+
+            $count = count($result['tracking_numbers']);
+
+            return response($body, 200, [
+                'Content-Type'        => 'application/pdf',
+                'Content-Length'      => (string) strlen($body),
+                'Content-Disposition' => 'inline; filename="postex-airway-bills-'.$count.'.pdf"',
+                'Cache-Control'       => 'private, max-age=60',
+                'X-Airway-Bill-Count' => (string) $count,
+                'X-Airway-Bill-Skipped' => (string) ($result['skipped'] ?? 0),
+            ]);
+        } catch (Throwable $exception) {
+            Log::warning('PostEx bulk airway bill failed', [
+                'ids'     => $request->validated('ids'),
+                'message' => $exception->getMessage(),
+            ]);
+
+            $message = trim((string) $exception->getMessage());
+            if ($message === '') {
+                $message = 'Unable to generate airway bills. Please try again.';
             }
 
             return response()->json(['status' => false, 'message' => $message], 422);

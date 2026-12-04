@@ -108,6 +108,9 @@
                         <button type="button" class="bulk-btn bg-primary hover:opacity-90" :disabled="bulkBusy" @click="printSelectedSlips">
                             <i class="lab lab-line-printer"></i> {{ $t('button.print_selected_slips') }}
                         </button>
+                        <button type="button" class="bulk-btn bg-violet-600 hover:bg-violet-700" :disabled="bulkBusy" @click="printSelectedAirwayBills">
+                            <i class="fa-solid fa-file-invoice"></i> {{ $t('button.print_selected_airway_bills') || 'Print Selected Airway Bill' }}
+                        </button>
                         <button type="button" class="bulk-btn bg-red-600 hover:bg-red-700" :disabled="bulkBusy" @click="bulkDeleteOrders">
                             <i class="fa-regular fa-trash-can"></i> {{ $t('button.delete') || 'Delete' }}
                         </button>
@@ -985,6 +988,80 @@ export default {
                 alertService.error(err?.response?.data?.message || err?.message || this.$t('message.something_wrong'));
             } finally {
                 this.slipPrintLoading = false;
+                this.bulkBusy = false;
+                this.loading.isActive = false;
+            }
+        },
+        /**
+         * PostEx multi-invoice PDF (~3 airway bills per A4 page). Max 10 trackings per API call.
+         */
+        printSelectedAirwayBills: async function () {
+            if (!this.selectedOrderIds.length) {
+                return;
+            }
+
+            const chunkSize = 10;
+            const chunks = [];
+            for (let i = 0; i < this.selectedOrderIds.length; i += chunkSize) {
+                chunks.push(this.selectedOrderIds.slice(i, i + chunkSize));
+            }
+
+            this.bulkBusy = true;
+            this.loading.isActive = true;
+            let opened = 0;
+            let lastError = null;
+
+            try {
+                for (const ids of chunks) {
+                    try {
+                        const res = await axios.post(
+                            'admin/online-order/postex/bulk-airway-bill',
+                            { ids },
+                            { responseType: 'blob', timeout: 60000 }
+                        );
+                        const contentType = String(res.headers?.['content-type'] || '');
+                        if (contentType.includes('application/json')) {
+                            const text = await res.data.text();
+                            const json = JSON.parse(text);
+                            throw new Error(json.message || 'Unable to open airway bills.');
+                        }
+                        const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+                        const win = window.open(url, '_blank');
+                        if (!win) {
+                            throw new Error('Please allow pop-ups to print airway bills.');
+                        }
+                        opened += 1;
+                    } catch (err) {
+                        lastError = err;
+                        // Continue other chunks when one batch fails (e.g. none booked in that slice).
+                        if (err?.response?.data instanceof Blob) {
+                            try {
+                                const text = await err.response.data.text();
+                                const json = JSON.parse(text);
+                                lastError = new Error(json.message || lastError.message);
+                            } catch (_) { /* keep lastError */ }
+                        }
+                    }
+                }
+
+                if (!opened) {
+                    let message = this.$t('message.postex_bulk_airway_none')
+                        || 'None of the selected orders have a PostEx tracking number. Book PostEx first.';
+                    if (lastError?.response?.status === 504) {
+                        message = 'Server timed out fetching airway bills. Wait a minute after booking, then retry.';
+                    } else if (lastError?.message) {
+                        message = lastError.message;
+                    } else if (lastError?.response?.data?.message) {
+                        message = lastError.response.data.message;
+                    }
+                    alertService.error(message);
+                } else if (lastError && chunks.length > 1) {
+                    alertService.info(
+                        this.$t('message.postex_bulk_airway_partial')
+                        || `Opened ${opened} airway bill PDF(s). Some batches could not be printed.`
+                    );
+                }
+            } finally {
                 this.bulkBusy = false;
                 this.loading.isActive = false;
             }
