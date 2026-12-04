@@ -2108,7 +2108,7 @@
                                 {{ a.external_adset_id ? adsetLiveLabel(a) : 'Draft' }}
                                 · {{ (a.products || []).length || 0 }} product(s)
                                 · merge into this
-                                <template v-if="a.external_adset_id"> · creatives → Meta PAUSED</template>
+                                <template v-if="a.external_adset_id"> · new ads PAUSED · old ads untouched</template>
                             </span>
                         </div>
                     </button>
@@ -5260,7 +5260,9 @@ export default {
                         variant: 'meta',
                         title: 'Move into ad set?',
                         message: `Move products from “${a.name || 'Ad set'}” into “${targetAdset.name || 'Ad set'}”?`
-                            + (targetAdset.external_adset_id ? '\nTarget is on Meta — new creatives will push as PAUSED.' : '')
+                            + (targetAdset.external_adset_id
+                                ? '\nTarget is on Meta — only new ads are added as PAUSED; existing ads stay as they are.'
+                                : '')
                             + (a.external_adset_id ? '\nSource stays on Meta but will be paused.' : '\nSource draft will be removed after merge.'),
                         confirmLabel: 'Move',
                         cancelLabel: 'Cancel',
@@ -5307,7 +5309,7 @@ export default {
                     message: destAdset
                         ? `Copy products from “${a.name || 'Ad set'}” into “${destAdset.name || 'Ad set'}” on “${target.name}”?`
                             + (destAdset.external_adset_id
-                                ? '\nThat ad set is already on Meta — new creatives will be pushed as PAUSED.'
+                                ? '\nThat ad set is on Meta — only new ads are added as PAUSED. Existing ads are not paused or edited.'
                                 : '')
                         : `Copy “${a.name || 'Ad set'}” as a new draft into “${target.name}”? Products/copy/budget come along — push when ready.`,
                     confirmLabel: 'Copy',

@@ -1138,10 +1138,21 @@ class MarketingCampaignService
                 }
             }
             $ids = array_values(array_unique(array_filter($ids)));
+            $copiedProductIds = [];
+            foreach ($products as $product) {
+                if ($product) {
+                    $copiedProductIds[] = (int) $product->id;
+                }
+            }
+            $copiedProductIds = array_values(array_unique(array_filter($copiedProductIds)));
+
             $planPayload = ['product_ids' => $ids];
             if ($dest->isPushed()) {
-                // Allow product merge into live Meta ad sets, then refresh creatives below.
+                // Allow product merge into live Meta ad sets without rewriting destination targeting.
                 $planPayload['force_pushed_edit'] = true;
+                if (is_array($dest->targeting) && $dest->targeting !== []) {
+                    $planPayload['targeting'] = $dest->targeting;
+                }
             }
             $updated = $this->updateAdsetPlan($target, $dest, $planPayload);
             if (!($updated['ok'] ?? false)) {
@@ -1174,12 +1185,20 @@ class MarketingCampaignService
             $metaNote = '';
             $refreshed = null;
             if ($dest->isPushed()) {
-                $refreshed = $this->refreshAdsetCreativesOnMeta($target, $dest->fresh(), false);
+                // Append only new creatives as PAUSED — never pause/edit existing Meta ads.
+                $refreshed = $this->refreshAdsetCreativesOnMeta(
+                    $target,
+                    $dest->fresh(),
+                    false,
+                    true,
+                    $copiedProductIds
+                );
                 if ($refreshed['ok'] ?? false) {
-                    $metaNote = ' New creatives pushed to Meta as PAUSED'
-                        . (isset($refreshed['ads_created']) ? ' (' . (int) $refreshed['ads_created'] . ' ad(s)).' : '.');
+                    $metaNote = ' Added '
+                        . (int) ($refreshed['ads_created'] ?? 0)
+                        . ' new ad(s) as PAUSED. Existing ads were left unchanged.';
                 } else {
-                    $metaNote = ' Saved locally — open that ad set and use “Update creatives on Meta”'
+                    $metaNote = ' Saved locally — existing Meta ads unchanged. Use “Update creatives on Meta” for the new products'
                         . (! empty($refreshed['message']) ? ' (' . $refreshed['message'] . ')' : '')
                         . '.';
                 }
@@ -4398,14 +4417,19 @@ class MarketingCampaignService
     }
 
     /**
-     * Re-create Meta ads for a pushed ad set using current planner image/format settings.
-     * Pauses previous ads in the Meta ad set, then creates new ones.
-     * Pass activate=true to create new ads as ACTIVE (and enable the ad set).
+     * Create Meta ads for a pushed ad set using current planner image/format settings.
+     * Default: pauses previous ads, then creates new ones (full creative refresh).
+     * Pass preserveExistingAds=true to only append new ads (PAUSED) without changing old ones.
+     * Pass onlyProductIds to create ads just for those products (used by copy-into-adset).
+     *
+     * @param  list<int>|null  $onlyProductIds
      */
     public function refreshAdsetCreativesOnMeta(
         MarketingCampaign $campaign,
         MarketingCampaignAdset $adset,
-        bool $activate = false
+        bool $activate = false,
+        bool $preserveExistingAds = false,
+        ?array $onlyProductIds = null
     ): array {
         if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
             return ['ok' => false, 'message' => 'Ad set mismatch.'];
@@ -4447,40 +4471,50 @@ class MarketingCampaignService
         if ($products->isEmpty()) {
             return ['ok' => false, 'message' => 'No products on this ad set.'];
         }
-
-        // Auto placements from media type unless user locked them.
-        $targeting = is_array($adset->targeting) ? $adset->targeting : [];
-        if (empty($targeting['placements_manual'])) {
-            $targeting['placements'] = $this->defaultPlacementsForProducts($products->all());
-            $adset->targeting = $this->normalizeTargetingForStorage($targeting);
-            $adset->save();
+        if (is_array($onlyProductIds) && $onlyProductIds !== []) {
+            $want = array_fill_keys(array_map('intval', $onlyProductIds), true);
+            $products = $products->filter(fn ($p) => isset($want[(int) $p->id]))->values();
+            if ($products->isEmpty()) {
+                return ['ok' => false, 'message' => 'No matching products to create ads for.'];
+            }
         }
 
-        // Sync placements on Meta ad set.
-        $metaTargeting = $this->normalizeTargetingForMeta(is_array($adset->targeting) ? $adset->targeting : []);
-        $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$adSetId}", [
-            'access_token' => $token,
-            'targeting' => json_encode($metaTargeting),
-        ]);
+        // Full refresh may auto-tune placements; append/copy must not rewrite live ad set targeting.
+        if (! $preserveExistingAds) {
+            $targeting = is_array($adset->targeting) ? $adset->targeting : [];
+            if (empty($targeting['placements_manual'])) {
+                $targeting['placements'] = $this->defaultPlacementsForProducts($products->all());
+                $adset->targeting = $this->normalizeTargetingForStorage($targeting);
+                $adset->save();
+            }
+
+            $metaTargeting = $this->normalizeTargetingForMeta(is_array($adset->targeting) ? $adset->targeting : []);
+            $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$adSetId}", [
+                'access_token' => $token,
+                'targeting' => json_encode($metaTargeting),
+            ]);
+        }
 
         $paused = 0;
-        $list = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$adSetId}/ads", [
-            'access_token' => $token,
-            'fields' => 'id,status,effective_status',
-            'limit' => 50,
-        ]);
-        if ($list->successful()) {
-            foreach (($list->json('data') ?? []) as $row) {
-                $oldId = (string) ($row['id'] ?? '');
-                if ($oldId === '') {
-                    continue;
-                }
-                $pause = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$oldId}", [
-                    'access_token' => $token,
-                    'status' => 'PAUSED',
-                ]);
-                if ($pause->successful()) {
-                    $paused++;
+        if (! $preserveExistingAds) {
+            $list = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$adSetId}/ads", [
+                'access_token' => $token,
+                'fields' => 'id,status,effective_status',
+                'limit' => 50,
+            ]);
+            if ($list->successful()) {
+                foreach (($list->json('data') ?? []) as $row) {
+                    $oldId = (string) ($row['id'] ?? '');
+                    if ($oldId === '') {
+                        continue;
+                    }
+                    $pause = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$oldId}", [
+                        'access_token' => $token,
+                        'status' => 'PAUSED',
+                    ]);
+                    if ($pause->successful()) {
+                        $paused++;
+                    }
                 }
             }
         }
@@ -4554,8 +4588,12 @@ class MarketingCampaignService
         $adset->update($patch);
 
         $statusLabel = $activate ? 'ACTIVE (live)' : 'PAUSED';
-        $msg = "Updated creatives on Meta: {$result['ads_created']} new ad(s) ({$statusLabel})"
-            . ($paused ? ", {$paused} old ad(s) paused" : '') . '.';
+        if ($preserveExistingAds) {
+            $msg = "Added {$result['ads_created']} new ad(s) ({$statusLabel}). Existing ads were left unchanged.";
+        } else {
+            $msg = "Updated creatives on Meta: {$result['ads_created']} new ad(s) ({$statusLabel})"
+                . ($paused ? ", {$paused} old ad(s) paused" : '') . '.';
+        }
         if ($activate && !$adsetActivated) {
             $msg .= ' Turn the ad set/campaign On in Hub if delivery stays off.';
         }
