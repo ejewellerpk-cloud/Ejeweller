@@ -216,7 +216,8 @@ Other planner actions:
 
 | Action | Endpoint |
 |--------|----------|
-| Copy ad set | `POST .../adsets/{adset}/copy` |
+| Copy ad set | `POST .../adsets/{adset}/copy` (`target_campaign_id` optional) |
+| Move ad set | `POST .../adsets/{adset}/move` (`target_campaign_id`, optional `pause_source`) |
 | Move product | `POST .../adsets/move-product` |
 | Add product | `POST .../adsets/{adset}/products` |
 | Remove product | `DELETE .../adsets/{adset}/products/{product}` |
@@ -289,15 +290,28 @@ Creatives:
 
 All new ads: **PAUSED**.
 
-### 5.6 Refresh creatives on Meta
+### 5.6 Refresh creatives on Meta (edit from site → push)
 
-`POST /api/admin/campaigns/{campaign}/adsets/{adset}/refresh-creatives`
+`POST /api/admin/campaigns/{campaign}/adsets/{adset}/refresh-creatives`  
+Body: `{ "activate": false }` (default) or `{ "activate": true }` for **Save & Push Live**
 
 1. Pause existing Meta ads in the ad set  
-2. Recreate creatives from current planner selection  
-3. Update Hub references  
+2. Recreate creatives from current planner selection (copy template, images, CTA, format)  
+3. If `activate: true` → new ads created **ACTIVE** and ad set enabled  
+4. Update Hub references  
 
-Use after changing images/format/CTA on a pushed ad set.
+Hub planner buttons: **Update on Meta (Paused)** and **Save & Push Live**.
+
+### 5.6b Copy / Move ad sets across campaigns
+
+| Action | Behavior |
+|--------|----------|
+| Copy (same campaign) | New local draft with same products / targeting / budget |
+| Copy → other campaign | Draft on target + products linked to that campaign catalog |
+| Move draft → other campaign | Reassigns Hub row to target campaign |
+| Move pushed → other campaign | Meta cannot move ad sets between campaigns — Hub copies a draft to target and can pause the source on Meta |
+
+Use after changing images/format/CTA/copy on a pushed ad set.
 
 ### 5.7 Status controls
 

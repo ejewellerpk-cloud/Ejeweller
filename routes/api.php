@@ -995,6 +995,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/{campaign}/adsets/{adset}/status', [MarketingCampaignController::class, 'setAdsetStatus']);
         Route::post('/{campaign}/adsets/{adset}/ads/{metaAdId}/status', [MarketingCampaignController::class, 'setMetaAdStatus']);
         Route::post('/{campaign}/adsets/{adset}/copy', [MarketingCampaignController::class, 'copyAdset']);
+        Route::post('/{campaign}/adsets/{adset}/move', [MarketingCampaignController::class, 'moveAdset']);
         Route::post('/{campaign}/adsets/{adset}/refresh-creatives', [MarketingCampaignController::class, 'refreshAdsetCreatives']);
         Route::match(['put', 'patch', 'post'], '/{campaign}/adsets/{adset}', [MarketingCampaignController::class, 'updateAdset']);
         Route::post('/{campaign}/adsets/{adset}/products', [MarketingCampaignController::class, 'addAdsetProduct']);

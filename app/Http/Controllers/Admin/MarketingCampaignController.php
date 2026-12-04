@@ -201,10 +201,18 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
-    public function copyAdset(MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    public function copyAdset(Request $request, MarketingCampaign $campaign, MarketingCampaignAdset $adset)
     {
+        $data = $request->validate([
+            'target_campaign_id' => ['nullable', 'integer'],
+        ]);
+
         try {
-            $result = $this->campaigns->copyAdset($campaign, $adset);
+            $result = $this->campaigns->copyAdset(
+                $campaign,
+                $adset,
+                isset($data['target_campaign_id']) ? (int) $data['target_campaign_id'] : null
+            );
 
             return response([
                 'status' => (bool) ($result['ok'] ?? false),
@@ -216,10 +224,43 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         }
     }
 
-    public function refreshAdsetCreatives(MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    public function moveAdset(Request $request, MarketingCampaign $campaign, MarketingCampaignAdset $adset)
     {
+        $data = $request->validate([
+            'target_campaign_id' => ['required', 'integer'],
+            'pause_source' => ['nullable', 'boolean'],
+        ]);
+
         try {
-            $result = $this->campaigns->refreshAdsetCreativesOnMeta($campaign, $adset);
+            $result = $this->campaigns->moveAdsetToCampaign(
+                $campaign,
+                $adset,
+                (int) $data['target_campaign_id'],
+                array_key_exists('pause_source', $data) ? (bool) $data['pause_source'] : true
+            );
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function refreshAdsetCreatives(Request $request, MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    {
+        $data = $request->validate([
+            'activate' => ['nullable', 'boolean'],
+        ]);
+
+        try {
+            $result = $this->campaigns->refreshAdsetCreativesOnMeta(
+                $campaign,
+                $adset,
+                !empty($data['activate'])
+            );
 
             return response([
                 'status' => (bool) ($result['ok'] ?? false),

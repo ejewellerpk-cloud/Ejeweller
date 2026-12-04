@@ -394,14 +394,39 @@
                                                 Pause
                                             </button>
                                         </template>
-                                        <button
-                                            v-if="!a.external_adset_id"
-                                            type="button"
-                                            class="ch-btn ch-btn--soft ch-btn--sm"
-                                            @click="copyPlannerAdset(a)"
+                                        <select
+                                            class="ch-plan-move"
+                                            :value="''"
+                                            title="Copy or move this ad set"
+                                            @change="onAdsetRelocate(a, $event)"
                                         >
-                                            Copy
-                                        </button>
+                                            <option value="" disabled>Copy / Move…</option>
+                                            <option value="copy:same">Copy in this campaign</option>
+                                            <optgroup
+                                                v-if="otherMetaCampaigns.length"
+                                                label="Copy to campaign"
+                                            >
+                                                <option
+                                                    v-for="c in otherMetaCampaigns"
+                                                    :key="'cpy-' + a.id + '-' + c.id"
+                                                    :value="'copy:' + c.id"
+                                                >
+                                                    Copy → {{ c.name }}
+                                                </option>
+                                            </optgroup>
+                                            <optgroup
+                                                v-if="otherMetaCampaigns.length"
+                                                label="Move to campaign"
+                                            >
+                                                <option
+                                                    v-for="c in otherMetaCampaigns"
+                                                    :key="'mov-' + a.id + '-' + c.id"
+                                                    :value="'move:' + c.id"
+                                                >
+                                                    Move → {{ c.name }}
+                                                </option>
+                                            </optgroup>
+                                        </select>
                                         <button
                                             type="button"
                                             class="ch-btn ch-btn--danger ch-btn--sm"
@@ -758,15 +783,24 @@
                                         </select>
                                     </div>
                                     <div v-if="a.external_adset_id" class="ch-plan-refresh">
-                                        <button
-                                            type="button"
-                                            class="ch-btn ch-btn--primary ch-btn--sm"
-                                            @click="refreshCreativesOnMeta(a)"
-                                        >
-                                            Update creatives on Meta
-                                        </button>
+                                        <div class="ch-plan-refresh__actions">
+                                            <button
+                                                type="button"
+                                                class="ch-btn ch-btn--soft ch-btn--sm"
+                                                @click="refreshCreativesOnMeta(a, false)"
+                                            >
+                                                Update on Meta (Paused)
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="ch-btn ch-btn--primary ch-btn--sm"
+                                                @click="refreshCreativesOnMeta(a, true)"
+                                            >
+                                                Save &amp; Push Live
+                                            </button>
+                                        </div>
                                         <p class="ch-panel__hint">
-                                            Saves new images/format as new PAUSED ads and pauses old ones in this ad set.
+                                            Edit copy/images here, then push. Live creates ACTIVE ads and enables the ad set; Paused keeps them Off until you Enable.
                                         </p>
                                     </div>
                                 </div>
@@ -2099,6 +2133,14 @@ export default {
         selectedCopyTemplate() {
             const id = this.plannerEditForm?.copy_template_id || 'cod_order';
             return (this.adCopyTemplates || []).find((t) => t.id === id) || this.adCopyTemplates?.[0] || null;
+        },
+        otherMetaCampaigns() {
+            const currentId = this.plannerCampaign?.id;
+            return (this.campaigns || []).filter((c) => {
+                if (!c || c.id === currentId) return false;
+                const ch = String(c.channel || 'meta').toLowerCase();
+                return ch === 'meta' || ch === 'facebook' || ch === 'instagram';
+            });
         },
         lastLiveSyncLabel() {
             void this.liveSyncTick;
@@ -4385,25 +4427,40 @@ export default {
 
             await this.persistAdsetCreatives(adset, targeting);
         },
-        async refreshCreativesOnMeta(a) {
+        async refreshCreativesOnMeta(a, activate = false) {
             if (!this.plannerCampaign?.id || !a?.id || !a.external_adset_id) return;
+            if (this.plannerEditId === a.id) {
+                await this.savePlannerEdit(a, { keepOpen: true, silent: true });
+            }
             const go = await this.showNotice({
                 type: 'confirm',
-                title: 'Update creatives on Meta?',
-                message:
-                    'Old ads in this ad set will be paused. New ads will be created from your current image selection (PAUSED).',
-                confirmLabel: 'Update on Meta',
+                variant: 'meta',
+                title: activate ? 'Save & push live on Meta?' : 'Update creatives on Meta?',
+                message: activate
+                    ? 'Old ads will be paused. New ads will be created ACTIVE from your current copy/images, and this ad set will be enabled.'
+                    : 'Old ads in this ad set will be paused. New ads will be created PAUSED from your current copy/images.',
+                confirmLabel: activate ? 'Push live' : 'Update paused',
                 cancelLabel: 'Cancel',
             });
             if (!go) return;
+            if (activate && !(await this.ensureMetaBillingReady())) return;
             this.loading.isActive = true;
             try {
                 const res = await axios.post(
-                    `admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/refresh-creatives`
+                    `admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/refresh-creatives`,
+                    { activate: !!activate },
+                    { timeout: 180000 }
                 );
                 const d = res.data?.data || {};
                 if (!d.ok) {
-                    alertService.error(d.message || res.data?.message || 'Could not update creatives');
+                    await this.showNotice({
+                        type: 'error',
+                        variant: 'meta',
+                        title: d.billing_required ? 'Payment method required' : 'Update failed',
+                        message: d.message || res.data?.message || 'Could not update creatives',
+                        primaryUrl: d.billing_required && (d.billing_url || this.metaStatus.billingUrl) || '',
+                        primaryLabel: 'Open Billing',
+                    });
                     return;
                 }
                 alertService.success(d.message || 'Creatives updated on Meta');
@@ -4415,7 +4472,9 @@ export default {
                 this.loading.isActive = false;
             }
         },
-        async savePlannerEdit(a) {
+        async savePlannerEdit(a, options = {}) {
+            const keepOpen = !!options.keepOpen;
+            const silent = !!options.silent;
             const preferredMax = Math.min(65, Math.max(this.plannerEditForm.age_min || 18, this.plannerEditForm.age_max || 65));
             let placements;
             if (this.plannerEditForm.placement_automatic) {
@@ -4499,26 +4558,73 @@ export default {
                 const d = res.data?.data || {};
                 if (!d.ok) {
                     alertService.error(d.message || 'Save failed');
-                    return;
+                    return false;
                 }
                 await this.loadCampaigns();
                 this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
-                this.plannerEditId = null;
-                alertService.success(
-                    d.needs_meta_creative_refresh
-                        ? 'Saved — click Update creatives on Meta to apply images.'
-                        : (d.message || 'Ad set updated')
-                );
+                if (!keepOpen) {
+                    this.plannerEditId = null;
+                }
+                if (!silent) {
+                    alertService.success(
+                        a.external_adset_id
+                            ? 'Saved locally — use Update (Paused) or Save & Push Live to apply on Meta.'
+                            : (d.message || 'Ad set updated')
+                    );
+                }
+                return true;
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+                return false;
             } finally {
                 this.loading.isActive = false;
             }
         },
-        async copyPlannerAdset(a) {
+        async onAdsetRelocate(a, event) {
+            const value = String(event?.target?.value || '');
+            if (event?.target) event.target.value = '';
+            if (!value || !a?.id || !this.plannerCampaign?.id) return;
+            const [action, rawId] = value.split(':');
+            if (action === 'copy' && rawId === 'same') {
+                await this.copyPlannerAdset(a, null);
+                return;
+            }
+            const targetId = Number(rawId);
+            if (!targetId) return;
+            if (action === 'copy') {
+                await this.copyPlannerAdset(a, targetId);
+                return;
+            }
+            if (action === 'move') {
+                await this.movePlannerAdset(a, targetId);
+            }
+        },
+        async copyPlannerAdset(a, targetCampaignId = null) {
+            const target = targetCampaignId
+                ? (this.campaigns || []).find((c) => c.id === targetCampaignId)
+                : null;
+            if (targetCampaignId && !target) {
+                alertService.error('Target campaign not found');
+                return;
+            }
+            if (target) {
+                const go = await this.showNotice({
+                    type: 'confirm',
+                    variant: 'meta',
+                    title: 'Copy ad set?',
+                    message: `Copy “${a.name || 'Ad set'}” as a draft into “${target.name}”? Products/copy/budget come along — push from that campaign when ready.`,
+                    confirmLabel: 'Copy',
+                    cancelLabel: 'Cancel',
+                });
+                if (!go) return;
+            }
             this.loading.isActive = true;
             try {
-                const res = await axios.post(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/copy`);
+                const payload = targetCampaignId ? { target_campaign_id: targetCampaignId } : {};
+                const res = await axios.post(
+                    `admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/copy`,
+                    payload
+                );
                 const d = res.data?.data || {};
                 if (!d.ok) {
                     alertService.error(d.message || 'Copy failed');
@@ -4527,6 +4633,44 @@ export default {
                 await this.loadCampaigns();
                 this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
                 alertService.success(d.message || 'Copied');
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async movePlannerAdset(a, targetCampaignId) {
+            const target = (this.campaigns || []).find((c) => c.id === targetCampaignId);
+            if (!target) {
+                alertService.error('Target campaign not found');
+                return;
+            }
+            const pushed = !!a.external_adset_id;
+            const go = await this.showNotice({
+                type: 'confirm',
+                variant: 'meta',
+                title: pushed ? 'Move (copy draft) to campaign?' : 'Move draft ad set?',
+                message: pushed
+                    ? `Meta cannot move a live ad set between campaigns.\nWe’ll copy “${a.name || 'Ad set'}” as a draft into “${target.name}” and pause the source on Meta.`
+                    : `Move draft “${a.name || 'Ad set'}” into “${target.name}”?`,
+                confirmLabel: pushed ? 'Copy & pause source' : 'Move',
+                cancelLabel: 'Cancel',
+            });
+            if (!go) return;
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(
+                    `admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/move`,
+                    { target_campaign_id: targetCampaignId, pause_source: true }
+                );
+                const d = res.data?.data || {};
+                if (!d.ok) {
+                    alertService.error(d.message || 'Move failed');
+                    return;
+                }
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+                alertService.success(d.message || 'Moved');
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
             } finally {
@@ -5567,13 +5711,21 @@ export default {
     place-items: center;
     font-size: 0.58rem;
 }
-.ch-plan-move,
+.ch-plan-card__actions .ch-plan-move {
+    max-width: 11rem;
+    font-size: 0.75rem;
+}
 .ch-plan-refresh {
     margin-top: 0.65rem;
     padding-top: 0.55rem;
     border-top: 1px dashed var(--ch-line);
     display: grid;
     gap: 0.35rem;
+}
+.ch-plan-refresh__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
 }
 .ch-plan-img--video {
     position: relative;

@@ -1080,30 +1080,137 @@ class MarketingCampaignService
         ];
     }
 
-    public function copyAdset(MarketingCampaign $campaign, MarketingCampaignAdset $adset): array
-    {
+    public function copyAdset(
+        MarketingCampaign $campaign,
+        MarketingCampaignAdset $adset,
+        ?int $targetCampaignId = null
+    ): array {
         if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
             return ['ok' => false, 'message' => 'Ad set mismatch.'];
         }
-        $adset->load(['products.media', 'products.category', 'products.brand']);
+
+        $target = $campaign;
+        if ($targetCampaignId && (int) $targetCampaignId !== (int) $campaign->id) {
+            $target = MarketingCampaign::query()->find($targetCampaignId);
+            if (!$target) {
+                return ['ok' => false, 'message' => 'Target campaign not found.'];
+            }
+            if (!$this->campaignIsMetaChannel($target->channel ?? 'meta')) {
+                return ['ok' => false, 'message' => 'Target campaign is not a Meta channel.'];
+            }
+        }
+
+        $adset->load(['products.media', 'products.category', 'products.brand', 'product']);
         $products = $adset->products->isNotEmpty()
             ? $adset->products->all()
             : array_filter([$adset->product]);
         if ($products === []) {
             return ['ok' => false, 'message' => 'Nothing to copy.'];
         }
-        $sort = (int) MarketingCampaignAdset::query()->where('marketing_campaign_id', $campaign->id)->max('sort_order') + 1;
-        $copy = $this->createDraftAdset($campaign, $products, (float) ($campaign->daily_budget ?: 0), $sort);
+
+        // Ensure products are linked on the target campaign catalog.
+        foreach ($products as $product) {
+            if ($product && !$target->products()->where('products.id', $product->id)->exists()) {
+                $target->products()->syncWithoutDetaching([$product->id]);
+            }
+        }
+
+        $sort = (int) MarketingCampaignAdset::query()
+            ->where('marketing_campaign_id', $target->id)
+            ->max('sort_order') + 1;
+        $copy = $this->createDraftAdset($target, $products, (float) ($target->daily_budget ?: $campaign->daily_budget ?: 0), $sort);
+        $suffix = (int) $target->id === (int) $campaign->id
+            ? ' (copy)'
+            : ' (from ' . $this->sanitizeMetaAdText((string) $campaign->name, 40) . ')';
         $copy->update([
-            'name' => $this->sanitizeMetaAdText(($adset->name ?: 'Ad set') . ' (copy)', 100),
+            'name' => $this->sanitizeMetaAdText(($adset->name ?: 'Ad set') . $suffix, 100),
             'targeting' => $adset->targeting ?: $copy->targeting,
             'daily_budget' => $adset->daily_budget ?: $copy->daily_budget,
         ]);
 
         return [
             'ok' => true,
-            'message' => 'Ad set copied as a new draft.',
+            'message' => (int) $target->id === (int) $campaign->id
+                ? 'Ad set copied as a new draft in this campaign.'
+                : 'Ad set copied as a draft into “' . $target->name . '”. Push Ads from that campaign when ready.',
             'adset' => $copy->fresh(['products.media', 'product']),
+            'target_campaign_id' => (int) $target->id,
+        ];
+    }
+
+    /**
+     * Move a Hub ad set to another Meta campaign.
+     * Drafts: reassign locally. Pushed: Meta cannot move ad sets across campaigns —
+     * we copy as draft to the target and leave the source (optionally pause on Meta).
+     */
+    public function moveAdsetToCampaign(
+        MarketingCampaign $campaign,
+        MarketingCampaignAdset $adset,
+        int $targetCampaignId,
+        bool $pauseSourceOnMeta = true
+    ): array {
+        if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
+            return ['ok' => false, 'message' => 'Ad set mismatch.'];
+        }
+        if ((int) $targetCampaignId === (int) $campaign->id) {
+            return ['ok' => false, 'message' => 'Pick a different campaign.'];
+        }
+
+        $target = MarketingCampaign::query()->find($targetCampaignId);
+        if (!$target) {
+            return ['ok' => false, 'message' => 'Target campaign not found.'];
+        }
+        if (!$this->campaignIsMetaChannel($target->channel ?? 'meta')) {
+            return ['ok' => false, 'message' => 'Target campaign is not a Meta channel.'];
+        }
+
+        // Draft: safe local reassign.
+        if (!$adset->isPushed()) {
+            $adset->load(['products', 'product']);
+            $products = $adset->products->isNotEmpty()
+                ? $adset->products
+                : collect(array_filter([$adset->product]));
+            foreach ($products as $product) {
+                if ($product && !$target->products()->where('products.id', $product->id)->exists()) {
+                    $target->products()->syncWithoutDetaching([$product->id]);
+                }
+            }
+            $adset->marketing_campaign_id = $target->id;
+            $adset->sort_order = (int) MarketingCampaignAdset::query()
+                ->where('marketing_campaign_id', $target->id)
+                ->max('sort_order') + 1;
+            $adset->save();
+
+            return [
+                'ok' => true,
+                'message' => 'Draft ad set moved to “' . $target->name . '”.',
+                'target_campaign_id' => (int) $target->id,
+                'adset' => $adset->fresh(['products.media', 'product']),
+            ];
+        }
+
+        // Pushed: Meta API cannot move ad sets between campaigns — copy draft + optional pause.
+        $copied = $this->copyAdset($campaign, $adset, $targetCampaignId);
+        if (!($copied['ok'] ?? false)) {
+            return $copied;
+        }
+
+        $paused = false;
+        if ($pauseSourceOnMeta) {
+            $pauseResult = $this->setAdsetStatus($campaign, $adset, 'PAUSED');
+            $paused = (bool) ($pauseResult['ok'] ?? false);
+        }
+
+        return [
+            'ok' => true,
+            'message' => 'Pushed ad sets cannot move on Meta. Copied as a draft into “'
+                . $target->name . '”'
+                . ($paused ? ' and paused the source ad set on Meta.' : '.')
+                . ' Open that campaign → Plan / Push Ads to go live.',
+            'target_campaign_id' => (int) $target->id,
+            'adset' => $copied['adset'] ?? null,
+            'source_paused' => $paused,
+            'copied' => true,
         ];
     }
 
@@ -4010,8 +4117,10 @@ class MarketingCampaignService
         string $ctaType,
         string $creativeFormat,
         array &$errors,
-        bool &$billingBlocked
+        bool &$billingBlocked,
+        string $adStatus = 'PAUSED'
     ): array {
+        $adStatus = strtoupper($adStatus) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
         $creativeFormat = $this->normalizeCreativeFormat($creativeFormat);
         if ($creativeFormat === 'carousel') {
             return $this->pushCarouselAdsForDraft(
@@ -4027,7 +4136,8 @@ class MarketingCampaignService
                 $adSetId,
                 $ctaType,
                 $errors,
-                $billingBlocked
+                $billingBlocked,
+                $adStatus
             );
         }
 
@@ -4086,7 +4196,8 @@ class MarketingCampaignService
                     $errors,
                     $billingBlocked,
                     $product->name,
-                    $urlTags
+                    $urlTags,
+                    $adStatus
                 );
                 if ($billingBlocked) {
                     return [
@@ -4140,7 +4251,8 @@ class MarketingCampaignService
                     $errors,
                     $billingBlocked,
                     $product->name,
-                    $urlTags
+                    $urlTags,
+                    $adStatus
                 );
                 if ($billingBlocked) {
                     return [
@@ -4167,10 +4279,14 @@ class MarketingCampaignService
 
     /**
      * Re-create Meta ads for a pushed ad set using current planner image/format settings.
-     * Pauses previous ads in the Meta ad set, then creates new ones (PAUSED).
+     * Pauses previous ads in the Meta ad set, then creates new ones.
+     * Pass activate=true to create new ads as ACTIVE (and enable the ad set).
      */
-    public function refreshAdsetCreativesOnMeta(MarketingCampaign $campaign, MarketingCampaignAdset $adset): array
-    {
+    public function refreshAdsetCreativesOnMeta(
+        MarketingCampaign $campaign,
+        MarketingCampaignAdset $adset,
+        bool $activate = false
+    ): array {
         if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
             return ['ok' => false, 'message' => 'Ad set mismatch.'];
         }
@@ -4184,10 +4300,24 @@ class MarketingCampaignService
             return ['ok' => false, 'message' => 'Meta token / ad account not configured.'];
         }
 
+        if ($activate) {
+            $billing = $this->inspectMetaBilling($token, $accountId);
+            if (($billing['state'] ?? '') === 'payment_required' || ($billing['state'] ?? '') === 'unsettled') {
+                return [
+                    'ok' => false,
+                    'billing_required' => true,
+                    'billing_url' => $billing['billing_url'] ?? $this->metaBillingUrl($accountId),
+                    'message' => $billing['message'] ?? 'Add a payment method before pushing live.',
+                ];
+            }
+        }
+
         $pageId = $this->resolveMetaPageId($token);
         if (!$pageId) {
             return ['ok' => false, 'message' => 'Set Meta Page ID in Facebook CAPI settings.'];
         }
+
+        $adStatus = $activate ? 'ACTIVE' : 'PAUSED';
 
         $adset->load(['products' => fn ($q) => $q->with(['videos', 'media']), 'product']);
         $products = $adset->products;
@@ -4260,7 +4390,8 @@ class MarketingCampaignService
             $ctaType,
             $creativeFormat,
             $errors,
-            $billingBlocked
+            $billingBlocked,
+            $adStatus
         );
 
         if ($billingBlocked) {
@@ -4279,6 +4410,15 @@ class MarketingCampaignService
             ];
         }
 
+        $adsetActivated = false;
+        if ($activate) {
+            $enable = $this->setAdsetStatus($campaign, $adset->fresh(), 'ACTIVE');
+            $adsetActivated = (bool) ($enable['ok'] ?? false);
+            if (!$adsetActivated && !empty($enable['message'])) {
+                $errors[] = 'Ads created live but ad set enable failed: ' . $enable['message'];
+            }
+        }
+
         $patch = [
             'external_ad_id' => $result['first_ad_id'] ?: $adset->external_ad_id,
             'external_creative_id' => $result['first_creative_id'] ?: $adset->external_creative_id,
@@ -4293,12 +4433,20 @@ class MarketingCampaignService
         }
         $adset->update($patch);
 
+        $statusLabel = $activate ? 'ACTIVE (live)' : 'PAUSED';
+        $msg = "Updated creatives on Meta: {$result['ads_created']} new ad(s) ({$statusLabel})"
+            . ($paused ? ", {$paused} old ad(s) paused" : '') . '.';
+        if ($activate && !$adsetActivated) {
+            $msg .= ' Turn the ad set/campaign On in Hub if delivery stays off.';
+        }
+
         return [
             'ok' => true,
             'ads_created' => $result['ads_created'],
             'paused_old' => $paused,
-            'message' => "Updated creatives on Meta: {$result['ads_created']} new ad(s) (PAUSED)"
-                . ($paused ? ", {$paused} old ad(s) paused" : '') . '.',
+            'activated' => $activate,
+            'adset_activated' => $adsetActivated,
+            'message' => $msg,
             'errors' => $errors,
             'ads_manager_url' => $this->adsManagerCampaignUrl(
                 $accountId,
@@ -4327,8 +4475,10 @@ class MarketingCampaignService
         string $adSetId,
         string $ctaType,
         array &$errors,
-        bool &$billingBlocked
+        bool &$billingBlocked,
+        string $adStatus = 'PAUSED'
     ): array {
+        $adStatus = strtoupper($adStatus) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
         $cards = [];
         $urlTags = $this->campaignUrlTags($campaign);
         $targeting = is_array($draft->targeting) ? $draft->targeting : [];
@@ -4395,7 +4545,8 @@ class MarketingCampaignService
                 $ctaType,
                 $fallbackFormat,
                 $errors,
-                $billingBlocked
+                $billingBlocked,
+                $adStatus
             );
         }
 
@@ -4453,7 +4604,8 @@ class MarketingCampaignService
                 $errors,
                 $billingBlocked,
                 $productTitle,
-                $urlTags
+                $urlTags,
+                $adStatus
             );
             if ($billingBlocked) {
                 break;
@@ -4491,9 +4643,11 @@ class MarketingCampaignService
         array &$errors,
         bool &$billingBlocked,
         string $errorPrefix,
-        string $urlTags = ''
+        string $urlTags = '',
+        string $adStatus = 'PAUSED'
     ): ?array {
         unset($pageId);
+        $adStatus = strtoupper($adStatus) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
         $creativeId = null;
         $creativeErrors = [];
         foreach ($storySpecs as $storySpec) {
@@ -4536,7 +4690,7 @@ class MarketingCampaignService
             'name' => $this->sanitizeMetaAdText($adName, 100),
             'adset_id' => $adSetId,
             'creative' => json_encode(['creative_id' => $creativeId]),
-            'status' => 'PAUSED',
+            'status' => $adStatus,
         ]);
 
         if (!$adRes->successful()) {
@@ -5173,6 +5327,11 @@ class MarketingCampaignService
             'app_promotion' => 'app_promotion',
             default => 'sales',
         };
+    }
+
+    private function campaignIsMetaChannel(string $channel): bool
+    {
+        return in_array(strtolower(trim($channel)), ['meta', 'facebook', 'instagram'], true);
     }
 
     private function defaultSourceForChannel(string $channel): string
