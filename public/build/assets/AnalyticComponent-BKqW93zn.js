@@ -1,1 +1,0 @@
-import{_ as t}from"./globalState-BinavZFo.js";import{C as e,k as n,q as r}from"./vendor-i18n-DmJF8REU.js";import"./vendor-axios-BuNY4Ty6.js";import"./vendor-head-0qN0jnH0.js";const c={name:"AnalyticComponent"};function p(s,a,m,_,i,f){const o=e("router-view");return n(),r(o)}const $=t(c,[["render",p]]);export{$ as default};

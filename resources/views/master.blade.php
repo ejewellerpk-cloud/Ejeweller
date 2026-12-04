@@ -215,6 +215,13 @@
     @elseif (!empty($listingPreloadImage))
         <link rel="preload" as="image" href="{{ $listingPreloadImage }}" fetchpriority="high">
     @endif
+    @if (!empty($languageBoot['lists']) && is_array($languageBoot['lists']))
+        @foreach (array_slice($languageBoot['lists'], 0, 4) as $langBootItem)
+            @if (!empty($langBootItem['image']))
+                <link rel="preload" as="image" href="{{ $langBootItem['image'] }}" fetchpriority="low">
+            @endif
+        @endforeach
+    @endif
 
     <!-- FAV ICON -->
     <link rel="icon" type="image/png" href="{{ $favicon }}">
@@ -521,6 +528,9 @@
         @endif
         @if (!empty($settingBoot))
         window.__SETTING_BOOT__ = @json($settingBoot);
+        @endif
+        @if (!empty($languageBoot))
+        window.__LANGUAGE_BOOT__ = @json($languageBoot);
         @endif
     </script>
     @php

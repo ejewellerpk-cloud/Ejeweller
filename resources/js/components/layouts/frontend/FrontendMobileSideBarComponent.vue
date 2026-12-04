@@ -47,7 +47,7 @@
                     <button type="button"
                         class="language-toggle flex items-center justify-start text-left gap-2 py-3 w-full border-b border-slate-100"
                         @click="colspanHideShow($event, 'mobile-language-colspan')">
-                        <img :src="language.image" alt="language" class="w-4 h-4 rounded-full" />
+                        <img :src="language.image" alt="language" width="16" height="16" loading="eager" decoding="async" fetchpriority="low" class="w-4 h-4 rounded-full" />
                         <span class="font-medium capitalize flex-auto text-left text-heading">{{ language.name }}</span>
                         <i class="lab-fill-arrow-down text-sm font-bold transition-all duration-500"></i>
                     </button>
@@ -57,7 +57,7 @@
                         <li v-for="(LoopLanguage, index) in languages" :key="index"
                             @click.prevent="changeLanguage(LoopLanguage.id, LoopLanguage.code, LoopLanguage.display_mode)"
                             class="flex items-center gap-3 px-2.5 py-2 rounded-lg w-full cursor-pointer bg-slate-100">
-                            <img :src="LoopLanguage.image" alt="flags" class="w-4 flex-shrink-0" />
+                            <img :src="LoopLanguage.image" alt="flags" width="16" height="16" loading="eager" decoding="async" class="w-4 flex-shrink-0" />
                             <span class="text-sm font-medium capitalize flex-auto text-heading">{{ LoopLanguage.name
                                 }}</span>
                         </li>

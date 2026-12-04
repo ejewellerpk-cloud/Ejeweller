@@ -217,7 +217,7 @@
                 <div v-if="setting.site_language_switch === enums.activityEnum.ENABLE"
                     class="relative group hidden lg:block header-account-dropdown">
                     <button type="button" class="flex items-center gap-2 py-5 down-arrow">
-                        <img :src="language.image" alt="language" class="w-4 h-4 rounded-full" />
+                        <img :src="language.image" alt="language" width="16" height="16" loading="eager" decoding="async" fetchpriority="low" class="w-4 h-4 rounded-full" />
                         <span class="font-semibold capitalize">{{ language.name }}</span>
                     </button>
 
@@ -226,7 +226,7 @@
                         <li v-for="(LoopLanguage, index) in languages" :key="index"
                             @click.prevent="changeLanguage(LoopLanguage.id, LoopLanguage.code, LoopLanguage.display_mode)"
                             class="flex items-center gap-3 px-2 py-1.5 rounded-lg relative w-full cursor-pointer transition-all duration-300 hover:bg-slate-100">
-                            <img :src="LoopLanguage.image" alt="flags" class="w-4 flex-shrink-0" />
+                            <img :src="LoopLanguage.image" alt="flags" width="16" height="16" loading="eager" decoding="async" class="w-4 flex-shrink-0" />
                             <span class="text-sm font-medium capitalize flex-auto">{{ LoopLanguage.name }}</span>
                         </li>
                     </ul>

@@ -1,1 +1,0 @@
-import{_ as e}from"./globalState-BinavZFo.js";import{C as t,k as r,q as n}from"./vendor-i18n-DmJF8REU.js";import"./vendor-axios-BuNY4Ty6.js";import"./vendor-head-0qN0jnH0.js";const p={name:"RoleComponent"};function s(c,a,m,_,i,f){const o=t("router-view");return r(),n(o)}const $=e(p,[["render",s]]);export{$ as default};

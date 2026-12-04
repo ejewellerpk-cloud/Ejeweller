@@ -179,6 +179,22 @@ export async function createShopApp(RootComponent, router, options = {}) {
         });
     }
 
+    // Header language flags — hydrate before navbar mounts so icons are not XHR-gated.
+    if (window.__LANGUAGE_BOOT__ && typeof window.__LANGUAGE_BOOT__ === "object") {
+        const boot = window.__LANGUAGE_BOOT__;
+        const lists = Array.isArray(boot.lists) ? boot.lists : [];
+        if (lists.length) {
+            store.commit("frontendLanguage/lists", lists);
+            const persistedId = Number(store.getters["globalState/lists"]?.language_id || 0);
+            const preferredId = persistedId > 0 ? persistedId : Number(boot.default_id || 0);
+            const current =
+                lists.find((lang) => Number(lang.id) === preferredId) || lists[0];
+            if (current) {
+                store.commit("frontendLanguage/show", current);
+            }
+        }
+    }
+
     const app = createApp(RootComponent);
     const head = createHead();
 

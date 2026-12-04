@@ -42,6 +42,7 @@ class RootController extends Controller
         $productPreloadImage = null;
         $productBoot    = null;
         $settingBoot    = null;
+        $languageBoot   = null;
         $listingPreloadImage = null;
         $isProductPage = (bool) preg_match('/^product\/([^\/]+)$/', $path, $productPathMatches);
         $isProductListing = ($path === 'product') && ! $isProductPage;
@@ -204,16 +205,18 @@ class RootController extends Controller
 
         // Top-bar = group `top_bar`; homepage theme = `site`; logo from ThemeSetting media.
         // Partial boot must stay marked so the full /frontend/setting XHR still runs.
-        $settingBoot = Cache::remember('frontend_setting_boot_v3', 300, function () {
+        $settingBoot = Cache::remember('frontend_setting_boot_v4', 300, function () {
             $defaults = [
-                'top_bar_status'      => 'inactive',
-                'top_bar_text'        => '',
-                'top_bar_link'        => '',
-                'top_bar_bg_color'    => '#ff5c00',
-                'top_bar_text_color'  => '#ffffff',
-                'site_homepage_theme' => 'default',
-                'theme_logo'          => asset('images/required/theme-logo.png'),
-                'company_name'        => (string) config('app.name'),
+                'top_bar_status'         => 'inactive',
+                'top_bar_text'           => '',
+                'top_bar_link'           => '',
+                'top_bar_bg_color'       => '#ff5c00',
+                'top_bar_text_color'     => '#ffffff',
+                'site_homepage_theme'    => 'default',
+                'theme_logo'             => asset('images/required/theme-logo.png'),
+                'company_name'           => (string) config('app.name'),
+                'site_language_switch'   => Status::ACTIVE,
+                'site_default_language'  => 1,
             ];
             try {
                 $topBar = \Dipokhalder\Settings\Facades\Settings::group('top_bar');
@@ -225,17 +228,53 @@ class RootController extends Controller
                     ->first();
 
                 return [
-                    'top_bar_status'      => (string) ($topBar->get('top_bar_status') ?? 'inactive'),
-                    'top_bar_text'        => (string) ($topBar->get('top_bar_text') ?? ''),
-                    'top_bar_link'        => (string) ($topBar->get('top_bar_link') ?? ''),
-                    'top_bar_bg_color'    => (string) ($topBar->get('top_bar_bg_color') ?? '#ff5c00'),
-                    'top_bar_text_color'  => (string) ($topBar->get('top_bar_text_color') ?? '#ffffff'),
-                    'site_homepage_theme' => (string) ($site->get('site_homepage_theme') ?? 'default'),
-                    'theme_logo'          => (string) ($logoRow?->logo ?: $defaults['theme_logo']),
-                    'company_name'        => (string) ($company->get('company_name') ?: $defaults['company_name']),
+                    'top_bar_status'        => (string) ($topBar->get('top_bar_status') ?? 'inactive'),
+                    'top_bar_text'          => (string) ($topBar->get('top_bar_text') ?? ''),
+                    'top_bar_link'          => (string) ($topBar->get('top_bar_link') ?? ''),
+                    'top_bar_bg_color'      => (string) ($topBar->get('top_bar_bg_color') ?? '#ff5c00'),
+                    'top_bar_text_color'    => (string) ($topBar->get('top_bar_text_color') ?? '#ffffff'),
+                    'site_homepage_theme'   => (string) ($site->get('site_homepage_theme') ?? 'default'),
+                    'theme_logo'            => (string) ($logoRow?->logo ?: $defaults['theme_logo']),
+                    'company_name'          => (string) ($company->get('company_name') ?: $defaults['company_name']),
+                    'site_language_switch'  => (int) ($site->get('site_language_switch') ?? Status::ACTIVE),
+                    'site_default_language' => (int) ($site->get('site_default_language') ?? 1),
                 ];
             } catch (\Throwable $e) {
                 return $defaults;
+            }
+        });
+
+        // Active languages + flag URLs so header icons paint before language XHR.
+        $languageBoot = Cache::remember('frontend_language_boot_v1', 300, function () {
+            try {
+                $defaultId = (int) (
+                    \Dipokhalder\Settings\Facades\Settings::group('site')->get('site_default_language') ?? 0
+                );
+                $rows = \App\Models\Language::query()
+                    ->with('media')
+                    ->where('status', Status::ACTIVE)
+                    ->orderBy('id')
+                    ->get()
+                    ->map(fn ($lang) => [
+                        'id'           => (int) $lang->id,
+                        'name'         => (string) $lang->name,
+                        'code'         => (string) $lang->code,
+                        'status'       => (int) $lang->status,
+                        'display_mode' => (int) $lang->display_mode,
+                        'image'        => (string) $lang->image,
+                    ])
+                    ->values()
+                    ->all();
+
+                return [
+                    'default_id' => $defaultId,
+                    'lists'      => $rows,
+                ];
+            } catch (\Throwable $e) {
+                return [
+                    'default_id' => 0,
+                    'lists'      => [],
+                ];
             }
         });
 
@@ -291,6 +330,7 @@ class RootController extends Controller
             'listingPreloadImage'  => $listingPreloadImage,
             'productBoot'          => $productBoot,
             'settingBoot'          => $settingBoot,
+            'languageBoot'         => $languageBoot,
             'siteName'             => $htmlBootMeta['company_name'] ?? config('app.name'),
             'fbPixelIdCached'      => $htmlBootMeta['facebook_pixel_id'] ?? '',
             'routeModulePreloads'  => $routeModulePreloads,
