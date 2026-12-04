@@ -151,6 +151,17 @@
         </div>
     </div>
     <!-- Notification End -->
+
+    <NotificationPermissionBanner
+        v-if="logged && fcmSettingsReady"
+        ref="notificationPermissionBanner"
+        context="admin"
+        :settings="setting"
+        :delay-ms="2200"
+        :snooze-days="7"
+        :on-unauthenticated="onFcmUnauthenticated"
+        :on-ready="onFcmReady"
+    />
 </template>
 
 <script>
@@ -162,9 +173,13 @@ import appService from "../../../services/appService";
 import env from "../../../config/env";
 import axios from 'axios';
 import statusEnum from "../../../enums/modules/statusEnum";
+import NotificationPermissionBanner from "../../shared/NotificationPermissionBanner.vue";
 
 export default {
     name: "BackendNavbarComponent",
+    components: {
+        NotificationPermissionBanner,
+    },
     data() {
         return {
             loading: {
@@ -173,6 +188,7 @@ export default {
             enums: {
                 activityEnum: activityEnum
             },
+            fcmSettingsReady: false,
             pos: {
                 permission: false,
                 url: '',
@@ -193,6 +209,9 @@ export default {
         }
     },
     computed: {
+        logged: function () {
+            return this.$store.getters.authStatus;
+        },
         setting: function () {
             return this.$store.getters['frontendSetting/lists'];
         },
@@ -259,6 +278,31 @@ export default {
         });
     },
     methods: {
+        onFcmUnauthenticated() {
+            this.$store.dispatch("loginDataReset");
+        },
+        onFcmReady(result) {
+            this.attachAdminFcmListener(result?.messaging, this.setting);
+        },
+        attachAdminFcmListener(messaging, settings) {
+            if (!messaging) {
+                return;
+            }
+            import("../../../services/fcmClient").then(({ attachForegroundListener }) => {
+                attachForegroundListener(messaging, settings, {
+                    onPayload: (payload, { title, body }) => {
+                        const topic = payload?.data?.topicName;
+                        if (title) {
+                            alertService.info([title, body].filter(Boolean).join(" — "));
+                        }
+                        if (topic === "new-order-found" && this.orderNotification.permission) {
+                            this.orderNotificationStatus = true;
+                            this.orderNotificationMessage = body || "";
+                        }
+                    },
+                });
+            }).catch(() => {});
+        },
         async initFirebaseMessaging(settings) {
             if (!this.$store.getters.authStatus) {
                 return;
@@ -267,36 +311,42 @@ export default {
             const fcmSettings = settings && Object.keys(settings).length ? settings : this.setting;
 
             try {
-                const { syncWebFcmToken, attachForegroundListener, hasFirebaseMessagingConfig } = await import(
-                    "../../../services/fcmClient"
-                );
+                const {
+                    syncWebFcmToken,
+                    hasFirebaseMessagingConfig,
+                    getNotificationPermission,
+                    shouldOfferNotificationPermission,
+                } = await import("../../../services/fcmClient");
                 if (!hasFirebaseMessagingConfig(fcmSettings)) {
                     console.warn("[FCM] Admin skip — Firebase settings not ready.");
                     return;
                 }
 
+                this.fcmSettingsReady = true;
+
+                // Never auto-open the browser permission dialog — soft prompt handles that.
                 const result = await syncWebFcmToken({
                     settings: fcmSettings,
-                    onUnauthenticated: () => this.$store.dispatch("loginDataReset"),
+                    askPermission: false,
+                    onUnauthenticated: this.onFcmUnauthenticated,
                 });
-                if (!result?.messaging) {
+
+                if (result?.messaging) {
+                    this.attachAdminFcmListener(result.messaging, fcmSettings);
                     return;
                 }
 
-                attachForegroundListener(result.messaging, fcmSettings, {
-                    onPayload: (payload, { title, body }) => {
-                        const topic = payload?.data?.topicName;
-                        // Focused tab: OS toast is often suppressed — always show in-app feedback.
-                        if (title) {
-                            alertService.info([title, body].filter(Boolean).join(" — "));
-                        }
-                        // Sound is handled centrally in fcmClient (every topic).
-                        if (topic === "new-order-found" && this.orderNotification.permission) {
-                            this.orderNotificationStatus = true;
-                            this.orderNotificationMessage = body || "";
-                        }
-                    },
-                });
+                const permission = result?.permission || getNotificationPermission();
+                if (
+                    (result?.needsPermission || permission === "denied") &&
+                    shouldOfferNotificationPermission("admin")
+                ) {
+                    this.$nextTick(() => {
+                        this.$refs.notificationPermissionBanner?.offerNow?.({
+                            denied: permission === "denied",
+                        });
+                    });
+                }
             } catch (e) {
                 // Firebase optional — never block admin nav.
             }

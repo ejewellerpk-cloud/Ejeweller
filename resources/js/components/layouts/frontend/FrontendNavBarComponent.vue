@@ -418,6 +418,17 @@
     </div>
     <!-- Notification End -->
 
+    <NotificationPermissionBanner
+        v-if="logged && fcmSettingsReady"
+        ref="notificationPermissionBanner"
+        context="storefront"
+        :settings="setting"
+        :delay-ms="4500"
+        :snooze-days="14"
+        :on-unauthenticated="onFcmUnauthenticated"
+        :on-ready="onFcmReady"
+    />
+
 </template>
 
 <script>
@@ -429,6 +440,7 @@ import alertService from "../../../services/alertService";
 import activityEnum from "../../../enums/modules/activityEnum";
 import roleEnum from "../../../enums/modules/roleEnum";
 import HeaderCategoryMegaMenu from "./HeaderCategoryMegaMenu.vue";
+import NotificationPermissionBanner from "../../shared/NotificationPermissionBanner.vue";
 import orderTypeEnum from "../../../enums/modules/orderTypeEnum";
 import axios from 'axios';
 import {useCanvas} from "../../../composables/canvas";
@@ -439,7 +451,7 @@ import { flashSaleTopBar } from "../../../services/flashSaleTopBar";
 
 export default {
     name: "FrontendNavbarComponent",
-    components: { HeaderCategoryMegaMenu },
+    components: { HeaderCategoryMegaMenu, NotificationPermissionBanner },
     setup() {
         // CSS sticky keeps the header in flow — avoids the old lg:fixed jump/jitter on laptop scroll.
         const isScrolled = ref(false);
@@ -531,6 +543,7 @@ export default {
             },
             searchProduct: "",
             categoriesMenuOpen: false,
+            fcmSettingsReady: false,
             orderNotificationStatus: false,
             orderNotificationMessage: "",
             orderNotification: {
@@ -737,41 +750,72 @@ export default {
                 }).catch();
             }).catch();
         },
-        async initFirebaseMessaging(settings) {
-            if (!this.$store.getters.authStatus) {
+        onFcmUnauthenticated() {
+            this.$store.dispatch("loginDataReset");
+        },
+        onFcmReady(result) {
+            this.attachStorefrontFcmListener(result?.messaging, this.setting);
+        },
+        attachStorefrontFcmListener(messaging, settings) {
+            if (!messaging) {
                 return;
             }
-
-            try {
-                const { syncWebFcmToken, attachForegroundListener, hasFirebaseMessagingConfig } = await import(
-                    "../../../services/fcmClient"
-                );
-                if (!hasFirebaseMessagingConfig(settings)) {
-                    return;
-                }
-
-                const result = await syncWebFcmToken({
-                    settings,
-                    onUnauthenticated: () => this.$store.dispatch("loginDataReset"),
-                });
-                if (!result?.messaging) {
-                    return;
-                }
-
-                attachForegroundListener(result.messaging, settings, {
+            import("../../../services/fcmClient").then(({ attachForegroundListener }) => {
+                attachForegroundListener(messaging, settings, {
                     onPayload: (payload, { title, body }) => {
                         const topic = payload?.data?.topicName;
-                        // Focused tab: OS toast is often suppressed — always show in-app feedback.
                         if (title) {
                             alertService.info([title, body].filter(Boolean).join(" — "));
                         }
-                        // Sound is handled centrally in fcmClient (every topic).
                         if (topic === "new-order-found" && this.orderNotification.permission) {
                             this.orderNotificationStatus = true;
                             this.orderNotificationMessage = body || "";
                         }
                     },
                 });
+            }).catch(() => {});
+        },
+        async initFirebaseMessaging(settings) {
+            if (!this.$store.getters.authStatus) {
+                return;
+            }
+
+            try {
+                const {
+                    syncWebFcmToken,
+                    hasFirebaseMessagingConfig,
+                    getNotificationPermission,
+                    shouldOfferNotificationPermission,
+                } = await import("../../../services/fcmClient");
+                if (!hasFirebaseMessagingConfig(settings)) {
+                    return;
+                }
+
+                this.fcmSettingsReady = true;
+
+                // Soft prompt only — never auto-trigger the OS permission dialog.
+                const result = await syncWebFcmToken({
+                    settings,
+                    askPermission: false,
+                    onUnauthenticated: this.onFcmUnauthenticated,
+                });
+
+                if (result?.messaging) {
+                    this.attachStorefrontFcmListener(result.messaging, settings);
+                    return;
+                }
+
+                const permission = result?.permission || getNotificationPermission();
+                if (
+                    (result?.needsPermission || permission === "denied") &&
+                    shouldOfferNotificationPermission("storefront")
+                ) {
+                    this.$nextTick(() => {
+                        this.$refs.notificationPermissionBanner?.offerNow?.({
+                            denied: permission === "denied",
+                        });
+                    });
+                }
             } catch (e) {
                 // FCM optional — never block storefront
             }

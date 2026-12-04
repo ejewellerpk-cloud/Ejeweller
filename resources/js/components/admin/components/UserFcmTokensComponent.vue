@@ -7,28 +7,47 @@
                     {{ $t("label.total_devices") }}: <span class="font-semibold text-heading">{{ totalDevices }}</span>
                 </p>
             </div>
-            <div class="flex flex-wrap gap-2" v-if="tokens.length > 0">
+            <div class="flex flex-wrap gap-2">
                 <button
-                    v-if="mode === 'self' && tokens.length > 1"
+                    v-if="mode === 'self' && canEnableThisBrowser"
                     type="button"
-                    @click="revokeOthers"
-                    class="db-btn-outline h-[34px] text-xs !text-[#FB4E4E] !border-[#FB4E4E]"
+                    @click="enableThisBrowser"
+                    class="db-btn h-[34px] text-xs text-white bg-primary"
+                    :disabled="enablingBrowser"
                 >
-                    <i class="lab lab-line-notification"></i>
-                    <span>{{ $t("button.revoke_other_push_devices") }}</span>
+                    <i :class="enablingBrowser ? 'fa-solid fa-spinner fa-spin' : 'lab lab-line-notification'"></i>
+                    <span>{{ $t("button.allow_notifications") || "Allow notifications" }}</span>
                 </button>
-                <button
-                    type="button"
-                    @click="revokeAll"
-                    class="db-btn-outline h-[34px] text-xs !text-[#FB4E4E] !border-[#FB4E4E]"
-                >
-                    <i class="lab lab-line-notification"></i>
-                    <span>{{ $t("button.revoke_all_push_devices") }}</span>
-                </button>
+                <template v-if="tokens.length > 0">
+                    <button
+                        v-if="mode === 'self' && tokens.length > 1"
+                        type="button"
+                        @click="revokeOthers"
+                        class="db-btn-outline h-[34px] text-xs !text-[#FB4E4E] !border-[#FB4E4E]"
+                    >
+                        <i class="lab lab-line-notification"></i>
+                        <span>{{ $t("button.revoke_other_push_devices") }}</span>
+                    </button>
+                    <button
+                        type="button"
+                        @click="revokeAll"
+                        class="db-btn-outline h-[34px] text-xs !text-[#FB4E4E] !border-[#FB4E4E]"
+                    >
+                        <i class="lab lab-line-notification"></i>
+                        <span>{{ $t("button.revoke_all_push_devices") }}</span>
+                    </button>
+                </template>
             </div>
         </div>
 
         <div class="db-card-body">
+            <div
+                v-if="mode === 'self' && permissionState === 'denied'"
+                class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"
+            >
+                {{ $t("message.notifications_blocked_body") || "Notifications are blocked in this browser. Use the address-bar lock icon → Site settings → Notifications → Allow." }}
+            </div>
+
             <div v-if="loading.isActive" class="py-8 text-center text-sm text-[#6E7191]">
                 {{ $t("label.loading") }}
             </div>
@@ -124,6 +143,8 @@ export default {
             },
             loadError: null,
             sendingTokenId: null,
+            enablingBrowser: false,
+            permissionState: "default",
         };
     },
     computed: {
@@ -133,11 +154,79 @@ export default {
         totalDevices: function () {
             return this.$store.getters["userFcmToken/totalDevices"];
         },
+        setting: function () {
+            return this.$store.getters["frontendSetting/lists"] || {};
+        },
+        canEnableThisBrowser: function () {
+            return this.permissionState === "default" || this.permissionState === "denied";
+        },
     },
     mounted() {
+        this.refreshPermissionState();
         this.loadTokens();
     },
     methods: {
+        refreshPermissionState: function () {
+            import("../../../services/fcmClient")
+                .then(({ getNotificationPermission }) => {
+                    this.permissionState = getNotificationPermission();
+                })
+                .catch(() => {
+                    this.permissionState = "unsupported";
+                });
+        },
+        enableThisBrowser: async function () {
+            if (this.enablingBrowser) {
+                return;
+            }
+            this.enablingBrowser = true;
+            try {
+                const {
+                    requestNotificationPermissionFromUser,
+                    syncWebFcmToken,
+                    clearPermissionPromptDismissal,
+                    getNotificationPermission,
+                    hasFirebaseMessagingConfig,
+                } = await import("../../../services/fcmClient");
+
+                if (!hasFirebaseMessagingConfig(this.setting)) {
+                    alertService.error(this.$t("error.something_wrong"));
+                    return;
+                }
+
+                const permission = await requestNotificationPermissionFromUser();
+                this.permissionState = permission;
+                if (permission !== "granted") {
+                    if (permission === "denied") {
+                        alertService.error(
+                            this.$t("message.notifications_blocked_body") ||
+                                "Notifications are blocked in browser settings."
+                        );
+                    }
+                    return;
+                }
+
+                clearPermissionPromptDismissal("admin");
+                const result = await syncWebFcmToken({
+                    settings: this.setting,
+                    askPermission: false,
+                    onUnauthenticated: () => this.$store.dispatch("loginDataReset"),
+                });
+                this.permissionState = getNotificationPermission();
+                if (result?.token) {
+                    alertService.success(
+                        this.$t("message.notifications_enabled") || "Notifications enabled on this device."
+                    );
+                    this.loadTokens();
+                } else {
+                    alertService.error(this.$t("error.something_wrong"));
+                }
+            } catch (e) {
+                alertService.error(this.$t("error.something_wrong"));
+            } finally {
+                this.enablingBrowser = false;
+            }
+        },
         loadTokens: function () {
             this.loading.isActive = true;
             this.loadError = null;

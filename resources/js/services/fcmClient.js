@@ -93,6 +93,96 @@ export function hasFirebaseMessagingConfig(settings = {}) {
     );
 }
 
+const PERMISSION_PROMPT_STORAGE = "fcm_permission_prompt_v1";
+
+/**
+ * Browser Notification.permission or "unsupported".
+ * @returns {"granted"|"denied"|"default"|"unsupported"}
+ */
+export function getNotificationPermission() {
+    if (typeof window === "undefined" || typeof Notification === "undefined") {
+        return "unsupported";
+    }
+    return Notification.permission || "default";
+}
+
+export function isNotificationPermissionGranted() {
+    return getNotificationPermission() === "granted";
+}
+
+function permissionPromptStorageKey(context = "storefront") {
+    return `${PERMISSION_PROMPT_STORAGE}:${context}`;
+}
+
+export function readPermissionPromptMeta(context = "storefront") {
+    try {
+        const raw = localStorage.getItem(permissionPromptStorageKey(context));
+        return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * Soft-prompt cooldown after "Not now" / dismissed denied help.
+ */
+export function markPermissionPromptDismissed(context = "storefront", days = 7) {
+    const until = Date.now() + Math.max(1, days) * 86400000;
+    try {
+        localStorage.setItem(
+            permissionPromptStorageKey(context),
+            JSON.stringify({
+                dismissedAt: Date.now(),
+                until,
+                permission: getNotificationPermission(),
+            })
+        );
+    } catch (e) {
+        // ignore quota / private mode
+    }
+}
+
+export function clearPermissionPromptDismissal(context = "storefront") {
+    try {
+        localStorage.removeItem(permissionPromptStorageKey(context));
+    } catch (e) {
+        // ignore
+    }
+}
+
+/**
+ * Whether to show the in-app soft prompt (never auto-opens the OS dialog).
+ */
+export function shouldOfferNotificationPermission(context = "storefront") {
+    const permission = getNotificationPermission();
+    if (permission === "unsupported" || permission === "granted") {
+        return false;
+    }
+    const meta = readPermissionPromptMeta(context);
+    if (meta?.until && Date.now() < Number(meta.until)) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Must be called from a user gesture (button click). Never on page load.
+ * @returns {Promise<"granted"|"denied"|"default"|"unsupported">}
+ */
+export async function requestNotificationPermissionFromUser() {
+    const current = getNotificationPermission();
+    if (current === "unsupported" || current === "granted" || current === "denied") {
+        return current;
+    }
+    try {
+        const result = await Notification.requestPermission();
+        return result || getNotificationPermission();
+    } catch (e) {
+        console.warn("[FCM] requestPermission failed:", e);
+        return getNotificationPermission();
+    }
+}
+
 /**
  * Always register the dedicated messaging SW.
  * Never reuse the PWA root `/serviceworker.js` for getToken.
@@ -225,7 +315,14 @@ export async function showPushTray({ title, body, icon, image, data = {} } = {})
     }
 }
 
-export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
+/**
+ * Sync FCM web token when permission is already granted.
+ * By default does NOT call Notification.requestPermission() (browsers block /
+ * punish auto prompts). Pass askPermission:true only from a user gesture.
+ *
+ * @returns {Promise<null|{messaging, token, app, swRegistration, permission, needsPermission?: boolean}>}
+ */
+export async function syncWebFcmToken({ settings, onUnauthenticated, askPermission = false } = {}) {
     if (!hasFirebaseMessagingConfig(settings)) {
         console.warn("[FCM] Incomplete Firebase web config — skip token sync.");
         return null;
@@ -237,6 +334,30 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
     if (!("Notification" in window) || !("serviceWorker" in navigator)) {
         console.warn("[FCM] Notification or ServiceWorker API unavailable.");
         return null;
+    }
+
+    const permissionNow = getNotificationPermission();
+    if (permissionNow !== "granted") {
+        if (askPermission === true && permissionNow === "default") {
+            const asked = await requestNotificationPermissionFromUser();
+            if (asked !== "granted") {
+                console.warn("[FCM] Notification permission not granted:", asked);
+                return {
+                    messaging: null,
+                    token: null,
+                    permission: asked,
+                    needsPermission: asked === "default",
+                };
+            }
+        } else {
+            console.info("[FCM] Skipping getToken — permission is", permissionNow);
+            return {
+                messaging: null,
+                token: null,
+                permission: permissionNow,
+                needsPermission: permissionNow === "default",
+            };
+        }
     }
 
     if (syncInFlight) {
@@ -256,13 +377,14 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
         const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
         const messaging = getMessaging(app);
 
-        const permission =
-            Notification.permission === "granted"
-                ? "granted"
-                : await Notification.requestPermission();
-        if (permission !== "granted") {
-            console.warn("[FCM] Notification permission not granted:", permission);
-            return null;
+        if (getNotificationPermission() !== "granted") {
+            console.warn("[FCM] Notification permission not granted after check.");
+            return {
+                messaging: null,
+                token: null,
+                permission: getNotificationPermission(),
+                needsPermission: getNotificationPermission() === "default",
+            };
         }
 
         let swRegistration;
@@ -318,7 +440,14 @@ export async function syncWebFcmToken({ settings, onUnauthenticated } = {}) {
 
         bindServiceWorkerSoundListener();
 
-        return { messaging, token: currentToken, app, swRegistration };
+        return {
+            messaging,
+            token: currentToken,
+            app,
+            swRegistration,
+            permission: "granted",
+            needsPermission: false,
+        };
     })()
         .catch((error) => {
             console.error("[FCM] Token sync failed:", error);
