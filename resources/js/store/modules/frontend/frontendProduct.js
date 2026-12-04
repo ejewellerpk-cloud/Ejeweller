@@ -47,6 +47,7 @@ export const frontendProduct = {
         wishlistProductPage: {},
         wishlistProductPagination: [],
         relatedProducts: [],
+        relatedProductsSlug: null,
     },
     getters: {
         show: function (state) {
@@ -117,6 +118,9 @@ export const frontendProduct = {
         },
         relatedProducts: function (state) {
             return state.relatedProducts;
+        },
+        relatedProductsSlug: function (state) {
+            return state.relatedProductsSlug;
         },
     },
     actions: {
@@ -266,12 +270,25 @@ export const frontendProduct = {
         },
         relatedProducts: function (context, payload) {
             return new Promise((resolve, reject) => {
-                let url = `frontend/product/related-products/${payload.slug}`;
+                const slug = payload?.slug;
+                if (
+                    slug &&
+                    context.state.relatedProductsSlug === slug &&
+                    Array.isArray(context.state.relatedProducts) &&
+                    context.state.relatedProducts.length
+                ) {
+                    resolve({ data: { data: context.state.relatedProducts } });
+                    return;
+                }
+                let url = `frontend/product/related-products/${slug}`;
                 const query = { ...payload };
                 delete query.slug;
                 url = url + appService.requestHandler(query);
                 axios.get(url).then((res) => {
-                    context.commit("relatedProducts", res.data.data);
+                    context.commit("relatedProducts", {
+                        slug,
+                        items: res.data.data || [],
+                    });
                     resolve(res);
                 }).catch((err) => {
                     reject(err);
@@ -412,7 +429,12 @@ export const frontendProduct = {
             state.wishlistProductPagination = payload;
         },
         relatedProducts: function (state, payload) {
-            state.relatedProducts = payload;
+            if (payload && typeof payload === "object" && !Array.isArray(payload) && "items" in payload) {
+                state.relatedProducts = payload.items || [];
+                state.relatedProductsSlug = payload.slug || null;
+                return;
+            }
+            state.relatedProducts = payload || [];
         },
     },
 };

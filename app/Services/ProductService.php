@@ -1070,7 +1070,16 @@ class ProductService
     public function relatedProducts(Product $product, PaginateRequest $request)
     {
         try {
-            $limit       = min((int) $request->get('limit', 20), 32);
+            $limit = min(max((int) $request->get('limit', 8), 1), 16);
+            // Guest payload is cacheable; logged-in wishlist flags stay uncached.
+            $cacheKey = 'frontend_related_products_v3:' . $product->id . ':' . $limit;
+            if (! Auth::check()) {
+                $cached = Cache::get($cacheKey);
+                if ($cached instanceof \Illuminate\Support\Collection) {
+                    return $cached;
+                }
+            }
+
             $excludeIds  = [$product->id];
             $categoryIds = collect();
 
@@ -1113,19 +1122,14 @@ class ProductService
                 'products.created_at',
             ];
 
+            // Lean card query: no RAND(), no cart/24h social aggregates (those made related slow).
             $baseQuery = fn () => Product::select($select)
                 ->withReviewRating()
                 ->withSum('productStocks', 'quantity')
                 ->withSum(['productOrders as product_orders_sum_quantity'], 'quantity')
-                ->withCount('cartTrackers')
-                ->withSum(
-                    ['productOrders as product_orders_last_day_sum_quantity' => fn ($q) => $q->where('created_at', '>=', now()->subDay())],
-                    'quantity'
-                )
                 ->with(['wishlist' => fn ($query) => $query->where('user_id', Auth::check() ? Auth::user()->id : 0)])
                 ->with('media', 'taxes')
                 ->withCount('variations')
-                ->withCount('orderCountable')
                 ->where(['status' => Status::ACTIVE]);
 
             $related = collect();
@@ -1134,7 +1138,7 @@ class ProductService
                 $related = $baseQuery()
                     ->whereIn('product_category_id', $categoryIds)
                     ->whereNotIn('id', $excludeIds)
-                    ->inRandomOrder()
+                    ->orderByDesc('products.id')
                     ->limit($limit)
                     ->get();
 
@@ -1145,15 +1149,20 @@ class ProductService
                 $remaining = $limit - $related->count();
                 $fallback  = $baseQuery()
                     ->whereNotIn('id', $excludeIds)
-                    ->orderByDesc('order_countable_count')
-                    ->inRandomOrder()
+                    ->orderByDesc('products.id')
                     ->limit($remaining)
                     ->get();
 
                 $related = $related->merge($fallback);
             }
 
-            return $related->unique('id')->values();
+            $related = $related->unique('id')->values();
+
+            if (! Auth::check()) {
+                Cache::put($cacheKey, $related, 300);
+            }
+
+            return $related;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);

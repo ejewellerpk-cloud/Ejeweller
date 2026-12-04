@@ -213,6 +213,7 @@ export default {
                 this.fetchProducts();
                 return;
             }
+            // Prefetch well before the fold so related rail is ready when user scrolls.
             this.observer = new IntersectionObserver(
                 (entries) => {
                     entries.forEach((entry) => {
@@ -222,7 +223,7 @@ export default {
                         }
                     });
                 },
-                { rootMargin: "200px 0px", threshold: 0.01 }
+                { rootMargin: "900px 0px", threshold: 0.01 }
             );
             this.$nextTick(() => {
                 if (this.$refs.sentinel) {
@@ -252,11 +253,21 @@ export default {
             if (this.loaded || this.loading || !this.productSlug) {
                 return;
             }
+            // Reuse vuex if already fetched for this slug (PDP prefetch / revisits).
+            const cached = this.$store.getters["frontendProduct/relatedProducts"] || [];
+            const cachedSlug = this.$store.getters["frontendProduct/relatedProductsSlug"];
+            if (cachedSlug === this.productSlug && Array.isArray(cached) && cached.length) {
+                this.products = cached;
+                this.loaded = true;
+                this.loading = false;
+                this.$nextTick(() => this.setupVisibilityObserver());
+                return;
+            }
             this.loading = true;
             this.$store
                 .dispatch("frontendProduct/relatedProducts", {
                     slug: this.productSlug,
-                    limit: 16,
+                    limit: 8,
                 })
                 .then((res) => {
                     this.products = res.data.data || [];

@@ -2172,6 +2172,15 @@ export default {
                 this.fetchRecentlyViewed();
                 this.$nextTick(() => this.generateVideoPosters());
             };
+            // Warm related-products chunk + API early so the rail is ready when scrolled into view.
+            const slug = productData?.slug;
+            if (slug) {
+                import("./RelatedProductsSection.vue").catch(() => {});
+                this.$store.dispatch("frontendProduct/relatedProducts", {
+                    slug,
+                    limit: 8,
+                }).catch(() => {});
+            }
             if (typeof requestIdleCallback === 'function') {
                 requestIdleCallback(runSecondary, { timeout: 2500 });
             } else {
