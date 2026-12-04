@@ -479,7 +479,7 @@ class MarketingCampaignService
             // Image → Feed only; video/reel products → Feed + Reels (editable in planner).
             'placements' => $this->defaultPlacementsForProducts($products),
             'placements_manual' => false,
-            'call_to_action' => 'BUY_NOW',
+            'call_to_action' => 'ORDER_NOW',
             // multi = many pics → many ads; one = 1 pic → 1 ad; carousel = many pics → 1 ad
             'creative_format' => 'multi',
             'auto_note' => 'Advantage+ audience — Meta requires max age 65; preferred lean '
@@ -583,9 +583,9 @@ class MarketingCampaignService
     public function allowedCallToActionTypes(): array
     {
         return [
-            'BUY_NOW',
-            'SHOP_NOW',
             'ORDER_NOW',
+            'SHOP_NOW',
+            'BUY_NOW',
             'LEARN_MORE',
             'GET_OFFER',
             'ADD_TO_CART',
@@ -637,7 +637,7 @@ class MarketingCampaignService
         $cta = strtoupper(trim((string) $type));
         $allowed = array_fill_keys($this->allowedCallToActionTypes(), true);
 
-        return isset($allowed[$cta]) ? $cta : 'BUY_NOW';
+        return isset($allowed[$cta]) ? $cta : 'ORDER_NOW';
     }
 
     public function normalizeCreativeFormat($format): string
@@ -2552,7 +2552,7 @@ class MarketingCampaignService
             $firstCreativeId = null;
             $productAds = 0;
             $ctaType = $this->normalizeCallToActionType(
-                data_get($draft->targeting, 'call_to_action', 'BUY_NOW')
+                data_get($draft->targeting, 'call_to_action', 'ORDER_NOW')
             );
             $creativeFormat = $this->normalizeCreativeFormat(
                 data_get($draft->targeting, 'creative_format', 'multi')
@@ -2715,7 +2715,7 @@ class MarketingCampaignService
         }
 
         $targeting['call_to_action'] = $this->normalizeCallToActionType(
-            $targeting['call_to_action'] ?? 'BUY_NOW'
+            $targeting['call_to_action'] ?? 'ORDER_NOW'
         );
         $targeting['creative_format'] = $this->normalizeCreativeFormat(
             $targeting['creative_format'] ?? 'multi'
@@ -3750,7 +3750,7 @@ class MarketingCampaignService
         string $title,
         string $message,
         array $videoPayload,
-        string $ctaType = 'BUY_NOW'
+        string $ctaType = 'ORDER_NOW'
     ): array {
         $ctaType = $this->normalizeCallToActionType($ctaType);
         $videoId = (string) ($videoPayload['video_id'] ?? '');
@@ -3774,7 +3774,7 @@ class MarketingCampaignService
                 'video_data' => $videoData,
             ],
         ];
-        foreach (['BUY_NOW', 'SHOP_NOW', 'LEARN_MORE'] as $fallback) {
+        foreach (['ORDER_NOW', 'SHOP_NOW', 'LEARN_MORE'] as $fallback) {
             if ($fallback === $ctaType) {
                 continue;
             }
@@ -4040,7 +4040,7 @@ class MarketingCampaignService
         $host = parse_url($base, PHP_URL_HOST) ?: 'ejeweller.pk';
         $errors = [];
         $billingBlocked = false;
-        $ctaType = $this->normalizeCallToActionType(data_get($adset->targeting, 'call_to_action', 'BUY_NOW'));
+        $ctaType = $this->normalizeCallToActionType(data_get($adset->targeting, 'call_to_action', 'ORDER_NOW'));
         $creativeFormat = $this->normalizeCreativeFormat(data_get($adset->targeting, 'creative_format', 'multi'));
 
         $result = $this->createAdsForDraftInMetaAdset(
@@ -4446,7 +4446,7 @@ class MarketingCampaignService
         string $captionUrl,
         string $message,
         array $childAttachments,
-        string $ctaType = 'BUY_NOW'
+        string $ctaType = 'ORDER_NOW'
     ): array {
         $ctaType = $this->normalizeCallToActionType($ctaType);
         $attachments = [];
@@ -4592,7 +4592,7 @@ class MarketingCampaignService
         string $title,
         string $message,
         array $imagePayload,
-        string $ctaType = 'BUY_NOW'
+        string $ctaType = 'ORDER_NOW'
     ): array {
         unset($host);
         $ctaType = $this->normalizeCallToActionType($ctaType);
@@ -4621,7 +4621,7 @@ class MarketingCampaignService
         ];
 
         // Minimal fallbacks if selected CTA is rejected for this objective/placement.
-        foreach (['BUY_NOW', 'SHOP_NOW', 'LEARN_MORE'] as $fallback) {
+        foreach (['ORDER_NOW', 'SHOP_NOW', 'LEARN_MORE'] as $fallback) {
             if ($fallback === $ctaType) {
                 continue;
             }

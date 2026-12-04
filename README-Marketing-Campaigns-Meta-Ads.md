@@ -141,7 +141,7 @@ Stored on `marketing_campaign_adsets.targeting`. Important keys:
 | `genders` | Optional Meta gender list |
 | `placements` | Hub keys (`facebook_feed`, `instagram_reels`, …) or `automatic` |
 | `placements_manual` | Operator locked placements vs auto-from-media |
-| `call_to_action` | Meta CTA type (default `BUY_NOW`) |
+| `call_to_action` | Meta CTA type (default `ORDER_NOW`) |
 | `creative_format` | `one` \| `multi` \| `carousel` |
 | `creative_media_ids` | `{ "productId": [mediaId, …] }` selected gallery images |
 | `creative_video_ids` | `{ "productId": [videoId, …] }` uploaded product videos |
@@ -280,7 +280,7 @@ Creatives:
 
 - Images uploaded to Meta as JPEG (`image_hash`) — WebP alone is unreliable  
 - Uploaded product videos resolved/uploaded for video ads  
-- CTA defaults to `BUY_NOW` with fallbacks (`SHOP_NOW`, `LEARN_MORE`) if Meta rejects  
+- CTA defaults to `ORDER_NOW` with fallbacks (`SHOP_NOW`, `LEARN_MORE`) if Meta rejects  
 
 All new ads: **PAUSED**.
 

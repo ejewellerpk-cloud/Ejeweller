@@ -1816,9 +1816,9 @@ const PLACEMENT_SHORT = {
 };
 
 const CTA_OPTIONS = [
-    { key: 'BUY_NOW', label: 'Buy Now' },
-    { key: 'SHOP_NOW', label: 'Shop Now' },
     { key: 'ORDER_NOW', label: 'Order Now' },
+    { key: 'SHOP_NOW', label: 'Shop Now' },
+    { key: 'BUY_NOW', label: 'Buy Now' },
     { key: 'LEARN_MORE', label: 'Learn More' },
     { key: 'GET_OFFER', label: 'Get Offer' },
     { key: 'ADD_TO_CART', label: 'Add to Cart' },
@@ -1933,7 +1933,7 @@ export default {
                 placement_automatic: false,
                 placements: [...DEFAULT_PLACEMENTS],
                 placements_manual: false,
-                call_to_action: 'BUY_NOW',
+                call_to_action: 'ORDER_NOW',
                 creative_format: 'multi',
             },
             objectiveOptions: OBJECTIVE_OPTIONS,
@@ -3728,7 +3728,7 @@ export default {
             return `Placements: ${labels.join(', ')}`;
         },
         ctaSummary(a) {
-            const key = String(a?.targeting?.call_to_action || 'BUY_NOW').toUpperCase();
+            const key = String(a?.targeting?.call_to_action || 'ORDER_NOW').toUpperCase();
             const opt = CTA_OPTIONS.find((x) => x.key === key);
             return opt ? opt.label : key.replace(/_/g, ' ');
         },
@@ -3909,7 +3909,7 @@ export default {
             const suggested = this.suggestedPlacementsForAdset(a);
             const raw = Array.isArray(t.placements) && t.placements.length ? t.placements : suggested;
             const automatic = raw.includes('automatic');
-            const cta = String(t.call_to_action || 'BUY_NOW').toUpperCase();
+            const cta = String(t.call_to_action || 'ORDER_NOW').toUpperCase();
             this.plannerEditForm = {
                 name: a.name || '',
                 landing_path: this.adsetLandingPath(a),
@@ -3923,7 +3923,7 @@ export default {
                     ? [...suggested]
                     : raw.filter((k) => k !== 'automatic'),
                 placements_manual: !!t.placements_manual,
-                call_to_action: CTA_OPTIONS.some((x) => x.key === cta) ? cta : 'BUY_NOW',
+                call_to_action: CTA_OPTIONS.some((x) => x.key === cta) ? cta : 'ORDER_NOW',
                 creative_format: this.normalizeFormat(t.creative_format),
             };
             this.plannerEditId = a.id;
@@ -4319,7 +4319,7 @@ export default {
                 placements_manual: this.plannerEditForm.placement_automatic
                     ? false
                     : !!this.plannerEditForm.placements_manual,
-                call_to_action: this.plannerEditForm.call_to_action || 'BUY_NOW',
+                call_to_action: this.plannerEditForm.call_to_action || 'ORDER_NOW',
                 creative_format: this.normalizeFormat(this.plannerEditForm.creative_format),
                 creative_media_ids: (a.targeting && a.targeting.creative_media_ids) || {},
                 landing_path: landingPath.startsWith('/') || /^https?:\/\//i.test(landingPath)
