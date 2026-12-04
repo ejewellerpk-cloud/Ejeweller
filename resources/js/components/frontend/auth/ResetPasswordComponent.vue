@@ -34,7 +34,6 @@
 </template>
 
 <script>
-import router from "../../../router";
 import LoadingComponent from "../components/LoadingComponent";
 import alertService from "../../../services/alertService";
 import appService from "../../../services/appService";
@@ -106,11 +105,10 @@ export default {
                     alertService.success(res.data.message);
                     this.$store.dispatch("reset");
                     if (this.carts.length > 0) {
-                        router.push({ name: "frontend.checkout" });
+                        this.$router.push({ name: "frontend.checkout" });
                     } else {
-                        router.push({ name: "frontend.home" });
+                        this.$router.push({ name: "frontend.home" });
                     }
-                    router.push({ name: "frontend.home" });
                 }).catch((err) => {
                     this.loading.isActive = false;
                     this.errors = err.response.data.errors;

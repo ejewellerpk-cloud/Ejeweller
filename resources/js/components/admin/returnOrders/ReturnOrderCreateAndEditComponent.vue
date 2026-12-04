@@ -16,7 +16,7 @@
                                 :is24="false" :monthChangeOnScroll="false" utc="false"
                                 :input-class-name="errors.date ? 'invalid' : ''">
                                 <template #am-pm-button="{ toggle, value }">
-                                    <button @click="toggle">{{ value }}</button>
+                                    <button type="button" @click="toggle">{{ value }}</button>
                                 </template>
                             </Datepicker>
 

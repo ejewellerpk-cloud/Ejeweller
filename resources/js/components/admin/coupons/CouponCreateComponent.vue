@@ -69,7 +69,7 @@
                             :is24="false" :monthChangeOnScroll="false" utc="false"
                             :input-class-name="errors.start_date ? 'invalid' : ''">
                             <template #am-pm-button="{ toggle, value }">
-                                <button @click="toggle">{{ value }}</button>
+                                <button type="button" @click="toggle">{{ value }}</button>
                             </template>
                         </Datepicker>
                         <small class="db-field-alert" v-if="errors.start_date">{{ errors.start_date[0] }}</small>
@@ -80,7 +80,7 @@
                             :is24="false" :monthChangeOnScroll="false" utc="false"
                             :input-class-name="errors.end_date ? 'invalid' : ''">
                             <template #am-pm-button="{ toggle, value }">
-                                <button @click="toggle">{{ value }}</button>
+                                <button type="button" @click="toggle">{{ value }}</button>
                             </template>
                         </Datepicker>
                         <small class="db-field-alert" v-if="errors.end_date">{{ errors.end_date[0] }}</small>

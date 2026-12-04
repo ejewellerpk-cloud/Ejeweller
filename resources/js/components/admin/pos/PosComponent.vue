@@ -36,7 +36,7 @@
 
         <div class="form-col-12 sm:form-col-6 xl:form-col-2"
           v-if="checkoutProps.form.category || checkoutProps.form.brand">
-          <button class="db-btn-outline h-[38px] w-full flex-shrink-0 !text-[#FB4E4E] !bg-white !border-[#FB4E4E]"
+          <button type="button" class="db-btn-outline h-[38px] w-full flex-shrink-0 !text-[#FB4E4E] !bg-white !border-[#FB4E4E]"
             @click="reset">
             <i class="lab lab-line-reset"></i>
             <span>{{ $t("button.reset") }}</span>

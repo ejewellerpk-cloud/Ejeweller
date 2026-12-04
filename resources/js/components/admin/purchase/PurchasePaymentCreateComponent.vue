@@ -17,7 +17,7 @@
                     <Datepicker hideInputIcon autoApply v-model="form.date" :enableTimePicker="true" :is24="false" 
                         :monthChangeOnScroll="false" utc="false">
                         <template #am-pm-button="{ toggle, value }">
-                            <button @click="toggle">{{ value }}</button>
+                            <button type="button" @click="toggle">{{ value }}</button>
                         </template>
                     </Datepicker>
                     <small class="db-field-alert" v-if="errors.date">{{

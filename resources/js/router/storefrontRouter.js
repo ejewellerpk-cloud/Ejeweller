@@ -37,7 +37,10 @@ export function createStorefrontRouter(store) {
 
         if (to.meta.auth === true) {
             if (!store.getters.authStatus) {
-                next({ name: "auth.login" });
+                next({
+                    name: "auth.login",
+                    query: { redirect: to.fullPath },
+                });
                 return;
             }
         } else if (
@@ -46,6 +49,11 @@ export function createStorefrontRouter(store) {
                 to.name === "auth.forgotPassword") &&
             store.getters.authStatus
         ) {
+            const redirect = typeof to.query?.redirect === "string" ? to.query.redirect : "";
+            if (redirect.startsWith("/") && !redirect.startsWith("//") && !redirect.startsWith("/admin")) {
+                next(redirect);
+                return;
+            }
             next({ name: "frontend.home" });
             return;
         }

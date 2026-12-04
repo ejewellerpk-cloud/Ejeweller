@@ -465,7 +465,12 @@ export default {
         afterLoginRedirect: function () {
             const redirect = this.$route?.query?.redirect;
             if (typeof redirect === "string" && redirect.startsWith("/") && !redirect.startsWith("//")) {
-                window.location.assign(redirect);
+                // Admin zone switch needs a full load; storefront stays in SPA.
+                if (redirect.startsWith("/admin")) {
+                    window.location.assign(redirect);
+                } else {
+                    this.$router.push(redirect);
+                }
                 return;
             }
             if (this.carts.length > 0) {
