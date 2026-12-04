@@ -50,12 +50,15 @@ class SiteResource extends JsonResource
             "site_default_checkout_country"              => $this->stringSetting($this->info['site_default_checkout_country'] ?? null, 'Pakistan'),
             "site_whatsapp_status"                       => $this->info['site_whatsapp_status'] ?? 10,
             "site_facebook_pixel_id"                     => $this->info['site_facebook_pixel_id'] ?? '',
-            "site_facebook_capi_token"                   => $this->info['site_facebook_capi_token'] ?? '',
+            // Never return raw Meta tokens to the browser — only configured flags + empty write fields.
+            "site_facebook_capi_token"                   => '',
+            "site_facebook_capi_token_set"               => $this->secretIsSet($this->info['site_facebook_capi_token'] ?? null),
             "site_facebook_capi_status"                  => $this->info['site_facebook_capi_status'] ?? 10,
             "site_meta_ad_account_id"                    => $this->info['site_meta_ad_account_id'] ?? '',
             "site_meta_page_id"                          => $this->info['site_meta_page_id'] ?? '',
             "site_meta_catalog_id"                       => $this->info['site_meta_catalog_id'] ?? '',
-            "site_meta_marketing_token"                  => $this->info['site_meta_marketing_token'] ?? '',
+            "site_meta_marketing_token"                  => '',
+            "site_meta_marketing_token_set"              => $this->secretIsSet($this->info['site_meta_marketing_token'] ?? null),
             "site_homepage_theme"                        => $this->info['site_homepage_theme'] ?? 'default',
             "site_show_stock_out"                        => isset($this->info['site_show_stock_out']) ? (int) $this->info['site_show_stock_out'] : \App\Enums\Activity::ENABLE,
             "site_abandoned_cart_reminder"               => isset($this->info['site_abandoned_cart_reminder']) ? (int) $this->info['site_abandoned_cart_reminder'] : \App\Enums\Activity::ENABLE,
@@ -74,5 +77,14 @@ class SiteResource extends JsonResource
         }
 
         return $default;
+    }
+
+    private function secretIsSet(mixed $value): bool
+    {
+        if (is_array($value)) {
+            $value = $value['$value'] ?? null;
+        }
+
+        return is_string($value) && trim($value) !== '';
     }
 }

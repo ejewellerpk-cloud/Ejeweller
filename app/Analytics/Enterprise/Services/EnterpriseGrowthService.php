@@ -826,6 +826,7 @@ class EnterpriseGrowthService
             $sessionQuery->where('s.content', $contentFilter);
         }
 
+        // Revenue: prefer order_placed only so order_confirmed does not double-count the same purchase.
         $metricSelect = "
             COUNT(DISTINCT s.id) as landed,
             COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($viewEvents).") THEN s.id END) as viewed,
@@ -833,7 +834,7 @@ class EnterpriseGrowthService
             COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($checkoutEvents).") THEN s.id END) as checkout,
             COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($abandonEvents).") THEN s.id END) as abandoned_explicit,
             COUNT(DISTINCT CASE WHEN e.event_name IN (".$this->sqlInList($orderEvents).") THEN s.id END) as ordered,
-            COALESCE(SUM(CASE WHEN e.event_name IN (".$this->sqlInList($orderEvents).") THEN COALESCE(e.revenue, 0) ELSE 0 END), 0) as revenue
+            COALESCE(SUM(CASE WHEN e.event_name IN ('order_placed','Purchase') THEN COALESCE(e.revenue, 0) ELSE 0 END), 0) as revenue
         ";
 
         $joinEvents = function ($join) use ($siteId) {
@@ -1002,7 +1003,7 @@ class EnterpriseGrowthService
                 MAX(CASE WHEN e.event_name IN (".$this->sqlInList($checkoutEvents).") THEN 1 ELSE 0 END) as has_checkout,
                 MAX(CASE WHEN e.event_name IN (".$this->sqlInList($abandonEvents).") THEN 1 ELSE 0 END) as has_abandon,
                 MAX(CASE WHEN e.event_name IN (".$this->sqlInList($orderEvents).") THEN 1 ELSE 0 END) as has_order,
-                COALESCE(SUM(CASE WHEN e.event_name IN (".$this->sqlInList($orderEvents).") THEN COALESCE(e.revenue, 0) ELSE 0 END), 0) as revenue
+                COALESCE(MAX(CASE WHEN e.event_name IN ('order_placed','Purchase') THEN COALESCE(e.revenue, 0) END), 0) as revenue
             ")
             ->orderByDesc('s.started_at')
             ->limit($limit)

@@ -1435,9 +1435,9 @@ class MarketingCampaignService
         $siteId = $this->defaultAnalyticsSiteId();
 
         $campaigns = MarketingCampaign::query()
-            ->withSum(['spends as period_spend' => function ($q) use ($from, $to) {
+            ->with(['spends' => function ($q) use ($from, $to) {
                 $q->whereBetween('spend_date', [$from, $to]);
-            }], 'spend')
+            }])
             ->orderByDesc('id')
             ->get();
 
@@ -1446,7 +1446,10 @@ class MarketingCampaignService
         $rows = $campaigns->map(function (MarketingCampaign $c) use ($attribution) {
             $key = strtolower((string) $c->utm_campaign);
             $attr = $attribution[$key] ?? ['orders' => 0, 'revenue' => 0.0, 'sessions' => 0];
-            $spend = (float) ($c->period_spend ?? 0);
+            $metrics = $this->aggregateCampaignSpendMetrics($c->spends);
+            $spend = (float) $metrics['spend'];
+            $impressions = (int) $metrics['impressions'];
+            $clicks = (int) $metrics['clicks'];
             $revenue = (float) $attr['revenue'];
             $orders = (int) $attr['orders'];
 
@@ -1458,17 +1461,26 @@ class MarketingCampaignService
                 'utm_campaign' => $c->utm_campaign,
                 'tracking_url' => $c->tracking_url,
                 'spend' => round($spend, 2),
+                'impressions' => $impressions,
+                'clicks' => $clicks,
                 'sessions' => (int) $attr['sessions'],
                 'orders' => $orders,
                 'revenue' => round($revenue, 2),
                 'roas' => $spend > 0 ? round($revenue / $spend, 2) : null,
                 'cpa' => $orders > 0 && $spend > 0 ? round($spend / $orders, 2) : null,
+                'cpc' => $clicks > 0 && $spend > 0 ? round($spend / $clicks, 2) : null,
+                'cpm' => $impressions > 0 && $spend > 0 ? round(($spend / $impressions) * 1000, 2) : null,
+                'ctr' => $impressions > 0 && $clicks > 0 ? round(($clicks / $impressions) * 100, 2) : null,
+                'metric_source' => $metrics['source'],
+                'revenue_source' => 'store_utm',
             ];
         })->values()->all();
 
         $totalSpend = array_sum(array_column($rows, 'spend'));
         $totalRevenue = array_sum(array_column($rows, 'revenue'));
         $totalOrders = array_sum(array_column($rows, 'orders'));
+        $totalImpressions = array_sum(array_column($rows, 'impressions'));
+        $totalClicks = array_sum(array_column($rows, 'clicks'));
 
         return [
             'from' => $from,
@@ -1478,8 +1490,80 @@ class MarketingCampaignService
                 'spend' => round($totalSpend, 2),
                 'revenue' => round($totalRevenue, 2),
                 'orders' => $totalOrders,
+                'impressions' => $totalImpressions,
+                'clicks' => $totalClicks,
                 'roas' => $totalSpend > 0 ? round($totalRevenue / $totalSpend, 2) : null,
+                'cpa' => $totalOrders > 0 && $totalSpend > 0 ? round($totalSpend / $totalOrders, 2) : null,
+                'cpc' => $totalClicks > 0 && $totalSpend > 0 ? round($totalSpend / $totalClicks, 2) : null,
+                'cpm' => $totalImpressions > 0 && $totalSpend > 0
+                    ? round(($totalSpend / $totalImpressions) * 1000, 2)
+                    : null,
+                'ctr' => $totalImpressions > 0 && $totalClicks > 0
+                    ? round(($totalClicks / $totalImpressions) * 100, 2)
+                    : null,
             ],
+            'labels' => [
+                'spend' => 'Ad spend (Meta sync preferred; manual if no sync)',
+                'revenue' => 'Store revenue attributed by Hub UTM (not Meta Ads Manager ROAS)',
+                'orders' => 'Store purchases (1 per session; order_placed/confirmed deduped)',
+            ],
+        ];
+    }
+
+    /**
+     * Prefer Meta Insights rows per day; fall back to manual spends so the same day is not stacked.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\MarketingCampaignSpend>  $spends
+     * @return array{spend:float,impressions:int,clicks:int,source:string}
+     */
+    private function aggregateCampaignSpendMetrics($spends): array
+    {
+        $byDate = [];
+        foreach ($spends as $row) {
+            $date = optional($row->spend_date)->toDateString() ?: (string) $row->spend_date;
+            if ($date === '') {
+                continue;
+            }
+            $isMeta = trim((string) ($row->notes ?? '')) === 'meta-insights-sync';
+            if (! isset($byDate[$date]) || ($isMeta && ! ($byDate[$date]['is_meta'] ?? false))) {
+                $byDate[$date] = [
+                    'spend' => (float) $row->spend,
+                    'impressions' => (int) ($row->impressions ?? 0),
+                    'clicks' => (int) ($row->clicks ?? 0),
+                    'is_meta' => $isMeta,
+                ];
+            } elseif (! $isMeta && ! ($byDate[$date]['is_meta'] ?? false)) {
+                $byDate[$date]['spend'] += (float) $row->spend;
+                $byDate[$date]['impressions'] += (int) ($row->impressions ?? 0);
+                $byDate[$date]['clicks'] += (int) ($row->clicks ?? 0);
+            }
+        }
+
+        $spend = 0.0;
+        $impressions = 0;
+        $clicks = 0;
+        $metaDays = 0;
+        foreach ($byDate as $day) {
+            $spend += (float) $day['spend'];
+            $impressions += (int) $day['impressions'];
+            $clicks += (int) $day['clicks'];
+            if ($day['is_meta']) {
+                $metaDays++;
+            }
+        }
+
+        $source = 'none';
+        if ($byDate !== []) {
+            $source = $metaDays > 0
+                ? ($metaDays === count($byDate) ? 'meta_insights' : 'mixed')
+                : 'manual';
+        }
+
+        return [
+            'spend' => $spend,
+            'impressions' => $impressions,
+            'clicks' => $clicks,
+            'source' => $source,
         ];
     }
 
@@ -5397,19 +5481,29 @@ class MarketingCampaignService
             ->pluck('sessions', 'campaign')
             ->all();
 
-        $orders = DB::table('analytics_events as e')
-            ->join('analytics_sessions as s', 's.id', '=', 'e.session_id')
-            ->where('e.site_id', $siteId)
-            ->whereIn('e.event_name', ['order_placed', 'order_confirmed', 'Purchase'])
-            ->whereNotNull('s.campaign')
-            ->where('s.campaign', '!=', '')
-            ->whereBetween('e.occurred_at', [$fromAt, $toAt])
+        // One purchase per session: order_placed + order_confirmed (and Purchase) must not double-count.
+        $orders = DB::query()
+            ->fromSub(function ($q) use ($siteId, $fromAt, $toAt) {
+                $q->from('analytics_events as e')
+                    ->join('analytics_sessions as s', 's.id', '=', 'e.session_id')
+                    ->where('e.site_id', $siteId)
+                    ->whereIn('e.event_name', ['order_placed', 'order_confirmed', 'Purchase'])
+                    ->whereNotNull('s.campaign')
+                    ->where('s.campaign', '!=', '')
+                    ->whereBetween('e.occurred_at', [$fromAt, $toAt])
+                    ->groupBy('s.campaign', 'e.session_id')
+                    ->select(
+                        's.campaign',
+                        'e.session_id',
+                        DB::raw('MAX(COALESCE(e.revenue, 0)) as revenue')
+                    );
+            }, 'purchase_sessions')
             ->select(
-                's.campaign',
+                'campaign',
                 DB::raw('COUNT(*) as orders'),
-                DB::raw('SUM(COALESCE(e.revenue, 0)) as revenue')
+                DB::raw('SUM(revenue) as revenue')
             )
-            ->groupBy('s.campaign')
+            ->groupBy('campaign')
             ->get();
 
         $out = [];

@@ -60,6 +60,17 @@ class SiteService
                 $data['site_default_checkout_country'] = $country !== '' ? $country : 'Pakistan';
             }
 
+            // Empty / blank secret fields mean "keep existing" — never wipe tokens from a redacted GET.
+            foreach (['site_facebook_capi_token', 'site_meta_marketing_token'] as $secretKey) {
+                if (! array_key_exists($secretKey, $data)) {
+                    continue;
+                }
+                $incoming = is_string($data[$secretKey]) ? trim($data[$secretKey]) : '';
+                if ($incoming === '' || str_starts_with($incoming, '•')) {
+                    unset($data[$secretKey]);
+                }
+            }
+
             // Always write via the settings package so payload stays {$value,$cast}.
             // Raw json_encode() broke reads/display for newer keys like checkout country.
             Settings::group('site')->set($data);

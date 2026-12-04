@@ -761,7 +761,7 @@ export default {
                     site_is_return_product_price_add_to_credit: res.data.data.site_is_return_product_price_add_to_credit,
                     site_whatsapp_status: res.data.data.site_whatsapp_status,
                     site_facebook_pixel_id: res.data.data.site_facebook_pixel_id,
-                    site_facebook_capi_token: res.data.data.site_facebook_capi_token,
+                    site_facebook_capi_token: '',
                     site_facebook_capi_status: res.data.data.site_facebook_capi_status !== null ? Number(res.data.data.site_facebook_capi_status) : null,
                     site_guest_checkout: res.data.data.site_guest_checkout,
                     site_default_checkout_country: this.normalizeCheckoutCountry(res.data.data.site_default_checkout_country),

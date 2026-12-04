@@ -25,8 +25,10 @@
                         <label class="db-field-title" for="site_facebook_capi_token">
                             Facebook CAPI Token
                         </label>
-                        <input v-model="form.site_facebook_capi_token" type="text" id="site_facebook_capi_token"
-                            class="db-field-control" />
+                        <input v-model="form.site_facebook_capi_token" type="password" id="site_facebook_capi_token"
+                            class="db-field-control" autocomplete="new-password"
+                            :placeholder="capiTokenSet ? 'Saved — leave blank to keep' : 'Paste access token'" />
+                        <small v-if="capiTokenSet" class="text-emerald-700">A CAPI token is saved on the server. Enter a new value only to replace it.</small>
                     </div>
 
                     <div class="form-col-12 sm:form-col-6">
@@ -107,9 +109,11 @@
                         <label class="db-field-title" for="site_meta_marketing_token">
                             Meta Marketing API Token (optional)
                         </label>
-                        <input v-model="form.site_meta_marketing_token" type="text" id="site_meta_marketing_token"
-                            class="db-field-control" />
+                        <input v-model="form.site_meta_marketing_token" type="password" id="site_meta_marketing_token"
+                            class="db-field-control" autocomplete="new-password"
+                            :placeholder="marketingTokenSet ? 'Saved — leave blank to keep' : 'Paste Marketing API token'" />
                         <small class="text-gray-500">Needs ads_management + catalog_management. CSV export works without this.</small>
+                        <small v-if="marketingTokenSet" class="block text-emerald-700">A Marketing token is saved on the server. Enter a new value only to replace it.</small>
                     </div>
 
                     <div class="form-col-12" v-if="metaStatusMessage">
@@ -205,6 +209,8 @@ export default {
             metaTokenSource: "",
             metaPages: [],
             metaPagesHint: "",
+            capiTokenSet: false,
+            marketingTokenSet: false,
         }
     },
     mounted() {
@@ -214,36 +220,39 @@ export default {
         list: function () {
             this.loading.isActive = true;
             this.$store.dispatch('site/lists').then(res => {
+                const d = res.data.data;
+                this.capiTokenSet = !!d.site_facebook_capi_token_set;
+                this.marketingTokenSet = !!d.site_meta_marketing_token_set;
                 this.form = {
-                    site_date_format: res.data.data.site_date_format,
-                    site_time_format: res.data.data.site_time_format,
-                    site_default_timezone: res.data.data.site_default_timezone,
-                    site_default_currency: res.data.data.site_default_currency ? Number(res.data.data.site_default_currency) : null,
-                    site_default_ai_agent: res.data.data.site_default_ai_agent === 0 || !res.data.data.site_default_ai_agent ? null : Number(res.data.data.site_default_ai_agent),
-                    site_default_currency_symbol: res.data.data.site_default_currency_symbol,
-                    site_default_language: res.data.data.site_default_language ? Number(res.data.data.site_default_language) : null,
-                    site_language_switch: res.data.data.site_language_switch,
-                    site_app_debug: res.data.data.site_app_debug,
-                    site_currency_position: res.data.data.site_currency_position,
-                    site_email_verification: res.data.data.site_email_verification,
-                    site_phone_verification: res.data.data.site_phone_verification,
-                    site_digit_after_decimal_point: res.data.data.site_digit_after_decimal_point,
-                    site_cash_on_delivery: res.data.data.site_cash_on_delivery,
-                    site_android_app_link: res.data.data.site_android_app_link,
-                    site_ios_app_link: res.data.data.site_ios_app_link,
-                    site_copyright: res.data.data.site_copyright,
-                    site_online_payment_gateway: res.data.data.site_online_payment_gateway,
-                    site_default_sms_gateway: res.data.data.site_default_sms_gateway === 0 || !res.data.data.site_default_sms_gateway ? null : Number(res.data.data.site_default_sms_gateway),
-                    site_is_return_product_price_add_to_credit: res.data.data.site_is_return_product_price_add_to_credit,
-                    site_whatsapp_status: res.data.data.site_whatsapp_status,
-                    site_facebook_pixel_id: res.data.data.site_facebook_pixel_id,
-                    site_facebook_capi_token: res.data.data.site_facebook_capi_token,
-                    site_facebook_capi_status: res.data.data.site_facebook_capi_status !== null ? Number(res.data.data.site_facebook_capi_status) : null,
-                    site_meta_ad_account_id: res.data.data.site_meta_ad_account_id,
-                    site_meta_page_id: res.data.data.site_meta_page_id,
-                    site_meta_catalog_id: res.data.data.site_meta_catalog_id,
-                    site_meta_marketing_token: res.data.data.site_meta_marketing_token,
-                    site_guest_checkout: res.data.data.site_guest_checkout,
+                    site_date_format: d.site_date_format,
+                    site_time_format: d.site_time_format,
+                    site_default_timezone: d.site_default_timezone,
+                    site_default_currency: d.site_default_currency ? Number(d.site_default_currency) : null,
+                    site_default_ai_agent: d.site_default_ai_agent === 0 || !d.site_default_ai_agent ? null : Number(d.site_default_ai_agent),
+                    site_default_currency_symbol: d.site_default_currency_symbol,
+                    site_default_language: d.site_default_language ? Number(d.site_default_language) : null,
+                    site_language_switch: d.site_language_switch,
+                    site_app_debug: d.site_app_debug,
+                    site_currency_position: d.site_currency_position,
+                    site_email_verification: d.site_email_verification,
+                    site_phone_verification: d.site_phone_verification,
+                    site_digit_after_decimal_point: d.site_digit_after_decimal_point,
+                    site_cash_on_delivery: d.site_cash_on_delivery,
+                    site_android_app_link: d.site_android_app_link,
+                    site_ios_app_link: d.site_ios_app_link,
+                    site_copyright: d.site_copyright,
+                    site_online_payment_gateway: d.site_online_payment_gateway,
+                    site_default_sms_gateway: d.site_default_sms_gateway === 0 || !d.site_default_sms_gateway ? null : Number(d.site_default_sms_gateway),
+                    site_is_return_product_price_add_to_credit: d.site_is_return_product_price_add_to_credit,
+                    site_whatsapp_status: d.site_whatsapp_status,
+                    site_facebook_pixel_id: d.site_facebook_pixel_id,
+                    site_facebook_capi_token: '',
+                    site_facebook_capi_status: d.site_facebook_capi_status !== null ? Number(d.site_facebook_capi_status) : null,
+                    site_meta_ad_account_id: d.site_meta_ad_account_id,
+                    site_meta_page_id: d.site_meta_page_id,
+                    site_meta_catalog_id: d.site_meta_catalog_id,
+                    site_meta_marketing_token: '',
+                    site_guest_checkout: d.site_guest_checkout,
                 }
                 this.loading.isActive = false;
             }).catch((err) => {

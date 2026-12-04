@@ -129,7 +129,7 @@
                                 <span>New campaign</span>
                             </button>
                         </template>
-                        <template v-else-if="activeTab === 'performance'">
+                        <template v-else-if="activeTab === 'overview' || activeTab === 'performance'">
                             <button type="button" class="ch-btn ch-btn--meta" @click="syncMetaSpend">
                                 <i class="fa-brands fa-meta"></i>
                                 <span>Sync Meta spend</span>
@@ -913,6 +913,104 @@
                 </div>
             </section>
 
+            <!-- OVERVIEW -->
+            <section v-show="!workspaceOpen && activeTab === 'overview'" class="ch-panel">
+                <div class="ch-panel__head">
+                    <div>
+                        <h2 class="ch-panel__title">Marketing overview</h2>
+                        <p class="ch-panel__hint">
+                            Real spend + store UTM revenue for {{ from }} → {{ to }}.
+                            Store revenue is not Meta Ads Manager attributed revenue.
+                            <template v-if="lastLiveSyncLabel"> · {{ lastLiveSyncLabel }}</template>
+                        </p>
+                    </div>
+                    <div class="ch-panel__head-actions">
+                        <button type="button" class="ch-btn ch-btn--meta ch-btn--sm" @click="syncMetaSpend">
+                            <i class="fa-brands fa-meta"></i>
+                            <span>Sync Meta spend</span>
+                        </button>
+                        <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="switchTab('campaigns')">
+                            Open campaigns
+                        </button>
+                    </div>
+                </div>
+
+                <div v-if="!(performance.campaigns || []).length" class="ch-empty ch-empty--compact">
+                    <p>No performance data yet. Sync Meta spend and run ads with Hub UTM links.</p>
+                </div>
+                <template v-else>
+                    <div class="ch-kpi-grid ch-kpi-grid--dense">
+                        <div v-for="kpi in performanceKpis" :key="'ov-' + kpi.label" class="ch-kpi">
+                            <span class="ch-kpi__label">{{ kpi.label }}</span>
+                            <strong class="ch-kpi__value">{{ kpi.value }}</strong>
+                            <span v-if="kpi.hint" class="ch-kpi__hint" :title="kpi.hint">{{ kpi.hint }}</span>
+                        </div>
+                    </div>
+
+                    <div class="ch-overview-meta">
+                        <div class="ch-overview-stat">
+                            <span>Campaigns</span>
+                            <strong>{{ campaigns.length }}</strong>
+                        </div>
+                        <div class="ch-overview-stat">
+                            <span>On Meta</span>
+                            <strong>{{ campaigns.filter((c) => c.external_campaign_id).length }}</strong>
+                        </div>
+                        <div class="ch-overview-stat">
+                            <span>Meta status</span>
+                            <strong>{{ metaStatus.checked ? (metaStatus.ok ? 'Connected' : 'Issue') : 'Not checked' }}</strong>
+                        </div>
+                        <div class="ch-overview-stat">
+                            <span>Ad account</span>
+                            <strong class="truncate">{{ metaStatus.adAccountId || '—' }}</strong>
+                        </div>
+                    </div>
+
+                    <div class="ch-block" style="margin-top:1rem">
+                        <div class="ch-panel__head" style="margin-bottom:0.5rem">
+                            <h3 class="ch-panel__title" style="font-size:1rem">Top campaigns by spend</h3>
+                            <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="switchTab('performance')">
+                                Full analytics
+                            </button>
+                        </div>
+                        <div class="ch-table-wrap">
+                            <table class="ch-table ch-table--compact">
+                                <thead>
+                                    <tr>
+                                        <th>Campaign</th>
+                                        <th class="text-right">Spend</th>
+                                        <th class="text-right hidden sm:table-cell">Orders</th>
+                                        <th class="text-right">Store rev.</th>
+                                        <th class="text-right">ROAS</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr
+                                        v-for="row in (performance.campaigns || []).slice().sort((a, b) => (b.spend || 0) - (a.spend || 0)).slice(0, 8)"
+                                        :key="'ovc-' + row.id"
+                                    >
+                                        <td>
+                                            <button type="button" class="ch-linkish" @click="openBrowseAdsetsFromOverview(row)">
+                                                {{ row.name }}
+                                            </button>
+                                        </td>
+                                        <td class="text-right tabular-nums">{{ formatMoney(row.spend) }}</td>
+                                        <td class="text-right tabular-nums hidden sm:table-cell">{{ row.orders }}</td>
+                                        <td class="text-right tabular-nums">{{ formatMoney(row.revenue) }}</td>
+                                        <td class="text-right font-bold" :class="row.roas >= 1 ? 'text-emerald-700' : ''">
+                                            {{ row.roas != null ? row.roas + 'x' : '—' }}
+                                        </td>
+                                    </tr>
+                                    <tr v-if="!(performance.campaigns || []).length">
+                                        <td colspan="5" class="ch-empty-cell">No campaign metrics in this range.</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </template>
+            </section>
+
             <!-- CAMPAIGNS · Ads Manager drill-down: Campaigns → Ad sets → Ads -->
             <section v-show="!workspaceOpen && activeTab === 'campaigns'" class="ch-panel">
                 <div class="ch-panel__head">
@@ -947,7 +1045,7 @@
                                 · open one to see its ads
                             </template>
                             <template v-else>
-                                {{ campaigns.length }} campaign{{ campaigns.length === 1 ? '' : 's' }}
+                                {{ filteredCampaigns.length }} of {{ campaigns.length }} campaign{{ campaigns.length === 1 ? '' : 's' }}
                                 · open a campaign to see ad sets
                             </template>
                             <template v-if="lastLiveSyncLabel"> · {{ lastLiveSyncLabel }}</template>
@@ -985,123 +1083,213 @@
                     </div>
                 </div>
 
-                <!-- Level 1: Campaigns -->
-                <div v-if="browseLevel === 'campaigns' && campaigns.length" class="ch-campaign-grid">
-                    <article
-                        v-for="c in campaigns"
-                        :key="'cg-' + c.id + '-' + pushedAdsetCount(c) + '-' + activeAdsetCount(c) + '-' + draftAdsetCount(c) + '-' + liveSyncTick"
-                        class="ch-campaign-card ch-campaign-card--browse"
-                        :class="{ 'is-linked': !!c.external_campaign_id }"
-                    >
+                <!-- Level 1: Campaigns (compact table) -->
+                <div v-if="browseLevel === 'campaigns' && campaigns.length" class="ch-campaign-workspace">
+                    <div class="ch-list-toolbar">
+                        <input
+                            v-model="campaignSearch"
+                            type="search"
+                            class="ch-list-toolbar__search"
+                            placeholder="Search name, UTM, Meta ID…"
+                            @input="campaignPage = 1"
+                        />
+                        <select v-model="campaignStatusFilter" class="ch-list-toolbar__select" @change="campaignPage = 1">
+                            <option value="all">All statuses</option>
+                            <option value="draft">Draft</option>
+                            <option value="active">Active</option>
+                            <option value="paused">Paused</option>
+                            <option value="completed">Completed</option>
+                        </select>
+                        <select v-model="campaignChannelFilter" class="ch-list-toolbar__select" @change="campaignPage = 1">
+                            <option value="all">All channels</option>
+                            <option value="meta">Meta</option>
+                            <option value="google">Google</option>
+                            <option value="tiktok">TikTok</option>
+                            <option value="other">Other</option>
+                        </select>
+                        <select v-model="campaignSort" class="ch-list-toolbar__select">
+                            <option value="updated_desc">Recently updated</option>
+                            <option value="name_asc">Name A–Z</option>
+                            <option value="spend_desc">Spend high→low</option>
+                            <option value="roas_desc">ROAS high→low</option>
+                            <option value="status">Status</option>
+                        </select>
+                        <div class="ch-list-toolbar__cols">
+                            <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="campaignColsOpen = !campaignColsOpen">
+                                Columns
+                            </button>
+                            <div v-if="campaignColsOpen" class="ch-cols-pop" @click.stop>
+                                <label v-for="(on, key) in campaignCols" :key="key" class="ch-cols-pop__item">
+                                    <input v-model="campaignCols[key]" type="checkbox" />
+                                    {{ key }}
+                                </label>
+                            </div>
+                        </div>
+                        <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="resetCampaignFilters">Reset</button>
+                    </div>
+
+                    <div v-if="selectedCampaignIds.length" class="ch-bulk-bar">
+                        <span>{{ selectedCampaignIds.length }} selected</span>
+                        <button type="button" class="ch-btn ch-btn--primary ch-btn--sm" @click="bulkSetCampaignStatus('ACTIVE')">Enable</button>
+                        <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="bulkSetCampaignStatus('PAUSED')">Pause</button>
+                        <button type="button" class="ch-btn ch-btn--ghost ch-btn--sm" @click="selectedCampaignIds = []">Clear</button>
+                    </div>
+
+                    <div class="ch-table-wrap">
+                        <table class="ch-table ch-table--compact ch-campaign-table">
+                            <thead>
+                                <tr>
+                                    <th class="ch-th-check">
+                                        <input
+                                            type="checkbox"
+                                            :checked="allVisibleCampaignsSelected"
+                                            @change="toggleSelectAllCampaigns"
+                                            aria-label="Select all visible"
+                                        />
+                                    </th>
+                                    <th>Campaign</th>
+                                    <th>Delivery</th>
+                                    <th v-if="campaignCols.objective" class="hidden md:table-cell">Objective</th>
+                                    <th v-if="campaignCols.spend" class="text-right">Spend</th>
+                                    <th v-if="campaignCols.impressions" class="text-right hidden lg:table-cell">Impr.</th>
+                                    <th v-if="campaignCols.clicks" class="text-right hidden lg:table-cell">Clicks</th>
+                                    <th v-if="campaignCols.ctr" class="text-right hidden xl:table-cell">CTR</th>
+                                    <th v-if="campaignCols.cpc" class="text-right hidden xl:table-cell">CPC</th>
+                                    <th v-if="campaignCols.orders" class="text-right hidden md:table-cell">Orders</th>
+                                    <th v-if="campaignCols.revenue" class="text-right hidden lg:table-cell">Store rev.</th>
+                                    <th v-if="campaignCols.roas" class="text-right">ROAS</th>
+                                    <th v-if="campaignCols.adsets" class="text-right hidden sm:table-cell">Sets</th>
+                                    <th v-if="campaignCols.ads" class="text-right hidden sm:table-cell">Ads</th>
+                                    <th class="text-right hidden xl:table-cell">Updated</th>
+                                    <th class="ch-th-actions"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr
+                                    v-for="c in pagedCampaigns"
+                                    :key="'cg-' + c.id + '-' + liveSyncTick"
+                                    class="ch-campaign-tr"
+                                    :class="{ 'is-linked': !!c.external_campaign_id }"
+                                >
+                                    <td class="ch-td-check" @click.stop>
+                                        <input
+                                            type="checkbox"
+                                            :checked="selectedCampaignIds.includes(c.id)"
+                                            @change="toggleSelectCampaign(c.id)"
+                                            :aria-label="'Select ' + c.name"
+                                        />
+                                    </td>
+                                    <td>
+                                        <button type="button" class="ch-campaign-namebtn" @click="openBrowseAdsets(c)">
+                                            <span class="ch-campaign-namebtn__name">{{ c.name }}</span>
+                                            <span class="ch-campaign-namebtn__meta">
+                                                <span class="ch-channel" :class="'ch-channel--' + c.channel">{{ channelLabel(c.channel) }}</span>
+                                                <template v-if="c.external_campaign_id"> · {{ c.external_campaign_id }}</template>
+                                                <template v-else> · Not on Meta</template>
+                                            </span>
+                                        </button>
+                                    </td>
+                                    <td>
+                                        <span class="ch-status" :class="statusClass(c.status)">{{ campaignStatusLabel(c) }}</span>
+                                    </td>
+                                    <td v-if="campaignCols.objective" class="hidden md:table-cell text-xs text-slate-600">
+                                        {{ c.objective || '—' }}
+                                    </td>
+                                    <td v-if="campaignCols.spend" class="text-right tabular-nums">
+                                        {{ formatMoney(campaignPerf(c).spend ?? c.total_spend) }}
+                                    </td>
+                                    <td v-if="campaignCols.impressions" class="text-right tabular-nums hidden lg:table-cell">
+                                        {{ formatCount(campaignPerf(c).impressions) }}
+                                    </td>
+                                    <td v-if="campaignCols.clicks" class="text-right tabular-nums hidden lg:table-cell">
+                                        {{ formatCount(campaignPerf(c).clicks) }}
+                                    </td>
+                                    <td v-if="campaignCols.ctr" class="text-right tabular-nums hidden xl:table-cell">
+                                        {{ campaignPerf(c).ctr != null ? campaignPerf(c).ctr + '%' : '—' }}
+                                    </td>
+                                    <td v-if="campaignCols.cpc" class="text-right tabular-nums hidden xl:table-cell">
+                                        {{ campaignPerf(c).cpc != null ? formatMoney(campaignPerf(c).cpc) : '—' }}
+                                    </td>
+                                    <td v-if="campaignCols.orders" class="text-right tabular-nums hidden md:table-cell">
+                                        {{ campaignPerf(c).orders ?? '—' }}
+                                    </td>
+                                    <td v-if="campaignCols.revenue" class="text-right tabular-nums hidden lg:table-cell">
+                                        {{ campaignPerf(c).revenue != null ? formatMoney(campaignPerf(c).revenue) : '—' }}
+                                    </td>
+                                    <td v-if="campaignCols.roas" class="text-right font-semibold tabular-nums" :class="(campaignPerf(c).roas || 0) >= 1 ? 'text-emerald-700' : ''">
+                                        {{ campaignPerf(c).roas != null ? campaignPerf(c).roas + 'x' : '—' }}
+                                    </td>
+                                    <td v-if="campaignCols.adsets" class="text-right tabular-nums hidden sm:table-cell">
+                                        {{ (c.adsets || []).length }}
+                                        <span class="ch-muted-n">/{{ pushedAdsetCount(c) }}</span>
+                                    </td>
+                                    <td v-if="campaignCols.ads" class="text-right tabular-nums hidden sm:table-cell">
+                                        {{ adsOnMetaCount(c) }}
+                                        <span class="ch-muted-n">·{{ adsRunningCount(c) }}</span>
+                                    </td>
+                                    <td class="text-right text-xs text-slate-500 hidden xl:table-cell">
+                                        {{ formatShortDate(c.updated_at || c.created_at) }}
+                                    </td>
+                                    <td class="ch-td-actions" @click.stop>
+                                        <div class="ch-row-actions">
+                                            <button type="button" class="ch-btn ch-btn--primary ch-btn--sm" @click="openBrowseAdsets(c)">Open</button>
+                                            <details class="ch-more">
+                                                <summary class="ch-btn ch-btn--ghost ch-btn--sm" title="More actions">⋯</summary>
+                                                <div class="ch-more__menu">
+                                                    <button type="button" @click="openEdit(c)">Edit</button>
+                                                    <button
+                                                        v-if="isMetaChannel(c.channel) && !c.external_campaign_id"
+                                                        type="button"
+                                                        @click="pushToMeta(c)"
+                                                    >Push Meta</button>
+                                                    <button
+                                                        v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                                        type="button"
+                                                        @click="attachMetaAds(c)"
+                                                    >Plan / Push Ads</button>
+                                                    <button
+                                                        v-if="isMetaChannel(c.channel) && c.external_campaign_id && String(c.status).toLowerCase() !== 'active'"
+                                                        type="button"
+                                                        @click="setCampaignStatus(c, 'ACTIVE')"
+                                                    >Enable</button>
+                                                    <button
+                                                        v-if="isMetaChannel(c.channel) && c.external_campaign_id && String(c.status).toLowerCase() === 'active'"
+                                                        type="button"
+                                                        @click="setCampaignStatus(c, 'PAUSED')"
+                                                    >Pause</button>
+                                                    <button
+                                                        v-if="isMetaChannel(c.channel) && c.external_campaign_id"
+                                                        type="button"
+                                                        @click="openInAdsManager(c)"
+                                                    >Ads Manager</button>
+                                                    <button type="button" class="is-danger" @click="destroy(c)">Delete</button>
+                                                </div>
+                                            </details>
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr v-if="!pagedCampaigns.length">
+                                    <td :colspan="16" class="ch-empty-cell">No campaigns match these filters.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div v-if="filteredCampaigns.length > campaignPageSize" class="ch-pager">
                         <button
                             type="button"
-                            class="ch-campaign-card__hit"
-                            @click="openBrowseAdsets(c)"
-                        >
-                            <div class="ch-campaign-card__top">
-                                <div class="min-w-0">
-                                    <div class="ch-campaign-card__badges">
-                                        <span class="ch-channel" :class="'ch-channel--' + c.channel">{{ channelLabel(c.channel) }}</span>
-                                        <span class="ch-status" :class="statusClass(c.status)">{{ campaignStatusLabel(c) }}</span>
-                                    </div>
-                                    <h3 class="ch-campaign-card__name">{{ c.name }}</h3>
-                                    <p v-if="c.external_campaign_id" class="ch-campaign-card__meta truncate">
-                                        Meta · {{ c.external_campaign_id }}
-                                    </p>
-                                    <p v-else class="ch-campaign-card__meta">Not pushed to Meta yet</p>
-                                </div>
-                                <div class="ch-campaign-card__spend">
-                                    <span>Spend</span>
-                                    <strong>{{ formatMoney(c.total_spend) }}</strong>
-                                </div>
-                            </div>
-                            <div class="ch-campaign-card__stats">
-                                <div class="ch-campaign-stat">
-                                    <span>Ad sets</span>
-                                    <strong>{{ (c.adsets || []).length }}</strong>
-                                </div>
-                                <div class="ch-campaign-stat">
-                                    <span>On Meta</span>
-                                    <strong>{{ pushedAdsetCount(c) }}</strong>
-                                </div>
-                                <div class="ch-campaign-stat">
-                                    <span>Ads</span>
-                                    <strong>{{ adsOnMetaCount(c) }}</strong>
-                                </div>
-                                <div class="ch-campaign-stat">
-                                    <span>Live</span>
-                                    <strong>{{ adsRunningCount(c) }}</strong>
-                                </div>
-                            </div>
-                            <p class="ch-campaign-card__open-hint">
-                                Open ad sets
-                                <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
-                            </p>
-                        </button>
-
-                        <div
-                            v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                            class="ch-campaign-card__status-ops"
-                            :class="String(c.status).toLowerCase() === 'active' ? 'is-running' : 'is-paused'"
-                        >
-                            <button
-                                v-if="String(c.status).toLowerCase() !== 'active'"
-                                type="button"
-                                class="ch-btn ch-btn--primary ch-btn--sm"
-                                @click.stop="setCampaignStatus(c, 'ACTIVE')"
-                            >
-                                Enable all
-                            </button>
-                            <button
-                                v-else
-                                type="button"
-                                class="ch-btn ch-btn--soft ch-btn--sm"
-                                @click.stop="setCampaignStatus(c, 'PAUSED')"
-                            >
-                                Pause all
-                            </button>
-                        </div>
-
-                        <div class="ch-campaign-card__foot">
-                            <div class="ch-campaign-card__primary">
-                                <button
-                                    type="button"
-                                    class="ch-btn ch-btn--primary ch-btn--sm"
-                                    @click="openBrowseAdsets(c)"
-                                >
-                                    Ad sets
-                                </button>
-                                <button
-                                    v-if="isMetaChannel(c.channel) && !c.external_campaign_id"
-                                    type="button"
-                                    class="ch-btn ch-btn--soft ch-btn--sm"
-                                    @click="pushToMeta(c)"
-                                >
-                                    Push Meta
-                                </button>
-                                <button
-                                    v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                                    type="button"
-                                    class="ch-btn ch-btn--meta ch-btn--sm"
-                                    @click="attachMetaAds(c)"
-                                >
-                                    Plan / Push Ads
-                                </button>
-                                <button type="button" class="ch-btn ch-btn--soft ch-btn--sm" @click="openEdit(c)">Edit</button>
-                            </div>
-                            <div class="ch-campaign-card__more">
-                                <button
-                                    v-if="isMetaChannel(c.channel) && c.external_campaign_id"
-                                    type="button"
-                                    class="ch-btn ch-btn--ghost ch-btn--sm"
-                                    @click="openInAdsManager(c)"
-                                >
-                                    Ads Manager
-                                </button>
-                                <button type="button" class="ch-btn ch-btn--danger ch-btn--sm" @click="destroy(c)">Delete</button>
-                            </div>
-                        </div>
-                    </article>
+                            class="ch-btn ch-btn--soft ch-btn--sm"
+                            :disabled="campaignPage <= 1"
+                            @click="campaignPage = Math.max(1, campaignPage - 1)"
+                        >Prev</button>
+                        <span>Page {{ Math.min(campaignPage, campaignPageCount) }} / {{ campaignPageCount }}</span>
+                        <button
+                            type="button"
+                            class="ch-btn ch-btn--soft ch-btn--sm"
+                            :disabled="campaignPage >= campaignPageCount"
+                            @click="campaignPage = Math.min(campaignPageCount, campaignPage + 1)"
+                        >Next</button>
+                    </div>
                 </div>
 
                 <!-- Level 2: Ad sets -->
@@ -1338,8 +1526,12 @@
                     <div v-for="kpi in performanceKpis" :key="kpi.label" class="ch-kpi">
                         <span class="ch-kpi__label">{{ kpi.label }}</span>
                         <strong class="ch-kpi__value">{{ kpi.value }}</strong>
+                        <span v-if="kpi.hint" class="ch-kpi__hint">{{ kpi.hint }}</span>
                     </div>
                 </div>
+                <p v-if="performance.labels" class="ch-panel__hint mb-3">
+                    Spend = Meta Insights when synced (manual only if no sync day). Revenue = store UTM attribution, not Meta Ads Manager ROAS.
+                </p>
 
                 <div class="ch-split">
                     <div class="ch-block">
@@ -1350,17 +1542,30 @@
                                     <tr>
                                         <th>Campaign</th>
                                         <th class="text-right">Spend</th>
+                                        <th class="text-right hidden sm:table-cell">Impr.</th>
+                                        <th class="text-right hidden md:table-cell">Clicks</th>
+                                        <th class="text-right hidden lg:table-cell">CTR</th>
+                                        <th class="text-right hidden lg:table-cell">CPC</th>
+                                        <th class="text-right hidden xl:table-cell">CPM</th>
                                         <th class="text-right hidden sm:table-cell">Sessions</th>
                                         <th class="text-right">Orders</th>
-                                        <th class="text-right hidden md:table-cell">Revenue</th>
+                                        <th class="text-right hidden md:table-cell">Store rev.</th>
                                         <th class="text-right">ROAS</th>
                                         <th class="text-right hidden lg:table-cell">CPA</th>
                                     </tr>
                                 </thead>
                                 <tbody v-if="performance.campaigns?.length">
                                     <tr v-for="row in performance.campaigns" :key="row.id">
-                                        <td class="font-semibold">{{ row.name }}</td>
+                                        <td class="font-semibold">
+                                            {{ row.name }}
+                                            <span v-if="row.metric_source && row.metric_source !== 'none'" class="ch-metric-src">{{ row.metric_source }}</span>
+                                        </td>
                                         <td class="text-right tabular-nums">{{ formatMoney(row.spend) }}</td>
+                                        <td class="text-right tabular-nums hidden sm:table-cell">{{ formatCount(row.impressions) }}</td>
+                                        <td class="text-right tabular-nums hidden md:table-cell">{{ formatCount(row.clicks) }}</td>
+                                        <td class="text-right tabular-nums hidden lg:table-cell">{{ row.ctr != null ? row.ctr + '%' : '—' }}</td>
+                                        <td class="text-right tabular-nums hidden lg:table-cell">{{ row.cpc != null ? formatMoney(row.cpc) : '—' }}</td>
+                                        <td class="text-right tabular-nums hidden xl:table-cell">{{ row.cpm != null ? formatMoney(row.cpm) : '—' }}</td>
                                         <td class="text-right tabular-nums hidden sm:table-cell">{{ row.sessions }}</td>
                                         <td class="text-right tabular-nums">{{ row.orders }}</td>
                                         <td class="text-right tabular-nums hidden md:table-cell">{{ formatMoney(row.revenue) }}</td>
@@ -1374,7 +1579,7 @@
                                 </tbody>
                                 <tbody v-else>
                                     <tr>
-                                        <td colspan="7" class="ch-empty-cell">
+                                        <td colspan="12" class="ch-empty-cell">
                                             Sync Meta spend or add manual spend, and run ads with campaign UTM links to see ROAS.
                                         </td>
                                     </tr>
@@ -2400,6 +2605,7 @@ export default {
             loading: { isActive: false },
             activeTab: 'campaigns',
             tabs: [
+                { id: 'overview', label: 'Overview', icon: 'fa-solid fa-gauge-high' },
                 { id: 'campaigns', label: 'Campaigns', icon: 'lab lab-line-promotion' },
                 { id: 'performance', label: 'Performance', icon: 'fa-solid fa-chart-line' },
                 { id: 'funnel', label: 'Funnel', icon: 'fa-solid fa-filter' },
@@ -2407,6 +2613,27 @@ export default {
                 { id: 'audiences', label: 'Audiences', icon: 'fa-solid fa-users' },
                 { id: 'catalog', label: 'Catalog', icon: 'lab lab-line-box' },
             ],
+            campaignSearch: '',
+            campaignStatusFilter: 'all',
+            campaignChannelFilter: 'all',
+            campaignSort: 'updated_desc',
+            campaignPage: 1,
+            campaignPageSize: 25,
+            selectedCampaignIds: [],
+            campaignCols: {
+                objective: true,
+                spend: true,
+                impressions: true,
+                clicks: true,
+                ctr: true,
+                cpc: false,
+                orders: true,
+                revenue: true,
+                roas: true,
+                adsets: true,
+                ads: true,
+            },
+            campaignColsOpen: false,
             from: from.toISOString().slice(0, 10),
             to: to.toISOString().slice(0, 10),
             campaigns: [],
@@ -2712,12 +2939,74 @@ export default {
         },
         performanceKpis() {
             const t = this.performance.totals || {};
+            const labels = this.performance.labels || {};
             return [
-                { label: 'Spend', value: this.formatMoney(t.spend) },
-                { label: 'Revenue', value: this.formatMoney(t.revenue) },
-                { label: 'Orders', value: t.orders ?? 0 },
+                { label: 'Ad spend', value: this.formatMoney(t.spend), hint: labels.spend || null },
+                { label: 'Store revenue', value: this.formatMoney(t.revenue), hint: labels.revenue || null },
+                { label: 'Purchases', value: t.orders ?? 0, hint: labels.orders || null },
                 { label: 'ROAS', value: t.roas != null ? `${t.roas}x` : '—' },
+                { label: 'CPA', value: t.cpa != null ? this.formatMoney(t.cpa) : '—' },
+                { label: 'CPC', value: t.cpc != null ? this.formatMoney(t.cpc) : '—' },
+                { label: 'CPM', value: t.cpm != null ? this.formatMoney(t.cpm) : '—' },
+                { label: 'CTR', value: t.ctr != null ? `${t.ctr}%` : '—' },
+                { label: 'Impressions', value: this.formatCount(t.impressions) },
+                { label: 'Link clicks', value: this.formatCount(t.clicks) },
             ];
+        },
+        performanceById() {
+            const map = {};
+            for (const row of this.performance.campaigns || []) {
+                map[row.id] = row;
+            }
+            return map;
+        },
+        filteredCampaigns() {
+            const q = (this.campaignSearch || '').trim().toLowerCase();
+            let rows = [...(this.campaigns || [])];
+            if (this.campaignStatusFilter !== 'all') {
+                rows = rows.filter((c) => String(c.status || '').toLowerCase() === this.campaignStatusFilter);
+            }
+            if (this.campaignChannelFilter !== 'all') {
+                rows = rows.filter((c) => String(c.channel || '') === this.campaignChannelFilter);
+            }
+            if (q) {
+                rows = rows.filter((c) => {
+                    const hay = [
+                        c.name,
+                        c.utm_campaign,
+                        c.external_campaign_id,
+                        c.objective,
+                    ].map((v) => String(v || '').toLowerCase()).join(' ');
+                    return hay.includes(q);
+                });
+            }
+            const sort = this.campaignSort;
+            const perf = this.performanceById;
+            rows.sort((a, b) => {
+                const pa = perf[a.id] || {};
+                const pb = perf[b.id] || {};
+                if (sort === 'name_asc') return String(a.name || '').localeCompare(String(b.name || ''));
+                if (sort === 'spend_desc') return (Number(pb.spend) || Number(b.total_spend) || 0) - (Number(pa.spend) || Number(a.total_spend) || 0);
+                if (sort === 'roas_desc') return (Number(pb.roas) || -1) - (Number(pa.roas) || -1);
+                if (sort === 'status') return String(a.status || '').localeCompare(String(b.status || ''));
+                // updated_desc default
+                const ta = new Date(a.updated_at || a.created_at || 0).getTime();
+                const tb = new Date(b.updated_at || b.created_at || 0).getTime();
+                return tb - ta || (b.id - a.id);
+            });
+            return rows;
+        },
+        campaignPageCount() {
+            return Math.max(1, Math.ceil(this.filteredCampaigns.length / this.campaignPageSize));
+        },
+        pagedCampaigns() {
+            const page = Math.min(this.campaignPage, this.campaignPageCount);
+            const start = (page - 1) * this.campaignPageSize;
+            return this.filteredCampaigns.slice(start, start + this.campaignPageSize);
+        },
+        allVisibleCampaignsSelected() {
+            const ids = this.pagedCampaigns.map((c) => c.id);
+            return ids.length > 0 && ids.every((id) => this.selectedCampaignIds.includes(id));
         },
         catalogTotals() {
             return this.catalogSync.totals || {};
@@ -2753,6 +3042,11 @@ export default {
             if (this.activeTab === 'campaigns') {
                 this.loadCampaigns();
                 this.syncMetaLive(true);
+                if (!(this.performance.campaigns || []).length) this.loadPerformance(true);
+            }
+            if (this.activeTab === 'overview') {
+                this.loadPerformance();
+                if (!(this.campaigns || []).length) this.loadCampaigns(true);
             }
             if (this.activeTab === 'performance') this.loadPerformance();
             if (this.activeTab === 'funnel') this.loadFunnel();
@@ -2902,9 +3196,20 @@ export default {
             const n = Number(v || 0);
             return n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
         },
+        formatCount(v) {
+            const n = Number(v || 0);
+            if (!Number.isFinite(n)) return '0';
+            return Math.round(n).toLocaleString();
+        },
         formatPct(v) {
             const n = Number(v || 0);
             return n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+        },
+        formatShortDate(v) {
+            if (!v) return '—';
+            const d = new Date(v);
+            if (Number.isNaN(d.getTime())) return '—';
+            return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
         },
         adsetTitle(a) {
             if ((a.products || []).length === 1) return a.products[0].name || a.product_name || a.name;
@@ -3207,8 +3512,8 @@ export default {
                 if (!silent) this.loading.isActive = false;
             }
         },
-        async loadPerformance() {
-            this.loading.isActive = true;
+        async loadPerformance(silent = false) {
+            if (!silent) this.loading.isActive = true;
             try {
                 const [perf, attr] = await Promise.all([
                     axios.get('admin/campaigns/performance', { params: { from: this.from, to: this.to } }),
@@ -3217,10 +3522,57 @@ export default {
                 this.performance = perf.data?.data || {};
                 this.attribution = attr.data?.data || {};
             } catch (e) {
-                alertService.error(e.response?.data?.message || e.message);
+                if (!silent) alertService.error(e.response?.data?.message || e.message);
             } finally {
-                this.loading.isActive = false;
+                if (!silent) this.loading.isActive = false;
             }
+        },
+        campaignPerf(c) {
+            return this.performanceById[c.id] || {};
+        },
+        toggleSelectAllCampaigns() {
+            const ids = this.pagedCampaigns.map((c) => c.id);
+            if (this.allVisibleCampaignsSelected) {
+                this.selectedCampaignIds = this.selectedCampaignIds.filter((id) => !ids.includes(id));
+            } else {
+                const set = new Set([...this.selectedCampaignIds, ...ids]);
+                this.selectedCampaignIds = [...set];
+            }
+        },
+        toggleSelectCampaign(id) {
+            if (this.selectedCampaignIds.includes(id)) {
+                this.selectedCampaignIds = this.selectedCampaignIds.filter((x) => x !== id);
+            } else {
+                this.selectedCampaignIds = [...this.selectedCampaignIds, id];
+            }
+        },
+        async bulkSetCampaignStatus(status) {
+            const selected = (this.campaigns || []).filter(
+                (c) => this.selectedCampaignIds.includes(c.id) && c.external_campaign_id && this.isMetaChannel(c.channel)
+            );
+            if (!selected.length) {
+                alertService.error('Select Meta-linked campaigns to enable or pause.');
+                return;
+            }
+            const ok = await this.showNotice({
+                type: 'confirm',
+                title: status === 'ACTIVE' ? 'Enable campaigns?' : 'Pause campaigns?',
+                message: `${selected.length} campaign(s) will be set to ${status} on Meta.`,
+                confirmLabel: status === 'ACTIVE' ? 'Enable' : 'Pause',
+                cancelLabel: 'Cancel',
+            });
+            if (!ok) return;
+            for (const c of selected) {
+                await this.setCampaignStatus(c, status);
+            }
+            this.selectedCampaignIds = [];
+        },
+        resetCampaignFilters() {
+            this.campaignSearch = '';
+            this.campaignStatusFilter = 'all';
+            this.campaignChannelFilter = 'all';
+            this.campaignSort = 'updated_desc';
+            this.campaignPage = 1;
         },
         async syncMetaSpend() {
             this.loading.isActive = true;
@@ -4027,6 +4379,12 @@ export default {
             this.browseCampaignId = c.id;
             this.browseAdsetId = null;
             this.browseLevel = 'adsets';
+        },
+        openBrowseAdsetsFromOverview(row) {
+            const c = (this.campaigns || []).find((x) => Number(x.id) === Number(row?.id));
+            this.activeTab = 'campaigns';
+            if (c) this.openBrowseAdsets(c);
+            else this.browseReset();
         },
         openBrowseAds(c, a) {
             if (!c || !a) return;
@@ -7109,6 +7467,249 @@ export default {
     font-weight: 800;
     letter-spacing: -0.03em;
     font-variant-numeric: tabular-nums;
+}
+
+.ch-kpi__hint {
+    display: block;
+    margin-top: 0.35rem;
+    font-size: 10px;
+    line-height: 1.35;
+    color: var(--ch-muted);
+    max-height: 2.6em;
+    overflow: hidden;
+}
+
+.ch-kpi-grid--dense {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 768px) {
+    .ch-kpi-grid--dense { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+.ch-metric-src {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.35rem;
+    border-radius: 4px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    background: #f1f5f9;
+    color: #64748b;
+    vertical-align: middle;
+}
+
+.ch-overview-meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+    margin-top: 0.75rem;
+}
+
+@media (min-width: 768px) {
+    .ch-overview-meta { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.ch-overview-stat {
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 10px;
+    background: #fff;
+}
+
+.ch-overview-stat span {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ch-muted);
+}
+
+.ch-overview-stat strong {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+.ch-linkish {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    font-weight: 650;
+    text-align: left;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.ch-campaign-workspace { display: flex; flex-direction: column; gap: 0.65rem; }
+
+.ch-list-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.ch-list-toolbar__search {
+    flex: 1 1 12rem;
+    min-width: 10rem;
+    height: 2.15rem;
+    padding: 0 0.7rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 8px;
+    background: #fff;
+    font-size: 0.875rem;
+}
+
+.ch-list-toolbar__select {
+    height: 2.15rem;
+    padding: 0 0.55rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 8px;
+    background: #fff;
+    font-size: 0.8rem;
+}
+
+.ch-list-toolbar__cols { position: relative; }
+
+.ch-cols-pop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 30;
+    min-width: 10rem;
+    padding: 0.5rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+    display: grid;
+    gap: 0.35rem;
+}
+
+.ch-cols-pop__item {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    text-transform: capitalize;
+    cursor: pointer;
+}
+
+.ch-bulk-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: 10px;
+    border: 1px solid #bfdbfe;
+    background: #eff6ff;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.ch-table--compact th,
+.ch-table--compact td {
+    padding: 0.45rem 0.55rem;
+    font-size: 0.8125rem;
+}
+
+.ch-th-check,
+.ch-td-check { width: 2rem; }
+
+.ch-campaign-namebtn {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    background: none;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    max-width: 16rem;
+}
+
+.ch-campaign-namebtn__name {
+    font-weight: 700;
+    color: inherit;
+    line-height: 1.25;
+}
+
+.ch-campaign-namebtn__meta {
+    font-size: 0.7rem;
+    color: var(--ch-muted);
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+}
+
+.ch-muted-n {
+    color: var(--ch-muted);
+    font-weight: 500;
+    font-size: 0.7rem;
+}
+
+.ch-row-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.25rem;
+}
+
+.ch-more { position: relative; }
+
+.ch-more > summary {
+    list-style: none;
+    cursor: pointer;
+}
+
+.ch-more > summary::-webkit-details-marker { display: none; }
+
+.ch-more__menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 40;
+    min-width: 10.5rem;
+    padding: 0.35rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+    display: grid;
+}
+
+.ch-more__menu button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 0.4rem 0.55rem;
+    border: 0;
+    background: transparent;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.ch-more__menu button:hover { background: #f8fafc; }
+.ch-more__menu button.is-danger { color: #b91c1c; }
+
+.ch-pager {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.65rem;
+    font-size: 0.8rem;
+    color: var(--ch-muted);
 }
 
 .ch-split {
