@@ -205,13 +205,15 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
     {
         $data = $request->validate([
             'target_campaign_id' => ['nullable', 'integer'],
+            'target_adset_id' => ['nullable', 'integer'],
         ]);
 
         try {
             $result = $this->campaigns->copyAdset(
                 $campaign,
                 $adset,
-                isset($data['target_campaign_id']) ? (int) $data['target_campaign_id'] : null
+                isset($data['target_campaign_id']) ? (int) $data['target_campaign_id'] : null,
+                isset($data['target_adset_id']) ? (int) $data['target_adset_id'] : null
             );
 
             return response([

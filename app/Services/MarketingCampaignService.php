@@ -1083,7 +1083,8 @@ class MarketingCampaignService
     public function copyAdset(
         MarketingCampaign $campaign,
         MarketingCampaignAdset $adset,
-        ?int $targetCampaignId = null
+        ?int $targetCampaignId = null,
+        ?int $targetAdsetId = null
     ): array {
         if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
             return ['ok' => false, 'message' => 'Ad set mismatch.'];
@@ -1113,6 +1114,71 @@ class MarketingCampaignService
             if ($product && !$target->products()->where('products.id', $product->id)->exists()) {
                 $target->products()->syncWithoutDetaching([$product->id]);
             }
+        }
+
+        // Copy products into an existing draft ad set (campaign → ad set picker).
+        if ($targetAdsetId) {
+            $dest = MarketingCampaignAdset::query()
+                ->where('marketing_campaign_id', $target->id)
+                ->find($targetAdsetId);
+            if (!$dest) {
+                return ['ok' => false, 'message' => 'Target ad set not found in that campaign.'];
+            }
+            if ((int) $dest->id === (int) $adset->id) {
+                return ['ok' => false, 'message' => 'Pick a different ad set.'];
+            }
+            if ($dest->isPushed()) {
+                return [
+                    'ok' => false,
+                    'message' => 'That ad set is already on Meta. Choose “New ad set” or a draft ad set.',
+                ];
+            }
+
+            $ids = $dest->products()->pluck('products.id')->map(fn ($id) => (int) $id)->all();
+            if ($ids === [] && $dest->product_id) {
+                $ids = [(int) $dest->product_id];
+            }
+            foreach ($products as $product) {
+                if ($product) {
+                    $ids[] = (int) $product->id;
+                }
+            }
+            $ids = array_values(array_unique(array_filter($ids)));
+            $updated = $this->updateAdsetPlan($target, $dest, ['product_ids' => $ids]);
+            if (!($updated['ok'] ?? false)) {
+                return $updated;
+            }
+
+            // Merge useful creative picks when destination has none for a product.
+            $srcTargeting = is_array($adset->targeting) ? $adset->targeting : [];
+            $dstTargeting = is_array($dest->targeting) ? $dest->targeting : [];
+            foreach (['creative_media_ids', 'creative_video_ids'] as $key) {
+                $srcMap = is_array($srcTargeting[$key] ?? null) ? $srcTargeting[$key] : [];
+                $dstMap = is_array($dstTargeting[$key] ?? null) ? $dstTargeting[$key] : [];
+                foreach ($srcMap as $pid => $list) {
+                    $pidKey = (string) (int) $pid;
+                    if ($pidKey === '0' || ! is_array($list) || $list === []) {
+                        continue;
+                    }
+                    if (! empty($dstMap[$pidKey]) || ! empty($dstMap[(string) $pid])) {
+                        continue;
+                    }
+                    $dstMap[$pidKey] = array_values(array_unique(array_map('intval', $list)));
+                }
+                $dstTargeting[$key] = $dstMap;
+            }
+            $dest->update(['targeting' => $dstTargeting]);
+
+            return [
+                'ok' => true,
+                'message' => 'Products copied into “'
+                    . ($dest->name ?: 'Ad set')
+                    . '” on “' . $target->name . '”.',
+                'adset' => $dest->fresh(['products.media', 'product']),
+                'target_campaign_id' => (int) $target->id,
+                'target_adset_id' => (int) $dest->id,
+                'merged' => true,
+            ];
         }
 
         $sort = (int) MarketingCampaignAdset::query()

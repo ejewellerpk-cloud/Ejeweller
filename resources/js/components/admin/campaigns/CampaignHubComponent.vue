@@ -483,39 +483,14 @@
                                                 Pause
                                             </button>
                                         </template>
-                                        <select
-                                            class="ch-plan-move"
-                                            :value="''"
+                                        <button
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
                                             title="Copy or move this ad set"
-                                            @change="onAdsetRelocate(a, $event)"
+                                            @click="openRelocatePicker(a, 'copy')"
                                         >
-                                            <option value="" disabled>Copy / Move…</option>
-                                            <option value="copy:same">Copy in this campaign</option>
-                                            <optgroup
-                                                v-if="otherMetaCampaigns.length"
-                                                label="Copy to campaign"
-                                            >
-                                                <option
-                                                    v-for="c in otherMetaCampaigns"
-                                                    :key="'cpy-' + a.id + '-' + c.id"
-                                                    :value="'copy:' + c.id"
-                                                >
-                                                    Copy → {{ c.name }}
-                                                </option>
-                                            </optgroup>
-                                            <optgroup
-                                                v-if="otherMetaCampaigns.length"
-                                                label="Move to campaign"
-                                            >
-                                                <option
-                                                    v-for="c in otherMetaCampaigns"
-                                                    :key="'mov-' + a.id + '-' + c.id"
-                                                    :value="'move:' + c.id"
-                                                >
-                                                    Move → {{ c.name }}
-                                                </option>
-                                            </optgroup>
-                                        </select>
+                                            Copy / Move
+                                        </button>
                                         <button
                                             type="button"
                                             class="ch-btn ch-btn--danger ch-btn--sm"
@@ -1989,6 +1964,179 @@
         </div>
     </div>
 
+    <!-- Copy / Move picker: Campaign → Ad set -->
+    <div
+        v-if="relocate.open"
+        class="ch-overlay ch-overlay--center ch-overlay--notice"
+        @click.self="closeRelocatePicker"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ch-relocate-title"
+    >
+        <div class="ch-dialog ch-relocate-dialog">
+            <div class="ch-dialog__accent" aria-hidden="true"></div>
+            <button type="button" class="ch-dialog__close" aria-label="Close" @click="closeRelocatePicker">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+            <div class="ch-dialog__top">
+                <div class="ch-dialog__icon" aria-hidden="true">
+                    <i class="fa-solid fa-copy"></i>
+                </div>
+                <div class="min-w-0">
+                    <p class="ch-dialog__eyebrow">Meta · {{ relocate.mode === 'move' ? 'Move' : 'Copy' }}</p>
+                    <h3 id="ch-relocate-title" class="ch-dialog__title">
+                        {{ relocate.mode === 'move' ? 'Move ad set' : 'Copy ad set' }}
+                    </h3>
+                    <p class="ch-panel__hint" style="margin:0.25rem 0 0">
+                        {{ relocate.adset?.name || 'Ad set' }}
+                    </p>
+                </div>
+            </div>
+
+            <div class="ch-dialog__body">
+                <div class="ch-relocate-modes">
+                    <button
+                        type="button"
+                        class="ch-btn ch-btn--sm"
+                        :class="relocate.mode === 'copy' ? 'ch-btn--meta' : 'ch-btn--soft'"
+                        @click="relocate.mode = 'copy'"
+                    >
+                        Copy
+                    </button>
+                    <button
+                        type="button"
+                        class="ch-btn ch-btn--sm"
+                        :class="relocate.mode === 'move' ? 'ch-btn--meta' : 'ch-btn--soft'"
+                        @click="relocate.mode = 'move'"
+                    >
+                        Move
+                    </button>
+                </div>
+
+                <nav class="ch-browse-crumb" style="margin:0.75rem 0 0.5rem" aria-label="Copy destination">
+                    <button
+                        type="button"
+                        class="ch-browse-crumb__link"
+                        :class="{ 'is-current': relocate.step === 'campaign' }"
+                        @click="relocateStepCampaign"
+                    >
+                        Campaigns
+                    </button>
+                    <template v-if="relocate.step === 'adset' && relocateTargetCampaign">
+                        <span class="ch-browse-crumb__sep">/</span>
+                        <span class="ch-browse-crumb__current">{{ relocateTargetCampaign.name }}</span>
+                    </template>
+                </nav>
+
+                <div v-if="relocate.step === 'campaign'" class="ch-relocate-list">
+                    <p class="ch-panel__hint" style="margin:0 0 0.5rem">1 · Choose campaign</p>
+                    <button
+                        v-for="c in relocateMetaCampaigns"
+                        :key="'rel-c-' + c.id"
+                        type="button"
+                        class="ch-browse-row"
+                        @click="pickRelocateCampaign(c)"
+                    >
+                        <div class="ch-thumb-stack" aria-hidden="true">
+                            <img
+                                v-for="(src, ti) in campaignThumbList(c).slice(0, 3)"
+                                :key="'rel-cth-' + c.id + '-' + ti"
+                                :src="src"
+                                alt=""
+                            />
+                            <span v-if="!campaignThumbList(c).length" class="ch-thumb-stack__empty">
+                                <i class="fa-regular fa-folder"></i>
+                            </span>
+                        </div>
+                        <div class="ch-browse-row__main min-w-0">
+                            <strong class="truncate">
+                                {{ c.name }}
+                                <span v-if="plannerCampaign && c.id === plannerCampaign.id" class="ch-relocate-badge">This</span>
+                            </strong>
+                            <span>
+                                {{ (c.adsets || []).length }} ad set{{ (c.adsets || []).length === 1 ? '' : 's' }}
+                                · {{ channelLabel(c.channel) }}
+                            </span>
+                        </div>
+                        <span class="ch-browse-row__chevron" aria-hidden="true">
+                            <i class="fa-solid fa-chevron-right"></i>
+                        </span>
+                    </button>
+                    <p v-if="!relocateMetaCampaigns.length" class="ch-panel__hint">No Meta campaigns found.</p>
+                </div>
+
+                <div v-else class="ch-relocate-list">
+                    <p class="ch-panel__hint" style="margin:0 0 0.5rem">2 · Choose where to {{ relocate.mode }}</p>
+                    <button
+                        type="button"
+                        class="ch-browse-row ch-relocate-new"
+                        @click="confirmRelocate(null)"
+                    >
+                        <div class="ch-thumb-stack" aria-hidden="true">
+                            <span class="ch-thumb-stack__empty">
+                                <i class="fa-solid fa-plus"></i>
+                            </span>
+                        </div>
+                        <div class="ch-browse-row__main min-w-0">
+                            <strong>New ad set in this campaign</strong>
+                            <span>
+                                {{ relocate.mode === 'move' ? 'Move here as a new ad set' : 'Create a draft copy here' }}
+                            </span>
+                        </div>
+                    </button>
+                    <button
+                        v-for="a in relocateTargetAdsets"
+                        :key="'rel-a-' + a.id"
+                        type="button"
+                        class="ch-browse-row"
+                        :disabled="relocate.mode === 'copy' && !!a.external_adset_id"
+                        :title="a.external_adset_id && relocate.mode === 'copy' ? 'Already on Meta — use New ad set' : ''"
+                        @click="confirmRelocate(a)"
+                    >
+                        <div class="ch-thumb-stack" aria-hidden="true">
+                            <img
+                                v-for="(src, ti) in adsetThumbList(a).slice(0, 3)"
+                                :key="'rel-ath-' + a.id + '-' + ti"
+                                :src="src"
+                                alt=""
+                            />
+                            <span v-if="!adsetThumbList(a).length" class="ch-thumb-stack__empty">
+                                <i class="fa-regular fa-image"></i>
+                            </span>
+                        </div>
+                        <div class="ch-browse-row__main min-w-0">
+                            <strong class="truncate">{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
+                            <span :class="a.external_adset_id ? adsetLiveClass(a) : 'is-draft'">
+                                {{ a.external_adset_id ? adsetLiveLabel(a) : 'Draft' }}
+                                · {{ (a.products || []).length || 0 }} product(s)
+                                <template v-if="relocate.mode === 'copy' && !a.external_adset_id">
+                                    · merge products into this
+                                </template>
+                            </span>
+                        </div>
+                    </button>
+                    <p v-if="!relocateTargetAdsets.length" class="ch-panel__hint" style="margin-top:0.5rem">
+                        No other ad sets here — use New ad set above.
+                    </p>
+                </div>
+            </div>
+
+            <div class="ch-dialog__actions">
+                <button
+                    v-if="relocate.step === 'adset'"
+                    type="button"
+                    class="ch-btn ch-btn--soft"
+                    @click="relocateStepCampaign"
+                >
+                    Back
+                </button>
+                <button type="button" class="ch-btn ch-btn--soft" @click="closeRelocatePicker">
+                    Cancel
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Notice / confirm modal -->
     <div
         v-if="notice.open"
@@ -2303,6 +2451,13 @@ export default {
             plannerFocusAdsetId: null,
             plannerFocusAdId: null,
             plannerAdsForceHidden: {},
+            relocate: {
+                open: false,
+                mode: 'copy', // copy | move
+                step: 'campaign', // campaign | adset
+                adset: null,
+                targetCampaignId: null,
+            },
             creativeDrag: null,
             creativeDragMoved: false,
             plannerEditForm: {
@@ -2416,6 +2571,23 @@ export default {
                 const ch = String(c.channel || 'meta').toLowerCase();
                 return ch === 'meta' || ch === 'facebook' || ch === 'instagram';
             });
+        },
+        relocateMetaCampaigns() {
+            return (this.campaigns || []).filter((c) => {
+                if (!c) return false;
+                const ch = String(c.channel || 'meta').toLowerCase();
+                return ch === 'meta' || ch === 'facebook' || ch === 'instagram';
+            });
+        },
+        relocateTargetCampaign() {
+            if (!this.relocate.targetCampaignId) return null;
+            return (this.campaigns || []).find((c) => c.id === this.relocate.targetCampaignId) || null;
+        },
+        relocateTargetAdsets() {
+            const c = this.relocateTargetCampaign;
+            if (!c) return [];
+            const sourceId = this.relocate.adset?.id;
+            return (c.adsets || []).filter((a) => !sourceId || Number(a.id) !== Number(sourceId));
         },
         lastLiveSyncLabel() {
             void this.liveSyncTick;
@@ -5032,47 +5204,126 @@ export default {
                 this.loading.isActive = false;
             }
         },
-        async onAdsetRelocate(a, event) {
-            const value = String(event?.target?.value || '');
-            if (event?.target) event.target.value = '';
-            if (!value || !a?.id || !this.plannerCampaign?.id) return;
-            const [action, rawId] = value.split(':');
-            if (action === 'copy' && rawId === 'same') {
-                await this.copyPlannerAdset(a, null);
-                return;
-            }
-            const targetId = Number(rawId);
-            if (!targetId) return;
-            if (action === 'copy') {
-                await this.copyPlannerAdset(a, targetId);
-                return;
-            }
-            if (action === 'move') {
-                await this.movePlannerAdset(a, targetId);
-            }
+        openRelocatePicker(a, mode = 'copy') {
+            if (!a) return;
+            this.relocate = {
+                open: true,
+                mode: mode === 'move' ? 'move' : 'copy',
+                step: 'campaign',
+                adset: a,
+                targetCampaignId: null,
+            };
         },
-        async copyPlannerAdset(a, targetCampaignId = null) {
+        closeRelocatePicker() {
+            this.relocate = {
+                open: false,
+                mode: 'copy',
+                step: 'campaign',
+                adset: null,
+                targetCampaignId: null,
+            };
+        },
+        relocateStepCampaign() {
+            this.relocate.step = 'campaign';
+            this.relocate.targetCampaignId = null;
+        },
+        pickRelocateCampaign(c) {
+            if (!c?.id) return;
+            this.relocate.targetCampaignId = c.id;
+            this.relocate.step = 'adset';
+        },
+        campaignThumbList(c) {
+            const urls = [];
+            for (const p of (c?.products || [])) {
+                const src = p.thumb || p.cover;
+                if (src && !urls.includes(src)) urls.push(src);
+                if (urls.length >= 3) break;
+            }
+            if (urls.length) return urls;
+            for (const a of (c?.adsets || [])) {
+                for (const src of this.adsetThumbList(a)) {
+                    if (src && !urls.includes(src)) urls.push(src);
+                    if (urls.length >= 3) break;
+                }
+                if (urls.length >= 3) break;
+            }
+            return urls;
+        },
+        async confirmRelocate(targetAdset) {
+            const a = this.relocate.adset;
+            const campaignId = this.relocate.targetCampaignId;
+            const mode = this.relocate.mode;
+            if (!a?.id || !campaignId || !this.plannerCampaign?.id) return;
+
+            if (targetAdset?.external_adset_id) {
+                alertService.error('That ad set is already on Meta. Use “New ad set in this campaign”.');
+                return;
+            }
+
+            if (mode === 'move') {
+                if (targetAdset) {
+                    // Merge into draft ad set, then remove source draft (or pause if pushed).
+                    const go = await this.showNotice({
+                        type: 'confirm',
+                        variant: 'meta',
+                        title: 'Move into ad set?',
+                        message: `Move products from “${a.name || 'Ad set'}” into “${targetAdset.name || 'Ad set'}”?`
+                            + (a.external_adset_id ? '\nSource stays on Meta but will be paused.' : '\nSource draft will be removed after merge.'),
+                        confirmLabel: 'Move',
+                        cancelLabel: 'Cancel',
+                    });
+                    if (!go) return;
+                    this.closeRelocatePicker();
+                    const ok = await this.copyPlannerAdset(a, campaignId, targetAdset.id, { skipConfirm: true });
+                    if (!ok) return;
+                    if (a.external_adset_id) {
+                        await this.setAdsetStatus(this.plannerCampaign, a, 'PAUSED');
+                    } else {
+                        await this.deletePlannerAdsetQuiet(a);
+                    }
+                    return;
+                }
+                if (Number(campaignId) === Number(this.plannerCampaign.id)) {
+                    alertService.error('To move within this campaign, pick a draft ad set — or Copy → New ad set.');
+                    return;
+                }
+                this.closeRelocatePicker();
+                await this.movePlannerAdset(a, campaignId);
+                return;
+            }
+
+            this.closeRelocatePicker();
+            await this.copyPlannerAdset(a, campaignId, targetAdset?.id || null);
+        },
+        async copyPlannerAdset(a, targetCampaignId = null, targetAdsetId = null, options = {}) {
             const target = targetCampaignId
                 ? (this.campaigns || []).find((c) => c.id === targetCampaignId)
                 : null;
             if (targetCampaignId && !target) {
                 alertService.error('Target campaign not found');
-                return;
+                return false;
             }
-            if (target) {
+            const destAdset = targetAdsetId && target
+                ? (target.adsets || []).find((x) => Number(x.id) === Number(targetAdsetId))
+                : null;
+            if (target && !options.skipConfirm) {
                 const go = await this.showNotice({
                     type: 'confirm',
                     variant: 'meta',
-                    title: 'Copy ad set?',
-                    message: `Copy “${a.name || 'Ad set'}” as a draft into “${target.name}”? Products/copy/budget come along — push from that campaign when ready.`,
+                    title: destAdset ? 'Copy into ad set?' : 'Copy ad set?',
+                    message: destAdset
+                        ? `Copy products from “${a.name || 'Ad set'}” into “${destAdset.name || 'Ad set'}” on “${target.name}”?`
+                        : `Copy “${a.name || 'Ad set'}” as a new draft into “${target.name}”? Products/copy/budget come along — push when ready.`,
                     confirmLabel: 'Copy',
                     cancelLabel: 'Cancel',
                 });
-                if (!go) return;
+                if (!go) return false;
             }
             this.loading.isActive = true;
             try {
-                const payload = targetCampaignId ? { target_campaign_id: targetCampaignId } : {};
+                const payload = {};
+                if (targetCampaignId) payload.target_campaign_id = targetCampaignId;
+                if (targetAdsetId) payload.target_adset_id = targetAdsetId;
                 const res = await axios.post(
                     `admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/copy`,
                     payload
@@ -5080,11 +5331,28 @@ export default {
                 const d = res.data?.data || {};
                 if (!d.ok) {
                     alertService.error(d.message || 'Copy failed');
-                    return;
+                    return false;
                 }
                 await this.loadCampaigns();
                 this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
                 alertService.success(d.message || 'Copied');
+                return true;
+            } catch (e) {
+                alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
+                return false;
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async deletePlannerAdsetQuiet(a) {
+            if (!a?.id || !this.plannerCampaign?.id || a.external_adset_id) return;
+            this.loading.isActive = true;
+            try {
+                await axios.delete(`admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}`, {
+                    params: { delete_from_meta: 0 },
+                });
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
             } catch (e) {
                 alertService.error(e.response?.data?.data?.message || e.response?.data?.message || e.message);
             } finally {
@@ -5711,6 +5979,49 @@ export default {
     align-items: center;
     gap: 0.75rem;
     min-width: 0;
+}
+.ch-relocate-dialog {
+    width: min(560px, 100%);
+    max-height: min(88vh, 720px);
+    display: flex;
+    flex-direction: column;
+}
+.ch-relocate-dialog .ch-dialog__body {
+    overflow: auto;
+    flex: 1 1 auto;
+}
+.ch-relocate-modes {
+    display: flex;
+    gap: 0.4rem;
+}
+.ch-relocate-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    max-height: 22rem;
+    overflow: auto;
+}
+.ch-relocate-new {
+    border-color: #93c5fd;
+    background: #eff6ff;
+}
+.ch-relocate-badge {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.35rem;
+    border-radius: 999px;
+    font-size: 0.65rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    background: #dbeafe;
+    color: #1d4ed8;
+    vertical-align: middle;
+}
+.ch-browse-row:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    box-shadow: none;
 }
 .ch-thumb-stack {
     position: relative;
