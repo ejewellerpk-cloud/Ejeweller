@@ -9,9 +9,12 @@ use App\Enums\BarcodeType;
 use Illuminate\Http\Request;
 use App\Libraries\AppLibrary;
 use App\Models\ProductVariation;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use App\Http\Requests\PaginateRequest;
+use App\Http\Resources\ProductAllVariationResource;
 use Picqer\Barcode\BarcodeGeneratorJPG;
 use App\Http\Requests\ProductVariationRequest;
 use App\Libraries\QueryExceptionLibrary;
@@ -143,21 +146,102 @@ class ProductVariationService
         }
     }
 
+    public static function frontendAllVariationCacheKey(int $productId): string
+    {
+        return 'frontend_product_all_variation_v2:' . $productId;
+    }
+
+    public function forgetFrontendAllVariationCache(int $productId): void
+    {
+        Cache::forget(self::frontendAllVariationCacheKey($productId));
+    }
+
     /**
+     * Storefront variation tree as resolved JSON arrays (cached).
+     * Avoids recursive CTE (tree()->depthFirst) + per-node product joins.
+     *
      * @throws Exception
      */
-    public function allVariation(Product $product)
+    public function allVariation(Product $product): array
     {
-        return ProductVariation::tree()->depthFirst()
-            ->where('product_id', $product->id)
+        try {
+            return Cache::remember(
+                self::frontendAllVariationCacheKey((int) $product->id),
+                90,
+                function () use ($product) {
+                    $tree = $this->buildFrontendVariationTree($product);
+
+                    return ProductAllVariationResource::collection($tree)->resolve();
+                }
+            );
+        } catch (Exception $exception) {
+            Log::info($exception->getMessage());
+            throw new Exception(QueryExceptionLibrary::message($exception), 422);
+        }
+    }
+
+    /**
+     * Flat indexed query + in-memory nest (same shape as adjacency toTree()).
+     */
+    private function buildFrontendVariationTree(Product $product): Collection
+    {
+        $flat = ProductVariation::query()
+            ->select([
+                'product_variations.id',
+                'product_variations.product_id',
+                'product_variations.product_attribute_id',
+                'product_variations.product_attribute_option_id',
+                'product_variations.price',
+                'product_variations.sku',
+                'product_variations.parent_id',
+                'product_variations.order',
+                'product_variations.image',
+            ])
+            ->where('product_variations.product_id', $product->id)
             ->with([
                 'productAttribute:id,name',
                 'productAttributeOption:id,name',
-                'product:id,offer_start_date,offer_end_date,discount,show_stock_out,can_purchasable,maximum_purchase_quantity',
             ])
             ->withSum('stockItems', 'quantity')
-            ->get()
-            ->toTree();
+            ->orderBy('product_variations.order')
+            ->orderBy('product_variations.id')
+            ->get();
+
+        if ($flat->isEmpty()) {
+            return collect();
+        }
+
+        // One shared product relation for offer/stock flags (no N× product eager load).
+        $productLite = new Product();
+        $productLite->forceFill([
+            'id'                         => $product->id,
+            'offer_start_date'           => $product->offer_start_date,
+            'offer_end_date'             => $product->offer_end_date,
+            'discount'                   => $product->discount,
+            'show_stock_out'             => $product->show_stock_out,
+            'can_purchasable'            => $product->can_purchasable,
+            'maximum_purchase_quantity'  => $product->maximum_purchase_quantity,
+        ]);
+        $productLite->exists = true;
+
+        $byParent = [];
+        foreach ($flat as $row) {
+            $row->setRelation('product', $productLite);
+            $row->setRelation('children', collect());
+            $parentKey = $row->parent_id ? (int) $row->parent_id : 0;
+            $byParent[$parentKey][] = $row;
+        }
+
+        $nest = function (int $parentId) use (&$nest, &$byParent): Collection {
+            $nodes = collect($byParent[$parentId] ?? []);
+            foreach ($nodes as $node) {
+                $node->setRelation('children', $nest((int) $node->id));
+            }
+
+            return $nodes->values();
+        };
+
+        return $nest(0);
     }
 
     /**
@@ -333,6 +417,7 @@ class ProductVariationService
                     }
                 }
             });
+            $this->forgetFrontendAllVariationCache((int) $product->id);
             return $this->productVariation;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
@@ -487,6 +572,7 @@ class ProductVariationService
                     }
                 }
             });
+            $this->forgetFrontendAllVariationCache((int) $product->id);
             return $this->productVariation;
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
@@ -515,6 +601,7 @@ class ProductVariationService
                     }
                 }
             });
+            $this->forgetFrontendAllVariationCache((int) $product->id);
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             DB::rollBack();

@@ -9,7 +9,6 @@ use Illuminate\Http\Request;
 use App\Models\ProductVariation;
 use App\Http\Controllers\Controller;
 use App\Services\ProductVariationService;
-use App\Http\Resources\ProductAllVariationResource;
 use App\Http\Resources\SimpleProductVariationResource;
 
 class ProductVariationController extends Controller
@@ -51,7 +50,8 @@ class ProductVariationController extends Controller
     public function allVariation(Product $product)
     {
         try {
-            return ProductAllVariationResource::collection($this->productVariationService->allVariation($product));
+            // Service returns resolved arrays (cached); keep API shape { data: [...] }.
+            return response(['data' => $this->productVariationService->allVariation($product)], 200);
         } catch (Exception $exception) {
             return response(['status' => false, 'message' => $exception->getMessage()], 422);
         }

@@ -1,0 +1,1 @@
+import{_ as e}from"./globalState-DwfWCqYf.js";import{C as t,k as n,q as r}from"./vendor-i18n-DmJF8REU.js";import"./vendor-axios-BuNY4Ty6.js";import"./vendor-head-0qN0jnH0.js";const p={name:"CampaignComponent"};function a(s,c,m,_,i,f){const o=t("router-view");return n(),r(o)}const $=e(p,[["render",a]]);export{$ as default};

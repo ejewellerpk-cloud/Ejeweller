@@ -2437,12 +2437,20 @@ export default {
             this.mainSwiperActiveIndex = 0;
             this._productLcpSignaled = false;
             this.$store.commit('frontendProductVariation/initialVariation', []);
-            this.$store.commit('frontendProductVariation/allVariation', []);
             this.props.search.slug = this.$route.params.slug;
+
+            const slug = this.props.search.slug;
+            const cachedVarSlug = this.$store.getters['frontendProductVariation/allVariationSlug'];
+            const cachedVarTree = this.$store.getters['frontendProductVariation/allVariation'] || [];
+            const hasCachedVariations = cachedVarSlug === slug && Array.isArray(cachedVarTree) && cachedVarTree.length > 0;
+
+            if (!hasCachedVariations) {
+                this.$store.commit('frontendProductVariation/allVariation', []);
+            }
 
             // SSR boot payload: paint cover/name/price immediately (same shape as cache hit).
             const boot = typeof window !== 'undefined' ? window.__PRODUCT_BOOT__ : null;
-            if (boot && boot.slug === this.props.search.slug && boot._boot) {
+            if (boot && boot.slug === slug && boot._boot) {
                 this.commitShowPayload(boot);
                 this.applyProductFromShowResponse(boot);
                 this.loading.isActive = false;
@@ -2452,8 +2460,21 @@ export default {
                 this.signalProductLcpReady();
             }
 
-            // Parallel with product show — matches Quick View (no idle deferral).
-            this._variationsImmediatePromise = this.loadVariationsImmediate(token, this.props.search.slug);
+            // Parallel with product show — skip network when tree already in vuex for this slug,
+            // or when boot confirms zero variations.
+            const bootCount = boot && boot.slug === slug ? Number(boot.variation_count) : null;
+            if (hasCachedVariations) {
+                this.expectVariations = true;
+                this.showVariationComponent = true;
+                this.variationsLoading = false;
+                this._variationsImmediatePromise = Promise.resolve({ data: { data: cachedVarTree } });
+            } else if (bootCount === 0) {
+                this.expectVariations = false;
+                this.variationsLoading = false;
+                this._variationsImmediatePromise = Promise.resolve({ data: { data: [] } });
+            } else {
+                this._variationsImmediatePromise = this.loadVariationsImmediate(token, slug);
+            }
             this.requestProductShow(token, false);
         },
         fetchRecentlyViewed: function () {
