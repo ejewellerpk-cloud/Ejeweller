@@ -26,11 +26,13 @@ class PostExSyncStatusesCommand extends Command
         $stats    = $syncService->sync($chunk, $lookback);
 
         $this->info(sprintf(
-            'PostEx sync done. checked=%d postex_updated=%d shop_updated=%d delivered=%d errors=%d',
+            'PostEx sync done. checked=%d postex_updated=%d shop_updated=%d delivered=%d payment_checked=%d paid=%d errors=%d',
             $stats['checked'],
             $stats['updated_postex'],
             $stats['updated_shop'],
             $stats['delivered'],
+            $stats['payment_checked'],
+            $stats['paid'],
             $stats['errors']
         ));
 

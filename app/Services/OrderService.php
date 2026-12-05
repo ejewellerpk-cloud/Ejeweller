@@ -766,20 +766,7 @@ class OrderService
 
             // Admin/manual mark-paid → fire Purchase once (outbox idempotent).
             if (!$wasPaid && $nextPaid && !$auth) {
-                $orderId = (int) $order->id;
-                dispatch(function () use ($orderId) {
-                    try {
-                        $paidOrder = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
-                        if ($paidOrder) {
-                            app(FbCapiService::class)->sendPurchaseEvent($paidOrder, [
-                                'fbp' => $paidOrder->meta_fbp,
-                                'fbc' => $paidOrder->meta_fbc,
-                            ], 'website');
-                        }
-                    } catch (\Exception $e) {
-                        Log::error('FB CAPI admin-paid Purchase Error: ' . $e->getMessage());
-                    }
-                })->afterResponse();
+                $this->dispatchPaidPurchaseEvent((int) $order->id);
             }
 
             return $order;
@@ -787,6 +774,40 @@ class OrderService
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
+    }
+
+    /**
+     * Mark order Paid from an external system (e.g. PostEx settlement sync).
+     * Fires the same Purchase CAPI path as admin mark-paid.
+     */
+    public function applyExternalPaid(Order $order): Order
+    {
+        if ((int) $order->payment_status === PaymentStatus::PAID) {
+            return $order;
+        }
+
+        $order->payment_status = PaymentStatus::PAID;
+        $order->save();
+        $this->dispatchPaidPurchaseEvent((int) $order->id);
+
+        return $order->fresh() ?? $order;
+    }
+
+    protected function dispatchPaidPurchaseEvent(int $orderId): void
+    {
+        dispatch(function () use ($orderId) {
+            try {
+                $paidOrder = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
+                if ($paidOrder) {
+                    app(FbCapiService::class)->sendPurchaseEvent($paidOrder, [
+                        'fbp' => $paidOrder->meta_fbp,
+                        'fbc' => $paidOrder->meta_fbc,
+                    ], 'website');
+                }
+            } catch (\Exception $e) {
+                Log::error('FB CAPI external-paid Purchase Error: ' . $e->getMessage());
+            }
+        })->afterResponse();
     }
 
     /**

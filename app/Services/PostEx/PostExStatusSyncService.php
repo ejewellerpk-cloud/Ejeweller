@@ -4,6 +4,7 @@ namespace App\Services\PostEx;
 
 use App\Enums\Activity;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Services\OrderService;
 use Carbon\Carbon;
@@ -38,17 +39,20 @@ class PostExStatusSyncService
      *
      * 1) Pull PostEx "Delivered" list (fast path for auto-delivered).
      * 2) Track remaining open shipments for ON_THE_WAY / returns / etc.
+     * 3) Payment-status API → mark shop Paid when PostEx says settled.
      *
-     * @return array{checked: int, updated_postex: int, updated_shop: int, delivered: int, errors: int}
+     * @return array{checked: int, updated_postex: int, updated_shop: int, delivered: int, paid: int, payment_checked: int, errors: int}
      */
     public function sync(int $chunkSize = 25, int $deliveredLookbackDays = 30): array
     {
         $stats = [
-            'checked'         => 0,
-            'updated_postex'  => 0,
-            'updated_shop'    => 0,
-            'delivered'       => 0,
-            'errors'          => 0,
+            'checked'          => 0,
+            'updated_postex'   => 0,
+            'updated_shop'     => 0,
+            'delivered'        => 0,
+            'paid'             => 0,
+            'payment_checked'  => 0,
+            'errors'           => 0,
         ];
 
         if (!$this->isAutoSyncEnabled() || !$this->apiClient->isConfigured()) {
@@ -57,6 +61,7 @@ class PostExStatusSyncService
 
         $this->syncDeliveredFromPostExList($stats, $deliveredLookbackDays);
         $this->syncOpenOrdersByTracking($stats, $chunkSize);
+        $this->syncSettledPayments($stats, $chunkSize);
 
         return $stats;
     }
@@ -179,6 +184,102 @@ class PostExStatusSyncService
                     }
                 }
             });
+    }
+
+    /**
+     * For delivered unpaid PostEx parcels, call payment-status and mark Paid when settled.
+     *
+     * @param  array{checked: int, updated_postex: int, updated_shop: int, delivered: int, paid: int, payment_checked: int, errors: int}  $stats
+     */
+    protected function syncSettledPayments(array &$stats, int $chunkSize): void
+    {
+        Order::query()
+            ->whereNotNull('postex_tracking_number')
+            ->where('postex_tracking_number', '!=', '')
+            ->where('payment_status', PaymentStatus::UNPAID)
+            ->where('status', OrderStatus::DELIVERED)
+            ->where('updated_at', '>=', Carbon::now()->subDays(120))
+            ->orderBy('id')
+            ->chunkById($chunkSize, function ($orders) use (&$stats) {
+                foreach ($orders as $order) {
+                    $stats['payment_checked']++;
+                    $tracking = (string) $order->postex_tracking_number;
+                    try {
+                        $raw = $this->apiClient->paymentStatus($tracking);
+                        if (!$this->isPaymentSettled($raw)) {
+                            continue;
+                        }
+                        $this->orderService->applyExternalPaid($order);
+                        $stats['paid']++;
+                        Log::info('PostEx auto-paid order ' . $order->id . ' (' . $tracking . ')');
+                    } catch (Exception $exception) {
+                        $stats['errors']++;
+                        Log::info('PostEx payment-status failed for order ' . $order->id . ': ' . $exception->getMessage());
+                    }
+                }
+            });
+    }
+
+    /**
+     * @param  array<string, mixed>  $response
+     */
+    public function isPaymentSettled(array $response): bool
+    {
+        $dist = $response['dist'] ?? null;
+        if (is_array($dist) && array_is_list($dist)) {
+            $dist = $dist[0] ?? [];
+        }
+        if (!is_array($dist)) {
+            return false;
+        }
+
+        foreach (['settled', 'isSettled', 'paymentSettled', 'is_settled', 'Settled'] as $key) {
+            if (!array_key_exists($key, $dist)) {
+                continue;
+            }
+            $value = $dist[$key];
+            if ($value === true || $value === 1 || $value === '1') {
+                return true;
+            }
+            if (is_string($value)) {
+                $normalized = strtolower(trim($value));
+                if (in_array($normalized, ['true', 'yes', 'settled', 'paid'], true)) {
+                    return true;
+                }
+            }
+            if ($value === false || $value === 0 || $value === '0') {
+                return false;
+            }
+        }
+
+        $status = strtolower(trim((string) (
+            $dist['paymentStatus']
+            ?? $dist['settlementStatus']
+            ?? $dist['transactionStatus']
+            ?? $dist['status']
+            ?? ''
+        )));
+        if ($status !== '' && (
+            str_contains($status, 'settled')
+            || $status === 'paid'
+            || str_contains($status, 'payment completed')
+        )) {
+            return true;
+        }
+
+        $cpr = $dist['cprNumber']
+            ?? $dist['CPRNumber']
+            ?? $dist['cpr']
+            ?? $dist['upfrontPaymentCpr']
+            ?? $dist['reservePaymentCpr']
+            ?? null;
+        $paymentDate = $dist['paymentDate']
+            ?? $dist['PaymentDate']
+            ?? $dist['reservePaymentDate']
+            ?? $dist['upfrontPaymentDate']
+            ?? null;
+
+        return $cpr !== null && $cpr !== '' && $paymentDate !== null && $paymentDate !== '';
     }
 
     /**
