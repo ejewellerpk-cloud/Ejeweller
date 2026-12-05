@@ -74,7 +74,16 @@
 
             <!-- Reserved slot avoids CLS when savings banner mounts after totals settle -->
             <div class="mt-3 min-h-[52px]">
-                <div v-if="totalSavings > 0" class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center justify-between shadow-sm">
+                <div v-if="mixtureSavings > 0" class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 shadow-sm">
+                    <p class="text-emerald-800 font-bold text-xs leading-snug">
+                        Is deal par aapko
+                        <span class="font-black text-emerald-700 font-sans">
+                            {{ currencyFormat(mixtureSavings, setting.site_digit_after_decimal_point, setting.site_default_currency_symbol, setting.site_currency_position) }}
+                        </span>
+                        bach rahi hai
+                    </p>
+                </div>
+                <div v-else-if="totalSavings > 0" class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center justify-between shadow-sm">
                     <div class="flex items-center gap-1.5 text-emerald-800 font-bold text-xs">
                         <i class="fa-solid fa-gift text-emerald-600 text-sm"></i>
                         <span>Total Savings on this order:</span>
@@ -121,6 +130,9 @@ export default {
         },
         totalSavings: function () {
             return this.$store.getters['frontendCart/totalSavings'];
+        },
+        mixtureSavings: function () {
+            return this.$store.getters['frontendCart/mixtureSavings'] || 0;
         },
         cartItems: function () {
             return this.$store.getters['frontendCart/lists'] || [];

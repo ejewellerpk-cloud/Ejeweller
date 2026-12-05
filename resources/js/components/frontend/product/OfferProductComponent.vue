@@ -1,5 +1,6 @@
 <template>
     <LoadingComponent v-if="loading.isActive" :props="loading" skeleton="product-grid" :skeleton-count="8" />
+    <MixturesSectionComponent title="Mixtures & Combos" />
     <section class="mb-10 sm:mb-20">
         <div class="container">
             <div class="flex items-center justify-between gap-5 mb-6 max-md:mb-8">
@@ -31,6 +32,7 @@ import ProductListComponent from "../components/ProductListComponent.vue";
 import LoadingContentComponent from "../components/LoadingContentComponent.vue";
 import LoadingComponent from "../components/LoadingComponent.vue";
 import PaginationComponent from "../components/PaginationComponent.vue";
+import MixturesSectionComponent from "../mixtures/MixturesSectionComponent.vue";
 
 export default {
     name: "OfferProductComponent",
@@ -38,7 +40,8 @@ export default {
         PaginationComponent,
         LoadingComponent,
         LoadingContentComponent,
-        ProductListComponent
+        ProductListComponent,
+        MixturesSectionComponent,
     },
     data() {
         return {

@@ -55,6 +55,7 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\CacheController;
 use App\Http\Controllers\Admin\OrderAreaController;
 use App\Http\Controllers\Admin\PromotionController;
+use App\Http\Controllers\Admin\ProductMixtureController;
 use App\Http\Controllers\Auth\DeactivateController;
 use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Admin\ProductSeoController;
@@ -127,6 +128,7 @@ use App\Http\Controllers\Frontend\LanguageController as FrontendLanguageControll
 use App\Http\Controllers\Frontend\WishlistController as FrontendWishlistController;
 use App\Http\Controllers\Frontend\OrderAreaController as FrontendOrderAreaController;
 use App\Http\Controllers\Frontend\PromotionController as FrontendPromotionController;
+use App\Http\Controllers\Frontend\ProductMixtureController as FrontendProductMixtureController;
 use App\Http\Controllers\Frontend\SubscriberController as FrontendSubscriberController;
 use App\Http\Controllers\Frontend\CountryCodeController as FrontendCountryCodeController;
 use App\Http\Controllers\Frontend\ProductBrandController as FrontendProductBrandController;
@@ -804,6 +806,14 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::delete('/product/{promotion}/{promotionProduct}', [PromotionProductController::class, 'destroy']);
     });
 
+    Route::prefix('product-mixture')->name('product-mixture.')->group(function () {
+        Route::get('/', [ProductMixtureController::class, 'index']);
+        Route::get('/show/{productMixture}', [ProductMixtureController::class, 'show']);
+        Route::post('/', [ProductMixtureController::class, 'store']);
+        Route::match(['post', 'put', 'patch'], '/{productMixture}', [ProductMixtureController::class, 'update']);
+        Route::delete('/{productMixture}', [ProductMixtureController::class, 'destroy']);
+    });
+
     Route::prefix('product-section')->name('product-section.')->group(function () {
         Route::get('/', [ProductSectionController::class, 'index']);
         Route::get('/show/{productSection}', [ProductSectionController::class, 'show']);
@@ -1124,6 +1134,10 @@ Route::prefix('frontend')->name('frontend.')->middleware(['installed', 'apiKey',
         Route::get('/', [FrontendPromotionController::class, 'index']);
         Route::get('/show/{promotion:slug}', [FrontendPromotionController::class, 'show']);
         Route::get('/products/{promotion:slug}', [FrontendPromotionProductController::class, 'index']);
+    });
+
+    Route::prefix('product-mixture')->name('product-mixture.')->group(function () {
+        Route::get('/', [FrontendProductMixtureController::class, 'index']);
     });
 
     Route::prefix('product-section')->name('productSection.')->group(function () {

@@ -30,6 +30,7 @@ import unitRoutes from "./modules/unitRoutes";
 import taxRoutes from "./modules/taxRoutes";
 import profileRoutes from "./modules/profileRoutes";
 import PromotionRoutes from "./modules/PromotionRoutes";
+import mixtureRoutes from "./modules/mixtureRoutes";
 import purchaseRoutes from "./modules/purchaseRoutes";
 import pushNotificationRoutes from "./modules/pushNotificationRoutes";
 import returnAndRefundRoutes from "./modules/returnAndRefundRoutes";
@@ -88,6 +89,7 @@ const routes = baseRoutes.concat(
     pushNotificationRoutes,
     couponRoutes,
     PromotionRoutes,
+    mixtureRoutes,
     ProductSectionRoutes,
     purchaseRoutes,
     stockRoutes,

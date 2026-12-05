@@ -308,7 +308,7 @@ export default {
             return this.$store.getters['frontendCart/coupon'];
         },
         products: function () {
-            return this.$store.getters['frontendCart/lists'];
+            return this.$store.getters['frontendCart/checkoutProducts'];
         },
         shippingCharge: function () {
             return this.$store.getters['frontendCart/shippingCharge'];

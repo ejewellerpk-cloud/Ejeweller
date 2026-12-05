@@ -23,12 +23,29 @@
                         <h4 class="font-semibold capitalize whitespace-nowrap overflow-hidden text-ellipsis mb-1 pr-1">
                             {{ cart.name }}
                         </h4>
+                        <span
+                            v-if="cart.is_mixture"
+                            class="inline-flex mb-2 text-[10px] font-bold uppercase tracking-wide text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                            Combo deal
+                        </span>
 
-                        <div v-if="cart.variation_id > 0" class="flex flex-wrap mb-2">
+                        <div v-if="cart.variation_id > 0 || cart.is_mixture" class="flex flex-wrap mb-2">
                             <span class="text-xs capitalize inline-flex items-center">
                                 {{ cart.variation_names }}
                             </span>
                         </div>
+                        <p
+                            v-if="cart.is_mixture && cart.old_price > cart.price"
+                            class="text-[11px] font-semibold text-emerald-700 mb-2">
+                            Is deal par aapko
+                            {{ currencyFormat(
+                                (cart.old_price - cart.price) * (cart.quantity || 1),
+                                setting.site_digit_after_decimal_point,
+                                setting.site_default_currency_symbol,
+                                setting.site_currency_position
+                            ) }}
+                            bach rahi hai
+                        </p>
 
                         <div class="flex flex-wrap gap-3 mb-3 items-center">
                             <span class="font-semibold font-sans text-primary">

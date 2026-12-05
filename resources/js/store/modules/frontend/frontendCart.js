@@ -121,7 +121,40 @@ export const frontendCart = {
                 });
             }
             return savings;
-        }
+        },
+        mixtureSavings: function (state) {
+            let savings = 0;
+            state.lists.forEach((list) => {
+                if (!list.is_mixture) return;
+                const price = parseAmount(list.price);
+                const oldPrice = parseAmount(list.old_price);
+                if (oldPrice > price) {
+                    savings += (oldPrice - price) * (parseInt(list.quantity, 10) || 1);
+                }
+            });
+            return savings;
+        },
+        checkoutProducts: function (state) {
+            const out = [];
+            state.lists.forEach((line) => {
+                if (line.is_mixture && Array.isArray(line.mixture_items) && line.mixture_items.length) {
+                    const dealQty = parseInt(line.quantity, 10) || 1;
+                    line.mixture_items.forEach((item) => {
+                        out.push({
+                            product_id: item.product_id,
+                            variation_id: 0,
+                            quantity: Math.max(1, (parseInt(item.quantity, 10) || 1) * dealQty),
+                            mixture_id: line.mixture_id,
+                            name: item.name,
+                            sku: item.sku || null,
+                        });
+                    });
+                    return;
+                }
+                out.push(line);
+            });
+            return out;
+        },
     },
     actions: {
         listChecker: function (context) {
@@ -139,6 +172,101 @@ export const frontendCart = {
                 });
             });
         },
+        addMixture: function (context, mixture) {
+            return new Promise((resolve, reject) => {
+                if (!mixture || !mixture.id || !Array.isArray(mixture.items) || mixture.items.length < 2) {
+                    reject({ message: "invalid_mixture", status: false });
+                    return;
+                }
+
+                const itemsSum = parseAmount(mixture.items_sum);
+                const fixedPrice = parseAmount(mixture.fixed_price);
+                if (!(fixedPrice > 0) || !(itemsSum > 0)) {
+                    reject({ message: "invalid_mixture", status: false });
+                    return;
+                }
+
+                let dealStock = Infinity;
+                mixture.items.forEach((item) => {
+                    const unitQty = Math.max(1, parseInt(item.quantity, 10) || 1);
+                    const stock = parseInt(item.stock, 10) || 0;
+                    dealStock = Math.min(dealStock, Math.floor(stock / unitQty));
+                });
+                if (!Number.isFinite(dealStock) || dealStock < 1) {
+                    reject({ message: "stockOut", status: false });
+                    return;
+                }
+
+                const existingIndex = context.state.lists.findIndex(
+                    (line) => line.is_mixture && line.mixture_id === mixture.id
+                );
+                if (existingIndex >= 0) {
+                    const existing = context.state.lists[existingIndex];
+                    const nextQty = (parseInt(existing.quantity, 10) || 1) + 1;
+                    if (nextQty > (parseInt(existing.stock, 10) || 0)) {
+                        reject({ message: "stockOut", status: false });
+                        return;
+                    }
+                    context.commit("quantity", { id: existingIndex, status: nextQty });
+                } else {
+                    const first = mixture.items[0];
+                    let shippingCost = 0;
+                    mixture.items.forEach((item) => {
+                        shippingCost += parseFloat(item.shipping?.shipping_cost) || 0;
+                    });
+                    const line = normalizeCartLine({
+                        is_mixture: true,
+                        mixture_id: mixture.id,
+                        mixture_name: mixture.name,
+                        mixture_items: mixture.items.map((item) => ({
+                            product_id: item.product_id,
+                            quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
+                            name: item.name,
+                            sku: item.sku || null,
+                            selling_price: parseAmount(item.selling_price),
+                            cover: item.cover,
+                        })),
+                        name: mixture.name,
+                        product_id: first.product_id,
+                        image: first.cover || mixture.items.find((i) => i.cover)?.cover || "",
+                        variation_names: `${mixture.items_count || mixture.items.length} products combo`,
+                        variation_id: null,
+                        sku: mixture.sku || `MIX-${mixture.id}`,
+                        stock: dealStock,
+                        taxes: [],
+                        shipping: {
+                            shipping_type: first.shipping?.shipping_type || 0,
+                            shipping_cost: shippingCost,
+                            is_product_quantity_multiply: AskEnum.YES,
+                        },
+                        quantity: 1,
+                        discount: 0,
+                        offer_percent: mixture.savings_percent || 0,
+                        price: fixedPrice,
+                        old_price: itemsSum,
+                        total_tax: 0,
+                        subtotal: 0,
+                        total: 0,
+                        total_price: fixedPrice,
+                        maximum_purchase_quantity: dealStock,
+                        in_baskets: 0,
+                        bought_last_24_hours: 0,
+                        actual_sales: 0,
+                    });
+                    context.state.lists.push(line);
+                }
+
+                context.commit("taxCalculation");
+                context.commit("shippingCharge", {
+                    setting: context.rootState.frontendSetting.lists,
+                    area: context.rootState.frontendOrderArea.lists,
+                });
+                context.commit("subtotal");
+                context.dispatch("listChecker").then().catch();
+                targetService.showTarget("cart-canvas", "canvas-active");
+                resolve({ data: context.state.lists, status: true });
+            });
+        },
         lists: function (context, payload) {
             return new Promise((resolve, reject) => {
                 if (Object.keys(payload).length > 0) {
@@ -152,6 +280,9 @@ export const frontendCart = {
                         const payloadKey = cartLineKey(payload.product_id, payload.variation_id);
                         for (let i = 0; i < context.state.lists.length; i++) {
                             const list = context.state.lists[i];
+                            if (list.is_mixture) {
+                                continue;
+                            }
                             if (cartLineKey(list.product_id, list.variation_id) === payloadKey) {
                                 productMatch = true;
                                 if ((payload.quantity + list.quantity) <= list.stock) {

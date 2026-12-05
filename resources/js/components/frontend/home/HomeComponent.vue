@@ -16,6 +16,9 @@
         <DeferUntilVisible class="homepage-deferred-section" min-height="240px" root-margin="120px 0px">
             <FlashSaleComponent />
         </DeferUntilVisible>
+        <DeferUntilVisible class="homepage-deferred-section" min-height="240px" root-margin="120px 0px">
+            <MixturesSectionComponent title="Mixtures & Combos" />
+        </DeferUntilVisible>
         <DeferUntilVisible class="homepage-deferred-section" min-height="1px" root-margin="100px 0px">
             <ProductBrandComponent />
         </DeferUntilVisible>
@@ -42,6 +45,7 @@ const PromotionComponent = defineAsyncComponent(() => import("./PromotionCompone
 const ProductSectionComponent = defineAsyncComponent(() => import("./ProductSectionComponent.vue"));
 const MostPopularComponent = defineAsyncComponent(() => import("./MostPopularComponent.vue"));
 const FlashSaleComponent = defineAsyncComponent(() => import("./FlashSaleComponent.vue"));
+const MixturesSectionComponent = defineAsyncComponent(() => import("../mixtures/MixturesSectionComponent.vue"));
 const ProductBrandComponent = defineAsyncComponent(() => import("./ProductBrandComponent.vue"));
 const OutletComponent = defineAsyncComponent(() => import("./OutletComponent.vue"));
 const BenefitComponent = defineAsyncComponent(() => import("./BenefitComponent.vue"));
@@ -57,6 +61,7 @@ export default {
         ProductSectionComponent,
         MostPopularComponent,
         FlashSaleComponent,
+        MixturesSectionComponent,
         ProductBrandComponent,
         OutletComponent,
         BenefitComponent,

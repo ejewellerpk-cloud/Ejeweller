@@ -17,6 +17,7 @@ use App\Enums\DiscountType;
 use App\Enums\ShippingMethod;
 use App\Libraries\AppLibrary;
 use App\Models\PaymentGateway;
+use App\Models\ProductMixture;
 use App\Models\ProductVariation;
 use Dipokhalder\Settings\Facades\Settings;
 
@@ -98,14 +99,21 @@ class OrderPricingService
                 $basePrice = (float) $product->selling_price;
             }
 
-            // Active offer discount (same rules as storefront resources).
-            $unitPrice = AppLibrary::productOfferPrice(
-                $basePrice,
-                (float) $product->discount,
-                $product->offer_start_date,
-                $product->offer_end_date
-            );
-            $unitPrice = round($unitPrice, $this->decimals);
+            $mixtureId = (int) ($line['mixture_id'] ?? 0);
+
+            // Mixture lines use base price only; combo discount is applied after grouping.
+            if ($mixtureId > 0) {
+                $unitPrice = round($basePrice, $this->decimals);
+            } else {
+                // Active offer discount (same rules as storefront resources).
+                $unitPrice = AppLibrary::productOfferPrice(
+                    $basePrice,
+                    (float) $product->discount,
+                    $product->offer_start_date,
+                    $product->offer_end_date
+                );
+                $unitPrice = round($unitPrice, $this->decimals);
+            }
             if ($unitPrice < 0) {
                 $unitPrice = 0.0;
             }
@@ -177,12 +185,22 @@ class OrderPricingService
                 'taxes'           => $taxes,
                 'subtotal'        => $lineSubtotal,
                 'total'           => $lineTotal,
+                'mixture_id'      => $mixtureId > 0 ? $mixtureId : null,
                 'shipping'        => [
                     'shipping_type'                => (int) $product->shipping_type,
                     'shipping_cost'                => (float) $product->shipping_cost,
                     'is_product_quantity_multiply' => (int) $product->is_product_quantity_multiply,
                 ],
             ];
+        }
+
+        $this->applyMixturePricing($resolved, $lines);
+
+        $subtotal = 0.0;
+        $taxTotal = 0.0;
+        foreach ($resolved as $row) {
+            $subtotal += (float) $row['subtotal'];
+            $taxTotal += (float) $row['total_tax'];
         }
 
         $subtotal = round($subtotal, $this->decimals);
@@ -221,9 +239,9 @@ class OrderPricingService
             $total = 0.0;
         }
 
-        // Strip internal-only shipping info from returned product lines.
+        // Strip internal-only shipping / mixture markers from returned product lines.
         $products = array_map(function ($line) {
-            unset($line['shipping']);
+            unset($line['shipping'], $line['mixture_id']);
             return $line;
         }, $resolved);
 
@@ -282,6 +300,7 @@ class OrderPricingService
             $lines[$index]['product_id']   = (int) $productId;
             $lines[$index]['quantity']     = (int) $quantity;
             $lines[$index]['variation_id'] = (int) ($line['variation_id'] ?? 0);
+            $lines[$index]['mixture_id']   = (int) ($line['mixture_id'] ?? 0);
         }
     }
 
@@ -289,6 +308,115 @@ class OrderPricingService
     {
         $variationId = (int) ($line['variation_id'] ?? 0);
         return $variationId > 0 ? 'v:' . $variationId : 'p:' . (int) $line['product_id'];
+    }
+
+    /**
+     * Reprice mixture groups to the live fixed deal price (no stacking solo offers).
+     *
+     * @throws Exception
+     */
+    private function applyMixturePricing(array &$resolved, array $lines): void
+    {
+        $groups = [];
+        foreach ($lines as $index => $line) {
+            $mixtureId = (int) ($line['mixture_id'] ?? 0);
+            if ($mixtureId > 0) {
+                $groups[$mixtureId][] = $index;
+            }
+        }
+
+        if (!$groups) {
+            return;
+        }
+
+        $mixtures = ProductMixture::currentlyLive()
+            ->with('items')
+            ->whereIn('id', array_keys($groups))
+            ->get()
+            ->keyBy('id');
+
+        foreach ($groups as $mixtureId => $indexes) {
+            /** @var ProductMixture|null $mixture */
+            $mixture = $mixtures->get($mixtureId);
+            if (!$mixture || $mixture->items->count() < 2) {
+                throw new Exception('One of the combo deals in your cart is no longer available.', 422);
+            }
+
+            $qtyByProduct = [];
+            foreach ($indexes as $index) {
+                $pid = (int) $resolved[$index]['product_id'];
+                $qtyByProduct[$pid] = ($qtyByProduct[$pid] ?? 0) + (int) $resolved[$index]['quantity'];
+            }
+
+            $dealMultiplier = null;
+            foreach ($mixture->items as $item) {
+                $pid      = (int) $item->product_id;
+                $unitQty  = max(1, (int) $item->quantity);
+                $actual   = (int) ($qtyByProduct[$pid] ?? 0);
+                if ($actual < $unitQty || $actual % $unitQty !== 0) {
+                    throw new Exception('Combo deal quantities do not match "' . $mixture->name . '".', 422);
+                }
+                $mult = (int) ($actual / $unitQty);
+                if ($dealMultiplier === null) {
+                    $dealMultiplier = $mult;
+                } elseif ($dealMultiplier !== $mult) {
+                    throw new Exception('Combo deal quantities do not match "' . $mixture->name . '".', 422);
+                }
+                unset($qtyByProduct[$pid]);
+            }
+
+            if (!empty($qtyByProduct) || !$dealMultiplier) {
+                throw new Exception('Combo deal contents do not match "' . $mixture->name . '".', 422);
+            }
+
+            $targetSum = round((float) $mixture->fixed_price * $dealMultiplier, $this->decimals);
+            $currentSum = 0.0;
+            foreach ($indexes as $index) {
+                $currentSum += (float) $resolved[$index]['subtotal'];
+            }
+            $currentSum = round($currentSum, $this->decimals);
+
+            if ($currentSum <= 0) {
+                throw new Exception('Unable to price combo deal "' . $mixture->name . '".', 422);
+            }
+
+            $scale     = $targetSum / $currentSum;
+            $allocated = 0.0;
+            $lastIndex = $indexes[count($indexes) - 1];
+
+            foreach ($indexes as $index) {
+                $qty = max(1, (int) $resolved[$index]['quantity']);
+                if ($index === $lastIndex) {
+                    $lineSubtotal = round($targetSum - $allocated, $this->decimals);
+                } else {
+                    $lineSubtotal = round((float) $resolved[$index]['subtotal'] * $scale, $this->decimals);
+                    $allocated   += $lineSubtotal;
+                }
+
+                $unitPrice = round($lineSubtotal / $qty, $this->decimals);
+                $taxes     = [];
+                $unitTax   = 0.0;
+                foreach ($resolved[$index]['taxes'] as $tax) {
+                    $rate      = (float) ($tax['tax_rate'] ?? 0);
+                    $taxAmount = ($unitPrice / 100) * $rate;
+                    $unitTax  += $taxAmount;
+                    $taxes[]   = [
+                        'id'         => $tax['id'],
+                        'name'       => $tax['name'],
+                        'code'       => $tax['code'],
+                        'tax_rate'   => $rate,
+                        'tax_amount' => $taxAmount,
+                    ];
+                }
+
+                $lineTax = round($unitTax * $qty, $this->decimals);
+                $resolved[$index]['price']     = $unitPrice;
+                $resolved[$index]['taxes']     = $taxes;
+                $resolved[$index]['total_tax'] = $lineTax;
+                $resolved[$index]['subtotal']  = $lineSubtotal;
+                $resolved[$index]['total']     = round($lineSubtotal + $lineTax, $this->decimals);
+            }
+        }
     }
 
     /**

@@ -86,6 +86,7 @@ import { productVariation } from "./modules/productVariation";
 import { productVideo } from "./modules/productVideo";
 import { promotion } from "./modules/promotion";
 import { promotionProduct } from "./modules/promotionProduct";
+import { productMixture, frontendProductMixture } from "./modules/productMixture";
 import { purchase } from "./modules/purchase";
 import { pushNotification } from "./modules/pushNotification";
 import { pwa } from "./modules/pwa";
@@ -179,6 +180,8 @@ export default new createStore({
         productSeo,
         promotion,
         promotionProduct,
+        productMixture,
+        frontendProductMixture,
         productSection,
         productSectionProduct,
         benefit,

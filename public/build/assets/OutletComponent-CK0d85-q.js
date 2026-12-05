@@ -1,0 +1,1 @@
+import{_ as t}from"./globalState-Db7nRKF5.js";import{C as e,k as r,q as n}from"./vendor-i18n-DmJF8REU.js";import"./vendor-axios-BuNY4Ty6.js";import"./vendor-head-0qN0jnH0.js";const p={name:"OutletComponent"};function s(c,a,m,_,i,u){const o=e("router-view");return r(),n(o)}const $=t(p,[["render",s]]);export{$ as default};
