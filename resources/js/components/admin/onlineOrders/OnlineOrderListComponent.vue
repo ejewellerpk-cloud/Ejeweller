@@ -684,13 +684,7 @@ export default {
         }
     },
     mounted() {
-        const qStatus = this.$route?.query?.status;
-        if (qStatus !== undefined && qStatus !== null && qStatus !== '') {
-            const parsed = Number(qStatus);
-            if (Number.isFinite(parsed)) {
-                this.props.search.status = parsed;
-            }
-        }
+        this.applyRouteFilters(this.$route?.query || {});
         this.list();
         this.$store.dispatch('onlineOrder/pendingSummary').catch(() => {});
         this.$store.dispatch('user/lists', {
@@ -706,6 +700,15 @@ export default {
         document.removeEventListener('click', this.closeActionMenu);
         window.removeEventListener('resize', this.repositionActionMenu);
         window.removeEventListener('scroll', this.repositionActionMenu, true);
+    },
+    watch: {
+        '$route.query': {
+            deep: true,
+            handler(query) {
+                this.applyRouteFilters(query || {});
+                this.list();
+            },
+        },
     },
     computed: {
         actionMenuOrder() {
@@ -976,6 +979,32 @@ export default {
             const base = String(window.location.origin || ENV.API_URL || '').replace(/\/$/, '');
             window.open(`${base}/track-order?order=${encodeURIComponent(ref)}`, '_blank', 'noopener,noreferrer');
         },
+        applyRouteFilters(query = {}) {
+            // Dashboard deep-links always send `filter`; sync search from those params.
+            const fromDashboard = Object.prototype.hasOwnProperty.call(query, 'filter')
+                || Object.prototype.hasOwnProperty.call(query, 'status')
+                || Object.prototype.hasOwnProperty.call(query, 'from_date')
+                || Object.prototype.hasOwnProperty.call(query, 'to_date');
+
+            if (!fromDashboard) {
+                return;
+            }
+
+            const qStatus = query.status;
+            if (qStatus !== undefined && qStatus !== null && qStatus !== '') {
+                const parsed = Number(qStatus);
+                this.props.search.status = Number.isFinite(parsed) ? parsed : null;
+            } else {
+                this.props.search.status = null;
+            }
+
+            const from = query.from_date || null;
+            const to = query.to_date || null;
+            this.props.search.from_date = from;
+            this.props.search.to_date = to;
+            this.modelValue = from && to ? [from, to] : null;
+            this.props.search.page = 1;
+        },
         search: function () {
             this.list();
         },
@@ -999,6 +1028,9 @@ export default {
             this.props.search.to_date = null;
             this.props.search.user_id = null;
             this.modelValue = null;
+            if (Object.keys(this.$route.query || {}).length) {
+                this.$router.replace({ path: this.$route.path, query: {} });
+            }
             this.list();
         },
         list: function (page = 1) {
