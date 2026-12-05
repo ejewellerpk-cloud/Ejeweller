@@ -32,6 +32,7 @@ class OnlineOrderController extends AdminController implements HasMiddleware
     {
         return [
             new Middleware('permission:online-orders', only: ['index']),
+            new Middleware('permission:online-orders', only: ['pendingSummary']),
             new Middleware('permission:online-orders', only: ['show']),
             new Middleware('permission:online-orders', only: ['export']),
             new Middleware('permission:online-orders', only: ['changeStatus']),
@@ -48,6 +49,21 @@ class OnlineOrderController extends AdminController implements HasMiddleware
     {
         try {
             return OrderDetailsResource::collection($this->orderService->list($request));
+        } catch (Exception $exception) {
+            return response(['status' => false, 'message' => $exception->getMessage()], 422);
+        }
+    }
+
+    /**
+     * Pending (not yet confirmed) online order count + recent rows for admin UI.
+     */
+    public function pendingSummary(): \Illuminate\Http\Response | array | \Illuminate\Contracts\Foundation\Application | \Illuminate\Contracts\Routing\ResponseFactory
+    {
+        try {
+            return [
+                'status' => true,
+                'data' => $this->orderService->pendingOnlineSummary(5),
+            ];
         } catch (Exception $exception) {
             return response(['status' => false, 'message' => $exception->getMessage()], 422);
         }

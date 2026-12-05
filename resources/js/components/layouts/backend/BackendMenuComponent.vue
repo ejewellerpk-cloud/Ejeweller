@@ -23,6 +23,10 @@
                         >
                             <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
                             <span class="db-sidebar-nav-group-label">{{ menuTitle(menu) }}</span>
+                            <span
+                                v-if="groupPendingCounts[menuKey(menu, menuIndex)]"
+                                class="db-sidebar-badge"
+                            >{{ formatBadge(groupPendingCounts[menuKey(menu, menuIndex)]) }}</span>
                             <i class="fa-solid fa-chevron-right db-sidebar-nav-group-chevron"></i>
                         </button>
 
@@ -38,6 +42,11 @@
                                 >
                                     <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
                                     <span class="text-base flex-auto">{{ menuTitle(menu) }}</span>
+                                    <span
+                                        v-if="menuPendingCount(menu)"
+                                        class="db-sidebar-badge"
+                                        :title="menuPendingCount(menu) + ' pending'"
+                                    >{{ formatBadge(menuPendingCount(menu)) }}</span>
                                 </router-link>
                             </li>
                             <li
@@ -52,6 +61,11 @@
                                 >
                                     <i class="text-sm" :class="[resolveMenuIcon(child), iconToneClass(resolveMenuIcon(child))]"></i>
                                     <span class="text-base flex-auto">{{ menuTitle(child) }}</span>
+                                    <span
+                                        v-if="menuPendingCount(child)"
+                                        class="db-sidebar-badge"
+                                        :title="menuPendingCount(child) + ' pending'"
+                                    >{{ formatBadge(menuPendingCount(child)) }}</span>
                                 </router-link>
                             </li>
                         </ul>
@@ -69,6 +83,11 @@
                         >
                             <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
                             <span class="text-base flex-auto">{{ menuTitle(menu) }}</span>
+                            <span
+                                v-if="menuPendingCount(menu)"
+                                class="db-sidebar-badge"
+                                :title="menuPendingCount(menu) + ' pending'"
+                            >{{ formatBadge(menuPendingCount(menu)) }}</span>
                         </router-link>
                     </li>
                 </template>
@@ -189,6 +208,23 @@ export default {
         menus() {
             return this.$store.getters.authMenu || [];
         },
+        pendingOnlineOrders() {
+            return Number(this.$store.getters['onlineOrder/pendingCount'] || 0);
+        },
+        groupPendingCounts() {
+            const counts = {};
+            (this.menus || []).forEach((menu, index) => {
+                if (!this.hasChildren(menu)) return;
+                let sum = this.menuPendingCount(menu);
+                (menu.children || []).forEach((child) => {
+                    sum += this.menuPendingCount(child);
+                });
+                if (sum > 0) {
+                    counts[this.menuKey(menu, index)] = sum;
+                }
+            });
+            return counts;
+        },
     },
     watch: {
         menus: {
@@ -297,6 +333,21 @@ export default {
             }
             return '';
         },
+        isOnlineOrdersMenu(item) {
+            if (!item) return false;
+            const url = String(item.url || '').toLowerCase();
+            const lang = String(item.language || '').toLowerCase();
+            return url === 'online-orders' || lang === 'online_orders';
+        },
+        menuPendingCount(item) {
+            if (!this.isOnlineOrdersMenu(item)) return 0;
+            return this.pendingOnlineOrders > 0 ? this.pendingOnlineOrders : 0;
+        },
+        formatBadge(n) {
+            const count = Number(n || 0);
+            if (count > 99) return '99+';
+            return String(count);
+        },
     },
 };
 </script>
@@ -304,5 +355,28 @@ export default {
 <style scoped>
 .db-sidebar-icon--meta {
     color: #0866ff;
+}
+
+.db-sidebar-badge {
+    flex: 0 0 auto;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+    line-height: 1;
+    color: #fff;
+    background: linear-gradient(180deg, #ef4444, #dc2626);
+    box-shadow: 0 4px 10px rgba(220, 38, 38, 0.28);
+}
+
+.db-sidebar-nav-group-toggle .db-sidebar-badge {
+    margin-inline-start: auto;
+    margin-inline-end: 0.35rem;
 }
 </style>

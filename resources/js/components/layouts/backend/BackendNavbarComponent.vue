@@ -298,6 +298,7 @@ export default {
                         if (topic === "new-order-found" && this.orderNotification.permission) {
                             this.orderNotificationStatus = true;
                             this.orderNotificationMessage = body || "";
+                            this.$store.dispatch("onlineOrder/pendingSummary").catch(() => {});
                         }
                     },
                 });

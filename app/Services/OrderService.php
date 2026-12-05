@@ -38,6 +38,7 @@ use App\Services\PostEx\PostExOrderService;
 use App\Services\PostEx\PostExSettingsService;
 use App\Services\FbCapiService;
 use App\Enums\Activity;
+use Carbon\Carbon;
 
 class OrderService
 {
@@ -520,6 +521,58 @@ class OrderService
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
+    }
+
+    /**
+     * Pending (unconfirmed) online orders for admin sidebar badge + dashboard prompt.
+     *
+     * @return array{count:int, oldest_minutes:?int, recent:list<array<string,mixed>>}
+     */
+    public function pendingOnlineSummary(int $recentLimit = 5): array
+    {
+        $base = Order::query()
+            ->where('status', OrderStatus::PENDING)
+            ->where('order_type', '!=', OrderType::POS);
+
+        $count = (clone $base)->count();
+        $oldestAt = (clone $base)->orderBy('order_datetime')->value('order_datetime');
+        $oldestMinutes = null;
+        if ($oldestAt) {
+            try {
+                $oldestMinutes = max(0, (int) Carbon::parse($oldestAt)->diffInMinutes(now()));
+            } catch (\Throwable) {
+                $oldestMinutes = null;
+            }
+        }
+
+        $recentLimit = max(1, min(10, $recentLimit));
+        $recent = (clone $base)
+            ->with(['user:id,name,phone', 'shippingAddress'])
+            ->orderByDesc('id')
+            ->limit($recentLimit)
+            ->get()
+            ->map(function (Order $order) {
+                return [
+                    'id' => (int) $order->id,
+                    'order_serial_no' => (string) $order->order_serial_no,
+                    'customer_name' => (string) (
+                        $order->shippingAddress?->full_name
+                        ?: $order->user?->name
+                        ?: 'Guest'
+                    ),
+                    'total' => AppLibrary::currencyAmountFormat($order->total),
+                    'order_datetime' => AppLibrary::datetime($order->order_datetime),
+                    'source' => (int) ($order->source ?? 0),
+                ];
+            })
+            ->values()
+            ->all();
+
+        return [
+            'count' => $count,
+            'oldest_minutes' => $oldestMinutes,
+            'recent' => $recent,
+        ];
     }
 
     /**

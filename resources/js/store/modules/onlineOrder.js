@@ -13,6 +13,10 @@ export const onlineOrder = {
         orderUser: {},
         orderAddress: {},
         outletAddress: {},
+        pendingCount: 0,
+        pendingOldestMinutes: null,
+        pendingRecent: [],
+        pendingFetchedAt: null,
         temp: {
             temp_id: null,
             isEditing: false,
@@ -43,11 +47,31 @@ export const onlineOrder = {
         outletAddress: function (state) {
             return state.outletAddress;
         },
+        pendingCount: function (state) {
+            return state.pendingCount;
+        },
+        pendingOldestMinutes: function (state) {
+            return state.pendingOldestMinutes;
+        },
+        pendingRecent: function (state) {
+            return state.pendingRecent;
+        },
         temp: function (state) {
             return state.temp;
         }
     },
     actions: {
+        pendingSummary: function (context) {
+            return new Promise((resolve, reject) => {
+                axios.get('admin/online-order/pending-summary').then((res) => {
+                    const data = res.data?.data || {};
+                    context.commit('pendingSummary', data);
+                    resolve(res);
+                }).catch((err) => {
+                    reject(err);
+                });
+            });
+        },
         lists: function (context, payload) {
             return new Promise((resolve, reject) => {
                 let url = 'admin/online-order';
@@ -94,6 +118,7 @@ export const onlineOrder = {
             return new Promise((resolve, reject) => {
                 axios.post(`admin/online-order/change-status/${payload.id}`,payload).then((res) => {
                     context.commit('show', res.data.data);
+                    context.dispatch('pendingSummary').catch(() => {});
                     resolve(res);
                 }).catch((err) => {
                     reject(err);
@@ -128,6 +153,7 @@ export const onlineOrder = {
             return new Promise((resolve, reject) => {
                 axios.delete(`admin/online-order/${payload.id}`).then((res) => {
                     context.commit('destroy', payload.id);
+                    context.dispatch('pendingSummary').catch(() => {});
                     resolve(res);
                 }).catch((err) => {
                     reject(err);
@@ -188,6 +214,14 @@ export const onlineOrder = {
         reset: function(state) {
             state.temp.temp_id = null;
             state.temp.isEditing = false;
-        }
+        },
+        pendingSummary: function (state, payload) {
+            state.pendingCount = Number(payload?.count || 0);
+            state.pendingOldestMinutes = payload?.oldest_minutes != null
+                ? Number(payload.oldest_minutes)
+                : null;
+            state.pendingRecent = Array.isArray(payload?.recent) ? payload.recent : [];
+            state.pendingFetchedAt = Date.now();
+        },
     },
 }

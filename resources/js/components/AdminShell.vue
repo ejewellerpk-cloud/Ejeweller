@@ -25,6 +25,11 @@ export default {
         BackendMenuComponent,
         BackendAiSidebarComponent,
     },
+    data() {
+        return {
+            pendingPollTimer: null,
+        };
+    },
     beforeMount() {
         document.body.classList.remove("theme-frontend");
         this.displayModeDefine();
@@ -38,12 +43,24 @@ export default {
             });
         }).catch(() => {});
     },
+    mounted() {
+        if (this.logged) {
+            this.startPendingOrderPoll();
+        }
+    },
+    beforeUnmount() {
+        this.stopPendingOrderPoll();
+    },
     computed: {
         logged() {
             return this.$store.getters.authStatus;
         },
         displayMode() {
             return this.$store.getters["globalState/lists"].display_mode;
+        },
+        canSeeOnlineOrders() {
+            const permissions = this.$store.getters.authPermission || [];
+            return permissions.some((p) => p.name === 'online-orders' && p.access === true);
         },
     },
     methods: {
@@ -54,10 +71,33 @@ export default {
             }
             document.documentElement.setAttribute("dir", dir);
         },
+        refreshPendingOrders() {
+            if (!this.logged || !this.canSeeOnlineOrders) return;
+            this.$store.dispatch('onlineOrder/pendingSummary').catch(() => {});
+        },
+        startPendingOrderPoll() {
+            this.stopPendingOrderPoll();
+            if (!this.logged || !this.canSeeOnlineOrders) return;
+            this.refreshPendingOrders();
+            this.pendingPollTimer = setInterval(() => {
+                if (document.hidden) return;
+                this.refreshPendingOrders();
+            }, 45000);
+        },
+        stopPendingOrderPoll() {
+            if (this.pendingPollTimer) {
+                clearInterval(this.pendingPollTimer);
+                this.pendingPollTimer = null;
+            }
+        },
     },
     watch: {
         displayMode() {
             this.displayModeDefine();
+        },
+        logged(isLogged) {
+            if (isLogged) this.startPendingOrderPoll();
+            else this.stopPendingOrderPoll();
         },
     },
 };

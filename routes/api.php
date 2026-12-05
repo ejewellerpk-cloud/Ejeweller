@@ -930,6 +930,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
 
     Route::prefix('online-order')->name('onlineOrder.')->group(function () {
         Route::get('/', [OnlineOrderController::class, 'index']);
+        Route::get('/pending-summary', [OnlineOrderController::class, 'pendingSummary']);
         Route::get('/show/{order}', [OnlineOrderController::class, 'show']);
         Route::delete('/{order}', [OnlineOrderController::class, 'destroy']);
         Route::get('/export', [OnlineOrderController::class, 'export']);

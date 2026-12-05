@@ -684,7 +684,15 @@ export default {
         }
     },
     mounted() {
+        const qStatus = this.$route?.query?.status;
+        if (qStatus !== undefined && qStatus !== null && qStatus !== '') {
+            const parsed = Number(qStatus);
+            if (Number.isFinite(parsed)) {
+                this.props.search.status = parsed;
+            }
+        }
         this.list();
+        this.$store.dispatch('onlineOrder/pendingSummary').catch(() => {});
         this.$store.dispatch('user/lists', {
             order_column: 'id',
             order_type: 'asc',
@@ -874,6 +882,7 @@ export default {
         },
         onCancelModalDone() {
             this.list(this.props.search.page);
+            this.$store.dispatch('onlineOrder/pendingSummary').catch(() => {});
         },
         hasCustomerNote(order) {
             return String(order?.note || '').trim() !== '';
@@ -1031,6 +1040,7 @@ export default {
             }
             this.selectedOrderIds = [];
             this.list(this.props.search.page);
+            this.$store.dispatch('onlineOrder/pendingSummary').catch(() => {});
         },
         rowSetStatus: function (order, status) {
             if (!order?.id || !status) {
@@ -1058,6 +1068,7 @@ export default {
             }).then(() => {
                 alertService.successFlip(1, this.$t('label.status'));
                 this.list(this.props.search.page);
+                this.$store.dispatch('onlineOrder/pendingSummary').catch(() => {});
             }).catch((err) => {
                 alertService.error(err?.response?.data?.message || err?.message || this.$t('message.something_wrong'));
             }).finally(() => {
