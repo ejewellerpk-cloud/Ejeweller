@@ -103,7 +103,7 @@
                     </div>
 
                     <div class="media-explorer__commandbar-right">
-                        <label v-if="mediaList && mediaList.length > 0" class="media-explorer__select-all">
+                        <label v-if="mediaList && mediaList.length > 0 && !loading" class="media-explorer__select-all">
                             <input type="checkbox" :checked="allSelected" :indeterminate.prop="someSelected && !allSelected" @change="toggleSelectAll" />
                             <span>Select all</span>
                         </label>
@@ -124,6 +124,12 @@
                     </div>
                 </div>
 
+                <div v-if="loading && !isUploading" class="media-explorer__empty media-explorer__loading">
+                    <i class="fa-solid fa-circle-notch animate-spin text-3xl text-primary mb-3"></i>
+                    <p class="text-sm font-medium text-slate-500">Loading media…</p>
+                </div>
+
+                <template v-else>
                 <!-- Icon views -->
                 <div v-if="viewMode !== 'list'" class="media-explorer__grid" :class="'media-explorer__grid--' + viewMode">
                     <div v-for="asset in mediaList" :key="asset.id"
@@ -200,6 +206,7 @@
                         Upload images
                     </button>
                 </div>
+                </template>
 
                 <!-- Pagination -->
                 <div v-if="pagination.totalPages > 1" class="media-explorer__pagination">
@@ -298,10 +305,13 @@ export default {
         },
         fetchMedia(page = 1) {
             this.clearSelection();
+            this.loading = true;
             this.lists({
                 page: page,
                 search: this.search,
                 folder: this.selectedFolder,
+            }).catch(() => {}).finally(() => {
+                this.loading = false;
             });
         },
         selectFolder(folderId) {

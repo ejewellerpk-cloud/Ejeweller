@@ -39,8 +39,14 @@ class MediaController extends Controller implements HasMiddleware
             $files = [];
         }
 
+        $files = $this->mediaAssetService->mergeSpatieFilesForFolder($folder, $files);
+
         $imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
-        $files = array_values(array_filter($files, function ($file) use ($imageExtensions) {
+        $files = array_values(array_filter($files, function ($file) use ($imageExtensions, $disk) {
+            if (!$disk->exists($file)) {
+                return false;
+            }
+
             $isImage = in_array(strtolower(pathinfo($file, PATHINFO_EXTENSION)), $imageExtensions);
             $isConversion = str_contains($file, '/conversions/') || str_contains($file, '/responsive-images/');
 
