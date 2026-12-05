@@ -228,15 +228,35 @@
                     <tbody class="db-table-body" v-if="products.length > 0">
                         <tr class="db-table-body-tr" v-for="product in products" :key="product">
                             <td class="db-table-body-td">
-                                <div class="flex items-center gap-2">
-                                    <span>{{ textShortener(product.name, 40) }}</span>
-                                    <span v-if="product.videos && product.videos.length > 0" 
-                                          class="flex items-center justify-center w-5 h-5 rounded-full bg-red-100 text-red-600 shadow-sm shrink-0"
-                                          :title="product.videos.length + ' video(s) uploaded'">
-                                        <svg class="w-2.5 h-2.5 fill-current ml-0.5" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                                            <path d="M7 6v12l10-6z"/>
-                                        </svg>
-                                    </span>
+                                <div class="flex items-center gap-3 min-w-[220px]">
+                                    <div class="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[#EFF0F6] bg-[#F7F7FC] shadow-sm">
+                                        <img
+                                            v-if="product.cover"
+                                            :src="product.cover"
+                                            :alt="product.name"
+                                            class="h-full w-full object-cover"
+                                            loading="lazy"
+                                            @error="onThumbError"
+                                        />
+                                        <div
+                                            v-else
+                                            class="flex h-full w-full items-center justify-center text-slate-300"
+                                        >
+                                            <i class="lab lab-line-items text-lg"></i>
+                                        </div>
+                                    </div>
+                                    <div class="min-w-0 flex items-center gap-2">
+                                        <span class="font-medium text-heading leading-5">{{ textShortener(product.name, 40) }}</span>
+                                        <span
+                                            v-if="product.videos && product.videos.length > 0"
+                                            class="flex items-center justify-center w-5 h-5 rounded-full bg-red-100 text-red-600 shadow-sm shrink-0"
+                                            :title="product.videos.length + ' video(s) uploaded'"
+                                        >
+                                            <svg class="w-2.5 h-2.5 fill-current ml-0.5" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                                                <path d="M7 6v12l10-6z"/>
+                                            </svg>
+                                        </span>
+                                    </div>
                                 </div>
                             </td>
                             <td class="db-table-body-td">{{ product.category_name }}</td>
@@ -456,6 +476,18 @@ export default {
         },
         textShortener: function (text, number = 30) {
             return appService.textShortener(text, number);
+        },
+        onThumbError(event) {
+            const img = event?.target;
+            if (!img) return;
+            img.style.display = "none";
+            const wrap = img.parentElement;
+            if (!wrap || wrap.querySelector(".product-thumb-fallback")) return;
+            const fallback = document.createElement("div");
+            fallback.className =
+                "product-thumb-fallback flex h-full w-full items-center justify-center text-slate-300";
+            fallback.innerHTML = '<i class="lab lab-line-items text-lg"></i>';
+            wrap.appendChild(fallback);
         },
         numberOnly: function (e) {
             return appService.floatNumber(e);
