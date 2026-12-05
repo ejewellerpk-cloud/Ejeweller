@@ -5,10 +5,10 @@
             <button
                 type="button"
                 @click="toggleSidebar"
-                class="db-header-nav w-9 h-9 rounded-xl text-heading bg-slate-100 hover:bg-slate-200/80 border border-slate-200/80 flex items-center justify-center transition-colors shrink-0"
+                class="db-header-nav w-9 h-9 rounded-xl text-heading bg-white/70 hover:bg-white border border-orange-200/70 shadow-sm flex items-center justify-center transition-colors shrink-0"
                 aria-label="Toggle sidebar"
             >
-                <i class="fa-solid fa-align-left text-sm"></i>
+                <i class="fa-solid fa-align-left text-sm text-orange-600"></i>
             </button>
             <a class="w-28 sm:w-32 flex-shrink-0 min-w-0" href="/" title="Storefront">
                 <img class="w-full max-h-9 object-contain object-left" :src="setting.theme_logo" alt="logo">
@@ -17,7 +17,7 @@
         <div class="flex items-center justify-end gap-1.5 sm:gap-3 shrink-0 min-w-0">
             <div v-if="setting.site_language_switch === enums.activityEnum.ENABLE"
                 class="dropdown-group relative">
-                <button class="dropdown-btn flex items-center gap-2 h-9 px-2 sm:px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 transition-colors">
+                <button class="dropdown-btn flex items-center gap-2 h-9 px-2 sm:px-3 rounded-xl border border-orange-200/70 bg-white/75 hover:bg-white shadow-sm transition-colors">
                     <img :src="language.image" alt="flag" class="w-4 h-4 rounded-full">
                     <span class="hidden md:block whitespace-nowrap text-xs font-semibold capitalize text-heading">
                         {{ language.name }}
@@ -38,7 +38,7 @@
                 href="/"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="w-9 h-9 rounded-xl flex items-center justify-center text-heading bg-slate-100 hover:bg-slate-200/80 border border-slate-200/80 transition-colors shrink-0"
+                class="w-9 h-9 rounded-xl flex items-center justify-center text-sky-600 bg-white/75 hover:bg-white border border-sky-200/70 shadow-sm transition-colors shrink-0"
                 :title="$t('button.view_website') || 'View Website'"
             >
                 <i class="lab lab-line-global lab-font-size-16"></i>
@@ -48,21 +48,21 @@
                 type="button"
                 @click="clearCache"
                 :disabled="clearingCache"
-                class="w-9 h-9 rounded-xl flex items-center justify-center text-heading bg-slate-100 hover:bg-slate-200/80 border border-slate-200/80 transition-colors shrink-0 disabled:opacity-50"
+                class="w-9 h-9 rounded-xl flex items-center justify-center text-teal-600 bg-white/75 hover:bg-white border border-teal-200/70 shadow-sm transition-colors shrink-0 disabled:opacity-50"
                 :title="$t('button.clear_cache') || 'Clear Cache'"
             >
                 <i :class="clearingCache ? 'fa-solid fa-spinner fa-spin text-sm' : 'lab lab-fill-refresh lab-font-size-16'"></i>
             </button>
 
             <router-link v-if="pos.permission"
-                class="w-9 h-9 rounded-xl flex items-center justify-center text-primary bg-primary/10 border border-primary/15 hover:bg-primary/15 transition-colors shrink-0"
+                class="w-9 h-9 rounded-xl flex items-center justify-center text-orange-600 bg-orange-50/90 hover:bg-orange-100 border border-orange-200/80 shadow-sm transition-colors shrink-0"
                 :to="{ path: '/admin/' + pos.url }"
                 :title="$t('menu.pos') || 'POS'">
                 <i class="lab lab-fill-pos lab-font-size-16 font-fill-pos"></i>
             </router-link>
 
             <div class="dropdown-group">
-                <button class="dropdown-btn flex items-center gap-2 h-9 sm:h-10 pl-1 pr-1.5 sm:pr-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 transition-colors">
+                <button class="dropdown-btn flex items-center gap-2 h-9 sm:h-10 pl-1 pr-1.5 sm:pr-2.5 rounded-xl border border-rose-200/70 bg-white/75 hover:bg-white shadow-sm transition-colors">
                     <img class="flex-shrink-0 w-7 h-7 sm:w-8 sm:h-8 object-cover rounded-lg" :src="profileImage" alt="avatar">
                     <h3 class="hidden sm:block whitespace-nowrap text-xs capitalize text-left leading-[15px] text-slate-500">
                         {{ $t('label.hello') }}

@@ -973,7 +973,10 @@
     ====================================*/
     /* HEADER */
     .db-header {
-        @apply fixed top-0 left-0 z-[55] w-full px-4 py-3 sm:px-5 flex items-center justify-between lg:gap-10 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition
+        @apply fixed top-0 left-0 z-[55] w-full px-4 py-3 sm:px-5 flex items-center justify-between lg:gap-10 backdrop-blur-md transition;
+        background: linear-gradient(105deg, #fff7ed 0%, #ffffff 42%, #fff1f2 78%, #ffe4e6 100%);
+        border-bottom: 1px solid rgb(253 186 116 / 0.45);
+        box-shadow: 0 1px 0 rgb(255 255 255 / 0.7) inset, 0 8px 24px rgb(251 113 133 / 0.08);
     }
 
     .db-header-left {
@@ -1065,14 +1068,18 @@
         @apply w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left capitalize transition-colors duration-200 text-slate-600 hover:bg-white hover:text-heading hover:shadow-sm
     }
 
-    .db-sidebar-nav-group-toggle > i:first-child {
-        @apply text-xl text-slate-400 transition-colors duration-200
+    .db-sidebar-nav-group-toggle > i:first-child,
+    .db-sidebar-nav-group-toggle > .db-sidebar-icon {
+        @apply text-xl transition-transform duration-200
     }
 
     .db-sidebar-nav-group-toggle:hover > i:first-child,
+    .db-sidebar-nav-group-toggle:hover > .db-sidebar-icon,
     .db-sidebar-nav-group.is-open > .db-sidebar-nav-group-toggle > i:first-child,
-    .db-sidebar-nav-group.has-active > .db-sidebar-nav-group-toggle > i:first-child {
-        @apply text-primary
+    .db-sidebar-nav-group.is-open > .db-sidebar-nav-group-toggle > .db-sidebar-icon,
+    .db-sidebar-nav-group.has-active > .db-sidebar-nav-group-toggle > i:first-child,
+    .db-sidebar-nav-group.has-active > .db-sidebar-nav-group-toggle > .db-sidebar-icon {
+        transform: scale(1.06);
     }
 
     .db-sidebar-nav-group.is-open > .db-sidebar-nav-group-toggle,
@@ -1081,7 +1088,7 @@
     }
 
     .db-sidebar-nav-group.has-active > .db-sidebar-nav-group-toggle {
-        @apply text-primary
+        @apply text-heading
     }
 
     .db-sidebar-nav-group-label {
@@ -1102,22 +1109,58 @@
         @apply text-primary bg-primary/10 ltr:shadow-[inset_3px_0_0_0_rgb(var(--primary))] rtl:shadow-[inset_-3px_0_0_0_rgb(var(--primary))]
     }
 
-    .db-sidebar-nav-menu.router-link-active i,
-    .db-sidebar-nav-item.active .db-sidebar-nav-menu i {
-        @apply text-primary
+    .db-sidebar-nav-menu.router-link-active .db-sidebar-icon,
+    .db-sidebar-nav-item.active .db-sidebar-nav-menu .db-sidebar-icon {
+        transform: scale(1.06);
     }
 
     .db-sidebar-nav-menu {
         @apply capitalize w-full flex items-center justify-start text-left rounded-xl gap-3 py-2.5 px-3 transition-all duration-200 text-slate-600 hover:bg-white hover:text-heading hover:shadow-sm
     }
 
-    .db-sidebar-nav-menu i {
-        @apply text-xl text-slate-400 transition-colors duration-200
+    .db-sidebar-nav-menu i,
+    .db-sidebar-nav-menu .db-sidebar-icon {
+        @apply text-xl transition-transform duration-200
     }
 
-    .db-sidebar-nav-menu:hover i {
-        @apply text-primary
+    .db-sidebar-nav-menu:hover .db-sidebar-icon {
+        transform: scale(1.06);
     }
+
+    /* Colorful sidebar icons (keep hue; never flatten to slate/primary) */
+    .db-sidebar-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 1.85rem;
+        height: 1.85rem;
+        flex-shrink: 0;
+        border-radius: 0.65rem;
+        font-size: 1rem !important;
+        line-height: 1;
+    }
+
+    .db-sidebar-nav-dropdown .db-sidebar-icon {
+        width: 1.55rem;
+        height: 1.55rem;
+        border-radius: 0.55rem;
+        font-size: 0.9rem !important;
+    }
+
+    .db-sidebar-icon--sky { color: #0284c7; background: rgb(14 165 233 / 0.12); }
+    .db-sidebar-icon--blue { color: #2563eb; background: rgb(59 130 246 / 0.12); }
+    .db-sidebar-icon--cyan { color: #0891b2; background: rgb(6 182 212 / 0.12); }
+    .db-sidebar-icon--teal { color: #0d9488; background: rgb(20 184 166 / 0.12); }
+    .db-sidebar-icon--emerald { color: #059669; background: rgb(16 185 129 / 0.12); }
+    .db-sidebar-icon--lime { color: #65a30d; background: rgb(132 204 22 / 0.14); }
+    .db-sidebar-icon--amber { color: #d97706; background: rgb(245 158 11 / 0.14); }
+    .db-sidebar-icon--orange { color: #ea580c; background: rgb(249 115 22 / 0.14); }
+    .db-sidebar-icon--rose { color: #e11d48; background: rgb(244 63 94 / 0.12); }
+    .db-sidebar-icon--pink { color: #db2777; background: rgb(236 72 153 / 0.12); }
+    .db-sidebar-icon--red { color: #dc2626; background: rgb(239 68 68 / 0.12); }
+    .db-sidebar-icon--slate { color: #475569; background: rgb(100 116 139 / 0.12); }
+    .db-sidebar-icon--meta { color: #0866ff; background: rgb(8 102 255 / 0.12); }
+    .db-sidebar-icon--whatsapp { color: #128c7e; background: rgb(37 211 102 / 0.14); }
 
     .db-sidebar-nav-menu span {
         @apply text-sm font-medium flex-auto ltr:text-left rtl:text-right

@@ -21,7 +21,7 @@
                             class="db-sidebar-nav-group-toggle"
                             @click="toggleGroup(menuKey(menu, menuIndex))"
                         >
-                            <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
+                            <i class="db-sidebar-icon text-sm" :class="[resolveMenuIcon(menu), iconToneClass(menu)]"></i>
                             <span class="db-sidebar-nav-group-label">{{ menuTitle(menu) }}</span>
                             <span
                                 v-if="groupPendingCounts[menuKey(menu, menuIndex)]"
@@ -40,7 +40,7 @@
                                     class="db-sidebar-nav-menu"
                                     @click="onNavClick"
                                 >
-                                    <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
+                                    <i class="db-sidebar-icon text-sm" :class="[resolveMenuIcon(menu), iconToneClass(menu)]"></i>
                                     <span class="text-base flex-auto">{{ menuTitle(menu) }}</span>
                                     <span
                                         v-if="menuPendingCount(menu)"
@@ -59,7 +59,7 @@
                                     class="db-sidebar-nav-menu"
                                     @click="onNavClick"
                                 >
-                                    <i class="text-sm" :class="[resolveMenuIcon(child), iconToneClass(resolveMenuIcon(child))]"></i>
+                                    <i class="db-sidebar-icon text-sm" :class="[resolveMenuIcon(child), iconToneClass(child)]"></i>
                                     <span class="text-base flex-auto">{{ menuTitle(child) }}</span>
                                     <span
                                         v-if="menuPendingCount(child)"
@@ -81,7 +81,7 @@
                             class="db-sidebar-nav-menu"
                             @click="onNavClick"
                         >
-                            <i class="text-sm" :class="[resolveMenuIcon(menu), iconToneClass(resolveMenuIcon(menu))]"></i>
+                            <i class="db-sidebar-icon text-sm" :class="[resolveMenuIcon(menu), iconToneClass(menu)]"></i>
                             <span class="text-base flex-auto">{{ menuTitle(menu) }}</span>
                             <span
                                 v-if="menuPendingCount(menu)"
@@ -101,7 +101,7 @@
                         class="db-sidebar-nav-menu"
                         @click="onNavClick"
                     >
-                        <i class="fa-solid fa-photo-film text-sm"></i>
+                        <i class="db-sidebar-icon fa-solid fa-photo-film text-sm db-sidebar-icon--rose"></i>
                         <span class="text-base flex-auto">Media Manager</span>
                     </router-link>
                 </li>
@@ -336,14 +336,77 @@ export default {
             }
             return 'fa-solid fa-circle';
         },
-        iconToneClass(icon) {
-            if (!icon || typeof icon !== 'string') {
-                return '';
-            }
-            if (icon.includes('fa-meta')) {
+        iconToneClass(item) {
+            const lang = String(item?.language || '').toLowerCase();
+            const url = String(item?.url || '').toLowerCase();
+            const icon = this.resolveMenuIcon(item);
+            if (icon.includes('fa-meta') || lang === 'campaigns' || url === 'campaigns') {
                 return 'db-sidebar-icon--meta';
             }
-            return '';
+
+            const byKey = {
+                dashboard: 'db-sidebar-icon--sky',
+                products: 'db-sidebar-icon--orange',
+                online_orders: 'db-sidebar-icon--emerald',
+                postex_shipments: 'db-sidebar-icon--cyan',
+                catalog: 'db-sidebar-icon--amber',
+                product_categories: 'db-sidebar-icon--amber',
+                product_attributes: 'db-sidebar-icon--lime',
+                product_brands: 'db-sidebar-icon--orange',
+                product_sections: 'db-sidebar-icon--sky',
+                reviews: 'db-sidebar-icon--amber',
+                units: 'db-sidebar-icon--slate',
+                taxes: 'db-sidebar-icon--rose',
+                stock: 'db-sidebar-icon--teal',
+                purchase: 'db-sidebar-icon--blue',
+                damages: 'db-sidebar-icon--red',
+                pos_and_orders: 'db-sidebar-icon--pink',
+                pos: 'db-sidebar-icon--orange',
+                pos_orders: 'db-sidebar-icon--pink',
+                whatsapp_order: 'db-sidebar-icon--whatsapp',
+                whatsapp_orders: 'db-sidebar-icon--whatsapp',
+                return_orders: 'db-sidebar-icon--amber',
+                return_and_refunds: 'db-sidebar-icon--red',
+                promo: 'db-sidebar-icon--rose',
+                coupons: 'db-sidebar-icon--rose',
+                promotions: 'db-sidebar-icon--pink',
+                communications: 'db-sidebar-icon--sky',
+                push_notifications: 'db-sidebar-icon--blue',
+                subscribers: 'db-sidebar-icon--cyan',
+                users: 'db-sidebar-icon--blue',
+                administrators: 'db-sidebar-icon--slate',
+                customers: 'db-sidebar-icon--teal',
+                guests: 'db-sidebar-icon--cyan',
+                employees: 'db-sidebar-icon--sky',
+                accounts: 'db-sidebar-icon--emerald',
+                transactions: 'db-sidebar-icon--emerald',
+                reports: 'db-sidebar-icon--amber',
+                sales_report: 'db-sidebar-icon--orange',
+                products_report: 'db-sidebar-icon--lime',
+                credit_balance_report: 'db-sidebar-icon--teal',
+                setup: 'db-sidebar-icon--slate',
+                settings: 'db-sidebar-icon--slate',
+                intelligence: 'db-sidebar-icon--blue',
+            };
+
+            if (byKey[lang]) return byKey[lang];
+
+            const byUrl = {
+                dashboard: 'db-sidebar-icon--sky',
+                products: 'db-sidebar-icon--orange',
+                'online-orders': 'db-sidebar-icon--emerald',
+                'postex-shipments': 'db-sidebar-icon--cyan',
+                pos: 'db-sidebar-icon--orange',
+                'pos-orders': 'db-sidebar-icon--pink',
+                'whatsapp-order': 'db-sidebar-icon--whatsapp',
+                'whatsapp-orders': 'db-sidebar-icon--whatsapp',
+                campaigns: 'db-sidebar-icon--meta',
+                intelligence: 'db-sidebar-icon--blue',
+                media: 'db-sidebar-icon--rose',
+            };
+            if (byUrl[url]) return byUrl[url];
+
+            return 'db-sidebar-icon--orange';
         },
         isOnlineOrdersMenu(item) {
             if (!item) return false;
@@ -365,10 +428,6 @@ export default {
 </script>
 
 <style scoped>
-.db-sidebar-icon--meta {
-    color: #0866ff;
-}
-
 .db-sidebar-badge {
     flex: 0 0 auto;
     min-width: 1.35rem;
