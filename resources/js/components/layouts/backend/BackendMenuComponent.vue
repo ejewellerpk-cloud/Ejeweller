@@ -130,7 +130,7 @@ const MENU_ICON_FALLBACKS = {
     stock: 'lab lab-line-stock',
     purchase: 'lab lab-line-add-purchase',
     damages: 'lab lab-line-addons',
-    pos_and_orders: 'lab lab-pos',
+    pos_and_orders: 'lab lab-line-pos',
     pos: 'lab lab-line-pos',
     pos_orders: 'lab lab-line-push-notification',
     whatsapp_order: 'lab lab-whatsapp',
@@ -312,9 +312,21 @@ export default {
             }
             return trimmed.split(/\s+/).length >= 2 || trimmed.startsWith('fa-');
         },
+        normalizeIcon(icon) {
+            if (!icon || typeof icon !== 'string') {
+                return '';
+            }
+            const trimmed = icon.trim();
+            // Iconly ships lab-line-pos only — "lab lab-pos" renders blank.
+            if (trimmed === 'lab lab-pos' || trimmed === 'lab-pos') {
+                return 'lab lab-line-pos';
+            }
+            return trimmed;
+        },
         resolveMenuIcon(item) {
-            if (this.isValidIcon(item?.icon)) {
-                return item.icon.trim();
+            const fromDb = this.normalizeIcon(item?.icon);
+            if (this.isValidIcon(fromDb)) {
+                return fromDb;
             }
             if (item?.language && MENU_ICON_FALLBACKS[item.language]) {
                 return MENU_ICON_FALLBACKS[item.language];

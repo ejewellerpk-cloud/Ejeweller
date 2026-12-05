@@ -185,7 +185,7 @@ class MenuTableSeeder extends Seeder
                 'name'       => 'Pos & Orders',
                 'language'   => 'pos_and_orders',
                 'url'        => '#',
-                'icon'       => 'lab lab-pos',
+                'icon'       => 'lab lab-line-pos',
                 'priority'   => 60,
                 'status'     => 1,
                 'created_at' => now(),

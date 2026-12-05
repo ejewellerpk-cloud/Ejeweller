@@ -29,7 +29,7 @@ return new class extends Migration
             'stock' => 'lab lab-line-stock',
             'purchase' => 'lab lab-line-add-purchase',
             'damages' => 'lab lab-line-addons',
-            'pos_and_orders' => 'lab lab-pos',
+            'pos_and_orders' => 'lab lab-line-pos',
             'pos' => 'lab lab-line-pos',
             'pos_orders' => 'lab lab-line-push-notification',
             'whatsapp_order' => 'lab lab-whatsapp',
