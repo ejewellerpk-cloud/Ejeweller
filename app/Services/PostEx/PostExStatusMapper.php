@@ -16,13 +16,46 @@ use App\Enums\OrderStatus;
 class PostExStatusMapper
 {
     /**
+     * PostEx numeric status ID → shop OrderStatus (null = ignore / no shop change).
+     *
+     * @var array<int, int|null>
+     */
+    protected array $statusIdMap = [
+        1  => null, // Unbooked
+        2  => OrderStatus::CONFIRMED, // Booked
+        3  => OrderStatus::ON_THE_WAY, // PostEx WareHouse
+        4  => OrderStatus::ON_THE_WAY, // Out For Delivery
+        5  => OrderStatus::DELIVERED,
+        6  => OrderStatus::REJECTED, // Returned
+        7  => OrderStatus::CANCELED, // Un-Assigned By Me
+        8  => OrderStatus::CANCELED, // Expired
+        9  => OrderStatus::ON_THE_WAY, // Delivery Under Review
+        15 => OrderStatus::ON_THE_WAY, // Picked By PostEx
+        16 => OrderStatus::REJECTED, // Out For Return
+        17 => OrderStatus::ON_THE_WAY, // Attempted
+        18 => OrderStatus::ON_THE_WAY, // En-Route to PostEx warehouse
+    ];
+
+    /**
      * @return int|null Shop OrderStatus constant, or null = no shop status change
      */
-    public function mapToShopStatus(?string $postexStatus): ?int
+    public function mapToShopStatus(?string $postexStatus, int|string|null $statusId = null): ?int
     {
+        if ($statusId !== null && $statusId !== '') {
+            $id = (int) $statusId;
+            if (array_key_exists($id, $this->statusIdMap)) {
+                return $this->statusIdMap[$id];
+            }
+        }
+
         $key = $this->normalize($postexStatus);
         if ($key === '') {
             return null;
+        }
+
+        // API sometimes returns bare numeric status as the status string.
+        if (ctype_digit($key) && array_key_exists((int) $key, $this->statusIdMap)) {
+            return $this->statusIdMap[(int) $key];
         }
 
         if ($this->containsAny($key, ['delivered'])) {

@@ -6,11 +6,15 @@ use App\Enums\Activity;
 use App\Enums\OrderStatus;
 use App\Models\Order;
 use App\Services\OrderService;
+use Carbon\Carbon;
 use Exception;
 use Illuminate\Support\Facades\Log;
 
 class PostExStatusSyncService
 {
+    /** PostEx get-all-order status ID for Delivered. */
+    public const POSTEX_DELIVERED_STATUS_ID = 5;
+
     public function __construct(
         protected PostExSettingsService $settingsService,
         protected PostExApiClient $apiClient,
@@ -32,14 +36,18 @@ class PostExStatusSyncService
     /**
      * Sync PostEx statuses for open booked orders.
      *
-     * @return array{checked: int, updated_postex: int, updated_shop: int, errors: int}
+     * 1) Pull PostEx "Delivered" list (fast path for auto-delivered).
+     * 2) Track remaining open shipments for ON_THE_WAY / returns / etc.
+     *
+     * @return array{checked: int, updated_postex: int, updated_shop: int, delivered: int, errors: int}
      */
-    public function sync(int $chunkSize = 25): array
+    public function sync(int $chunkSize = 25, int $deliveredLookbackDays = 30): array
     {
         $stats = [
             'checked'         => 0,
             'updated_postex'  => 0,
             'updated_shop'    => 0,
+            'delivered'       => 0,
             'errors'          => 0,
         ];
 
@@ -47,6 +55,81 @@ class PostExStatusSyncService
             return $stats;
         }
 
+        $this->syncDeliveredFromPostExList($stats, $deliveredLookbackDays);
+        $this->syncOpenOrdersByTracking($stats, $chunkSize);
+
+        return $stats;
+    }
+
+    /**
+     * Ask PostEx for Delivered parcels in recent windows and mark matching shop orders delivered.
+     *
+     * @param  array{checked: int, updated_postex: int, updated_shop: int, delivered: int, errors: int}  $stats
+     */
+    protected function syncDeliveredFromPostExList(array &$stats, int $lookbackDays): void
+    {
+        $lookbackDays = max(7, min(60, $lookbackDays));
+        $windowDays   = 7;
+        $to           = Carbon::today();
+        $fromLimit    = Carbon::today()->subDays($lookbackDays);
+
+        while ($to->gte($fromLimit)) {
+            $from = $to->copy()->subDays($windowDays - 1);
+            if ($from->lt($fromLimit)) {
+                $from = $fromLimit->copy();
+            }
+
+            try {
+                $response = $this->apiClient->listOrders(
+                    self::POSTEX_DELIVERED_STATUS_ID,
+                    $from->format('Y-m-d'),
+                    $to->format('Y-m-d')
+                );
+                $trackingNumbers = $this->extractTrackingNumbers($response);
+            } catch (Exception $exception) {
+                $stats['errors']++;
+                Log::warning('PostEx delivered list sync failed (' . $from->toDateString() . '–' . $to->toDateString() . '): ' . $exception->getMessage());
+                $to = $from->copy()->subDay();
+                continue;
+            }
+
+            if ($trackingNumbers !== []) {
+                $orders = Order::query()
+                    ->whereIn('postex_tracking_number', $trackingNumbers)
+                    ->whereNotIn('status', [
+                        OrderStatus::DELIVERED,
+                        OrderStatus::CANCELED,
+                        OrderStatus::REJECTED,
+                    ])
+                    ->get();
+
+                foreach ($orders as $order) {
+                    $stats['checked']++;
+                    try {
+                        $result = $this->applyToOrder($order, 'Delivered', self::POSTEX_DELIVERED_STATUS_ID);
+                        if ($result['postex_changed']) {
+                            $stats['updated_postex']++;
+                        }
+                        if ($result['shop_changed']) {
+                            $stats['updated_shop']++;
+                            $stats['delivered']++;
+                        }
+                    } catch (Exception $exception) {
+                        $stats['errors']++;
+                        Log::warning('PostEx delivered apply failed for order ' . $order->id . ': ' . $exception->getMessage());
+                    }
+                }
+            }
+
+            $to = $from->copy()->subDay();
+        }
+    }
+
+    /**
+     * @param  array{checked: int, updated_postex: int, updated_shop: int, delivered: int, errors: int}  $stats
+     */
+    protected function syncOpenOrdersByTracking(array &$stats, int $chunkSize): void
+    {
         $terminal = [OrderStatus::DELIVERED, OrderStatus::CANCELED, OrderStatus::REJECTED];
 
         Order::query()
@@ -68,19 +151,27 @@ class PostExStatusSyncService
                 $statusByTracking = $this->fetchStatuses(array_keys($trackingMap));
 
                 foreach ($trackingMap as $tracking => $order) {
-                    $stats['checked']++;
-                    $postexStatus = $statusByTracking[$tracking] ?? null;
-                    if ($postexStatus === null || $postexStatus === '') {
+                    $payload = $statusByTracking[$tracking] ?? null;
+                    if ($payload === null) {
                         continue;
                     }
 
+                    $stats['checked']++;
                     try {
-                        $result = $this->applyToOrder($order, $postexStatus);
+                        $result = $this->applyToOrder(
+                            $order,
+                            $payload['status'],
+                            $payload['status_id']
+                        );
                         if ($result['postex_changed']) {
                             $stats['updated_postex']++;
                         }
                         if ($result['shop_changed']) {
                             $stats['updated_shop']++;
+                            $mapped = $this->mapper->mapToShopStatus($payload['status'], $payload['status_id']);
+                            if ($mapped === OrderStatus::DELIVERED) {
+                                $stats['delivered']++;
+                            }
                         }
                     } catch (Exception $exception) {
                         $stats['errors']++;
@@ -88,14 +179,12 @@ class PostExStatusSyncService
                     }
                 }
             });
-
-        return $stats;
     }
 
     /**
      * @return array{postex_changed: bool, shop_changed: bool}
      */
-    public function applyToOrder(Order $order, string $postexStatus): array
+    public function applyToOrder(Order $order, string $postexStatus, int|string|null $statusId = null): array
     {
         $result = ['postex_changed' => false, 'shop_changed' => false];
 
@@ -107,7 +196,7 @@ class PostExStatusSyncService
             $order = $order->fresh();
         }
 
-        $mapped = $this->mapper->mapToShopStatus($postexStatus);
+        $mapped = $this->mapper->mapToShopStatus($postexStatus, $statusId);
         if ($mapped === null) {
             return $result;
         }
@@ -124,12 +213,16 @@ class PostExStatusSyncService
         $this->orderService->applyExternalStatus($order, $mapped, $reason);
         $result['shop_changed'] = true;
 
+        if ($mapped === OrderStatus::DELIVERED) {
+            Log::info('PostEx auto-delivered order ' . $order->id . ' (' . $order->postex_tracking_number . ')');
+        }
+
         return $result;
     }
 
     /**
      * @param  list<string>  $trackingNumbers
-     * @return array<string, string> trackingNumber => status
+     * @return array<string, array{status: string, status_id: int|null}>
      */
     protected function fetchStatuses(array $trackingNumbers): array
     {
@@ -137,10 +230,8 @@ class PostExStatusSyncService
 
         try {
             $response = $this->apiClient->trackBulkOrders($trackingNumbers);
-            foreach ($this->extractStatusRows($response) as $tracking => $status) {
-                if ($tracking !== '' && $status !== '') {
-                    $out[$tracking] = $status;
-                }
+            foreach ($this->extractStatusRows($response) as $tracking => $payload) {
+                $out[$tracking] = $payload;
             }
         } catch (Exception $exception) {
             Log::info('PostEx track-bulk failed, falling back to single track: ' . $exception->getMessage());
@@ -152,9 +243,9 @@ class PostExStatusSyncService
             }
             try {
                 $raw = $this->apiClient->trackOrder($tracking);
-                $status = $this->extractSingleStatus($raw);
-                if ($status !== null && $status !== '') {
-                    $out[$tracking] = $status;
+                $payload = $this->extractSingleStatusPayload($raw);
+                if ($payload !== null) {
+                    $out[$tracking] = $payload;
                 }
             } catch (Exception $exception) {
                 Log::info('PostEx track failed for ' . $tracking . ': ' . $exception->getMessage());
@@ -165,7 +256,7 @@ class PostExStatusSyncService
     }
 
     /**
-     * @return array<string, string>
+     * @return array<string, array{status: string, status_id: int|null}>
      */
     protected function extractStatusRows(array $response): array
     {
@@ -191,15 +282,25 @@ class PostExStatusSyncService
                 ?? $row['status']
                 ?? ''
             );
-            if ($tracking !== '' && $status !== '') {
-                $out[$tracking] = $status;
+            $statusId = $row['transactionStatusId']
+                ?? $row['orderStatusId']
+                ?? $row['statusId']
+                ?? null;
+            if ($tracking !== '' && ($status !== '' || $statusId !== null)) {
+                $out[$tracking] = [
+                    'status'    => $status !== '' ? $status : (string) $statusId,
+                    'status_id' => $statusId !== null && $statusId !== '' ? (int) $statusId : null,
+                ];
             }
         }
 
         return $out;
     }
 
-    protected function extractSingleStatus(array $raw): ?string
+    /**
+     * @return array{status: string, status_id: int|null}|null
+     */
+    protected function extractSingleStatusPayload(array $raw): ?array
     {
         $dist = $raw['dist'] ?? null;
         if (is_array($dist) && array_is_list($dist)) {
@@ -213,7 +314,45 @@ class PostExStatusSyncService
             ?? $dist['orderStatus']
             ?? $dist['shipmentStatus']
             ?? null;
+        $statusId = $dist['transactionStatusId']
+            ?? $dist['orderStatusId']
+            ?? $dist['statusId']
+            ?? null;
 
-        return $status !== null && $status !== '' ? (string) $status : null;
+        if (($status === null || $status === '') && $statusId === null) {
+            return null;
+        }
+
+        return [
+            'status'    => $status !== null && $status !== '' ? (string) $status : (string) $statusId,
+            'status_id' => $statusId !== null && $statusId !== '' ? (int) $statusId : null,
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function extractTrackingNumbers(array $response): array
+    {
+        $rows = $response['dist'] ?? $response;
+        if (!is_array($rows)) {
+            return [];
+        }
+        if (isset($rows['trackingNumber']) || isset($rows['TrackingNumber'])) {
+            $rows = [$rows];
+        }
+
+        $out = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $tn = trim((string) ($row['trackingNumber'] ?? $row['TrackingNumber'] ?? ''));
+            if ($tn !== '') {
+                $out[] = $tn;
+            }
+        }
+
+        return array_values(array_unique($out));
     }
 }

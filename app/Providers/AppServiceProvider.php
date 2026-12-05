@@ -49,9 +49,11 @@ class AppServiceProvider extends ServiceProvider
 
             /** @var Schedule $schedule */
             $schedule = $this->app->make(Schedule::class);
+            // Auto-mark shop orders Delivered/On the way when PostEx updates (needs cron: schedule:run).
             $schedule->command('postex:sync-statuses')
-                ->everyFifteenMinutes()
-                ->withoutOverlapping(10);
+                ->everyFiveMinutes()
+                ->withoutOverlapping(8)
+                ->appendOutputTo(storage_path('logs/postex-sync.log'));
 
             $schedule->command('campaigns:process-recovery --enqueue')
                 ->everyThirtyMinutes()
