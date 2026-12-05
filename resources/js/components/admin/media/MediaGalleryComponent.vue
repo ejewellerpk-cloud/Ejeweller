@@ -81,16 +81,62 @@
         <!-- Body: sidebar + main -->
         <div class="media-explorer__body">
             <aside class="media-explorer__sidebar">
-                <p class="media-explorer__sidebar-label">Folders</p>
+                <div class="media-explorer__sidebar-head">
+                    <p class="media-explorer__sidebar-label">Folders</p>
+                    <div class="media-explorer__fold-actions">
+                        <button type="button" class="media-explorer__fold-btn" title="Unfold all" @click="expandAllFolders">
+                            <i class="fa-solid fa-folder-open"></i>
+                            <span>Unfold</span>
+                        </button>
+                        <button type="button" class="media-explorer__fold-btn" title="Fold all" @click="collapseAllFolders">
+                            <i class="fa-solid fa-folder"></i>
+                            <span>Fold</span>
+                        </button>
+                    </div>
+                </div>
                 <nav class="media-explorer__folder-list">
-                    <button v-for="folder in flatFolders" :key="folder.id" type="button"
-                        @click="selectFolder(folder.id)"
-                        class="media-explorer__folder-item"
-                        :class="{ 'media-explorer__folder-item--active': selectedFolder === folder.id }"
-                        :style="{ paddingLeft: (10 + folder.depth * 14) + 'px' }">
-                        <i class="fa-solid fa-folder text-[11px] opacity-70"></i>
-                        <span class="truncate">{{ folder.name }}</span>
-                    </button>
+                    <template v-for="folder in folderNodes" :key="folder.id">
+                        <div
+                            class="media-explorer__folder-item"
+                            :class="{ 'media-explorer__folder-item--active': selectedFolder === folder.id }"
+                            role="button"
+                            tabindex="0"
+                            @click="selectFolder(folder.id)"
+                            @keydown.enter.prevent="selectFolder(folder.id)"
+                        >
+                            <span
+                                v-if="folder.hasChildren"
+                                class="media-explorer__folder-chevron"
+                                :title="isFolderExpanded(folder.id) ? 'Fold' : 'Unfold'"
+                                role="button"
+                                tabindex="0"
+                                @click.stop="toggleFolder(folder.id)"
+                                @keydown.enter.prevent.stop="toggleFolder(folder.id)"
+                            >
+                                <i class="fa-solid text-[10px]" :class="isFolderExpanded(folder.id) ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
+                            </span>
+                            <span v-else class="media-explorer__folder-chevron-spacer"></span>
+                            <i class="fa-solid text-[11px] opacity-70" :class="folder.id === 'all' ? 'fa-images' : (isFolderExpanded(folder.id) || !folder.hasChildren ? 'fa-folder-open' : 'fa-folder')"></i>
+                            <span class="truncate">{{ folder.name }}</span>
+                            <span v-if="folder.hasChildren" class="media-explorer__folder-count">{{ folder.children.length }}</span>
+                        </div>
+                        <template v-if="folder.hasChildren && isFolderExpanded(folder.id)">
+                            <div
+                                v-for="child in folder.children"
+                                :key="child.id"
+                                class="media-explorer__folder-item media-explorer__folder-item--child"
+                                :class="{ 'media-explorer__folder-item--active': selectedFolder === child.id }"
+                                role="button"
+                                tabindex="0"
+                                @click="selectFolder(child.id)"
+                                @keydown.enter.prevent="selectFolder(child.id)"
+                            >
+                                <span class="media-explorer__folder-chevron-spacer"></span>
+                                <i class="fa-solid fa-folder text-[11px] opacity-70"></i>
+                                <span class="truncate">{{ child.name }}</span>
+                            </div>
+                        </template>
+                    </template>
                 </nav>
             </aside>
 
@@ -254,6 +300,7 @@ export default {
             queueIdSeed: 0,
             selectedIds: [],
             selectedFolder: 'all',
+            expandedFolders: {},
         }
     },
     computed: {
@@ -263,21 +310,30 @@ export default {
             currentFolder: 'media/currentFolder',
             pagination: 'media/page'
         }),
-        flatFolders() {
-            const items = [];
-            (this.folders || []).forEach((folder) => {
-                items.push({ id: folder.id, name: folder.name, depth: 0 });
-                (folder.children || []).forEach((child) => {
-                    items.push({ id: child.id, name: child.name, depth: 1 });
-                });
+        folderNodes() {
+            return (this.folders || []).map((folder) => {
+                const children = folder.children || [];
+                return {
+                    id: folder.id,
+                    name: folder.name,
+                    children,
+                    hasChildren: children.length > 0,
+                };
             });
-            return items;
         },
         allSelected() {
             return this.mediaList?.length > 0 && this.mediaList.every((asset) => this.selectedIds.includes(asset.id));
         },
         someSelected() {
             return this.selectedIds.length > 0;
+        },
+    },
+    watch: {
+        folders: {
+            immediate: true,
+            handler(list) {
+                this.ensureFoldersExpanded(list || []);
+            },
         },
     },
     mounted() {
@@ -314,8 +370,56 @@ export default {
                 this.loading = false;
             });
         },
+        ensureFoldersExpanded(list) {
+            const next = { ...this.expandedFolders };
+            let changed = false;
+            (list || []).forEach((folder) => {
+                if (!folder?.id || folder.id === 'all') return;
+                if ((folder.children || []).length === 0) return;
+                if (typeof next[folder.id] === 'undefined') {
+                    next[folder.id] = true; // default unfolded
+                    changed = true;
+                }
+            });
+            if (changed) {
+                this.expandedFolders = next;
+            }
+        },
+        isFolderExpanded(folderId) {
+            if (folderId === 'all') return false;
+            return this.expandedFolders[folderId] !== false;
+        },
+        toggleFolder(folderId) {
+            if (!folderId || folderId === 'all') return;
+            this.expandedFolders = {
+                ...this.expandedFolders,
+                [folderId]: !this.isFolderExpanded(folderId),
+            };
+        },
+        expandAllFolders() {
+            const next = { ...this.expandedFolders };
+            this.folderNodes.forEach((folder) => {
+                if (folder.hasChildren) {
+                    next[folder.id] = true;
+                }
+            });
+            this.expandedFolders = next;
+        },
+        collapseAllFolders() {
+            const next = { ...this.expandedFolders };
+            this.folderNodes.forEach((folder) => {
+                if (folder.hasChildren) {
+                    next[folder.id] = false;
+                }
+            });
+            this.expandedFolders = next;
+        },
         selectFolder(folderId) {
             this.selectedFolder = folderId;
+            const parent = this.folderNodes.find((f) => f.id === folderId || f.children.some((c) => c.id === folderId));
+            if (parent?.hasChildren && folderId !== parent.id) {
+                this.expandedFolders = { ...this.expandedFolders, [parent.id]: true };
+            }
             this.fetchMedia(1);
         },
         handleSearch() {
@@ -714,14 +818,80 @@ export default {
     padding: 12px 0;
 }
 
+.media-explorer__sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px 8px 14px;
+}
+
 .media-explorer__sidebar-label {
     font-size: 0.6875rem;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: #94a3b8;
-    padding: 0 14px 8px;
+    padding: 0;
     margin: 0;
+}
+
+.media-explorer__fold-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.media-explorer__fold-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    border: 1px solid #e2e8f0;
+    background: #fff;
+    color: #64748b;
+    font-size: 0.625rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+}
+
+.media-explorer__fold-btn:hover {
+    border-color: rgb(var(--primary));
+    color: rgb(var(--primary));
+}
+
+.media-explorer__folder-chevron,
+.media-explorer__folder-chevron-spacer {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: #94a3b8;
+    border-radius: 4px;
+}
+
+.media-explorer__folder-chevron:hover {
+    background: #e2e8f0;
+    color: #334155;
+}
+
+.media-explorer__folder-item--child {
+    padding-left: 28px;
+}
+
+.media-explorer__folder-count {
+    margin-left: auto;
+    font-size: 0.625rem;
+    font-weight: 600;
+    color: #94a3b8;
+    background: #f1f5f9;
+    border-radius: 999px;
+    padding: 1px 6px;
 }
 
 .media-explorer__folder-list {

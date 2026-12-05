@@ -31,7 +31,9 @@ class MediaController extends Controller implements HasMiddleware
         $search = strtolower(trim((string) $request->get('search', '')));
         $disk = Storage::disk('public');
 
-        if ($folder === '' || $folder === 'all') {
+        if ($folder !== '' && $folder !== 'all' && !$this->mediaAssetService->isLiveFolder($folder)) {
+            $files = [];
+        } elseif ($folder === '' || $folder === 'all') {
             $files = $disk->allFiles();
         } elseif ($disk->exists($folder)) {
             $files = $disk->allFiles($folder);
@@ -40,6 +42,7 @@ class MediaController extends Controller implements HasMiddleware
         }
 
         $files = $this->mediaAssetService->mergeSpatieFilesForFolder($folder, $files);
+        $files = $this->mediaAssetService->filterLiveAssetPaths($files);
 
         $imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
         $files = array_values(array_filter($files, function ($file) use ($imageExtensions, $disk) {

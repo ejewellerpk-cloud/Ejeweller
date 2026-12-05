@@ -5,11 +5,15 @@ namespace App\Services;
 use App\Models\Product;
 use App\Models\ProductBrand;
 use App\Models\ProductCategory;
+use App\Models\ProductVariation;
 use App\Models\Promotion;
 use App\Models\Slider;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Throwable;
 
 class MediaAssetService
 {
@@ -92,6 +96,11 @@ class MediaAssetService
                 return strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''));
             });
 
+            // Hide empty roots so deleted/orphan sections do not appear.
+            if ($node['children'] === []) {
+                continue;
+            }
+
             $tree[] = $node;
         }
 
@@ -99,31 +108,42 @@ class MediaAssetService
     }
 
     /**
-     * Disk dirs + Spatie product media → folders labeled with product name.
+     * Live products that still have media / on-disk folders — labeled by product name.
      */
     protected function buildProductChildren($disk, string $basePath): array
     {
-        $ids = $this->collectNumericDirectoryIds($disk, $basePath);
+        $liveIds = Product::query()->pluck('id')->map(static fn ($id) => (int) $id)->all();
+        if ($liveIds === []) {
+            return [];
+        }
+        $liveSet = array_fill_keys($liveIds, true);
 
         $fromMedia = Media::query()
             ->where('model_type', Product::class)
+            ->whereIn('model_id', $liveIds)
             ->distinct()
             ->pluck('model_id')
             ->map(static fn ($id) => (int) $id)
             ->all();
 
-        $ids = array_values(array_unique(array_merge($ids, $fromMedia)));
+        $onDisk = array_values(array_filter(
+            $this->collectNumericDirectoryIds($disk, $basePath),
+            static fn (int $id) => isset($liveSet[$id])
+        ));
+
+        $ids = array_values(array_unique(array_merge($fromMedia, $onDisk)));
         if ($ids === []) {
             return [];
         }
 
-        $names = Product::withTrashed()
-            ->whereIn('id', $ids)
-            ->pluck('name', 'id');
+        $names = Product::query()->whereIn('id', $ids)->pluck('name', 'id');
 
         $children = [];
         foreach ($ids as $id) {
-            $label = trim((string) ($names[$id] ?? ''));
+            if (!isset($names[$id])) {
+                continue;
+            }
+            $label = trim((string) $names[$id]);
             $children[] = [
                 'id' => $basePath . '/' . $id,
                 'name' => $label !== '' ? $label : ('Product #' . $id),
@@ -136,22 +156,32 @@ class MediaAssetService
     protected function buildCategoryChildren($disk, string $basePath): array
     {
         $children = [];
-        $ids = $this->collectNumericDirectoryIds($disk, $basePath);
+        $liveIds = ProductCategory::query()->pluck('id')->map(static fn ($id) => (int) $id)->all();
+        $liveSet = array_fill_keys($liveIds, true);
 
         $fromMedia = Media::query()
             ->where('model_type', ProductCategory::class)
+            ->whereIn('model_id', $liveIds)
             ->distinct()
             ->pluck('model_id')
             ->map(static fn ($id) => (int) $id)
             ->all();
 
-        $ids = array_values(array_unique(array_merge($ids, $fromMedia)));
+        $onDisk = array_values(array_filter(
+            $this->collectNumericDirectoryIds($disk, $basePath),
+            static fn (int $id) => isset($liveSet[$id])
+        ));
+
+        $ids = array_values(array_unique(array_merge($fromMedia, $onDisk)));
         $names = $ids === []
             ? collect()
             : ProductCategory::query()->whereIn('id', $ids)->pluck('name', 'id');
 
         foreach ($ids as $id) {
-            $label = trim((string) ($names[$id] ?? ''));
+            if (!isset($names[$id])) {
+                continue;
+            }
+            $label = trim((string) $names[$id]);
             $children[] = [
                 'id' => $basePath . '/' . $id,
                 'name' => $label !== '' ? $label : ('Category #' . $id),
@@ -159,14 +189,23 @@ class MediaAssetService
         }
 
         $brandsPath = $basePath . '/brands';
-        $brandIds = $this->collectNumericDirectoryIds($disk, $brandsPath);
+        $liveBrandIds = ProductBrand::query()->pluck('id')->map(static fn ($id) => (int) $id)->all();
+        $liveBrandSet = array_fill_keys($liveBrandIds, true);
+
         $brandFromMedia = Media::query()
             ->where('model_type', ProductBrand::class)
+            ->whereIn('model_id', $liveBrandIds)
             ->distinct()
             ->pluck('model_id')
             ->map(static fn ($id) => (int) $id)
             ->all();
-        $brandIds = array_values(array_unique(array_merge($brandIds, $brandFromMedia)));
+
+        $brandOnDisk = array_values(array_filter(
+            $this->collectNumericDirectoryIds($disk, $brandsPath),
+            static fn (int $id) => isset($liveBrandSet[$id])
+        ));
+
+        $brandIds = array_values(array_unique(array_merge($brandFromMedia, $brandOnDisk)));
 
         if ($brandIds !== []) {
             $brandNames = ProductBrand::query()
@@ -174,7 +213,10 @@ class MediaAssetService
                 ->pluck('name', 'id');
 
             foreach ($brandIds as $id) {
-                $label = trim((string) ($brandNames[$id] ?? ''));
+                if (!isset($brandNames[$id])) {
+                    continue;
+                }
+                $label = trim((string) $brandNames[$id]);
                 $children[] = [
                     'id' => $brandsPath . '/' . $id,
                     'name' => $label !== '' ? ('Brand · ' . $label) : ('Brand #' . $id),
@@ -187,18 +229,25 @@ class MediaAssetService
 
     protected function buildBarcodeChildren($disk, string $basePath): array
     {
-        $ids = $this->collectNumericDirectoryIds($disk, $basePath);
+        $liveIds = Product::query()->pluck('id')->map(static fn ($id) => (int) $id)->all();
+        $liveSet = array_fill_keys($liveIds, true);
+
+        $ids = array_values(array_filter(
+            $this->collectNumericDirectoryIds($disk, $basePath),
+            static fn (int $id) => isset($liveSet[$id])
+        ));
         if ($ids === []) {
             return [];
         }
 
-        $names = Product::withTrashed()
-            ->whereIn('id', $ids)
-            ->pluck('name', 'id');
+        $names = Product::query()->whereIn('id', $ids)->pluck('name', 'id');
 
         $children = [];
         foreach ($ids as $id) {
-            $label = trim((string) ($names[$id] ?? ''));
+            if (!isset($names[$id])) {
+                continue;
+            }
+            $label = trim((string) $names[$id]);
             $children[] = [
                 'id' => $basePath . '/' . $id,
                 'name' => $label !== '' ? ($label . ' · barcode') : ('Barcode #' . $id),
@@ -246,7 +295,13 @@ class MediaAssetService
             ->map(static fn ($id) => (int) $id)
             ->all();
 
-        $ids = array_values(array_unique(array_merge($ids, $fromMedia)));
+        $liveIds = $modelClass::query()->pluck('id')->map(static fn ($id) => (int) $id)->all();
+        $liveSet = array_fill_keys($liveIds, true);
+
+        $ids = array_values(array_filter(
+            array_unique(array_merge($ids, $fromMedia)),
+            static fn ($id) => isset($liveSet[(int) $id])
+        ));
         if ($ids === []) {
             return [];
         }
@@ -257,7 +312,10 @@ class MediaAssetService
 
         $children = [];
         foreach ($ids as $id) {
-            $label = trim((string) ($names[$id] ?? ''));
+            if (!isset($names[$id])) {
+                continue;
+            }
+            $label = trim((string) $names[$id]);
             $children[] = [
                 'id' => $basePath . '/' . $id,
                 'name' => $label !== '' ? $label : ($fallbackPrefix . $id),
@@ -306,6 +364,10 @@ class MediaAssetService
         }
 
         $productId = (int) $matches[1];
+        if (!Product::query()->whereKey($productId)->exists()) {
+            return [];
+        }
+
         $existing = array_fill_keys($files, true);
 
         Media::query()
@@ -323,6 +385,159 @@ class MediaAssetService
             });
 
         return $files;
+    }
+
+    /**
+     * Whether a gallery folder path belongs to a still-live entity.
+     */
+    public function isLiveFolder(string $folder): bool
+    {
+        $folder = trim(str_replace('\\', '/', $folder), '/');
+        if ($folder === '' || $folder === 'all') {
+            return true;
+        }
+
+        if (preg_match('#^media/products/(\d+)$#', $folder, $m)) {
+            return Product::query()->whereKey((int) $m[1])->exists();
+        }
+        if (preg_match('#^media/categories/brands/(\d+)$#', $folder, $m)) {
+            return ProductBrand::query()->whereKey((int) $m[1])->exists();
+        }
+        if (preg_match('#^media/categories/(\d+)$#', $folder, $m)) {
+            return ProductCategory::query()->whereKey((int) $m[1])->exists();
+        }
+        if (preg_match('#^media/promotions/(\d+)$#', $folder, $m)) {
+            return Promotion::query()->whereKey((int) $m[1])->exists();
+        }
+        if (preg_match('#^media/sliders/(\d+)$#', $folder, $m)) {
+            return Slider::query()->whereKey((int) $m[1])->exists();
+        }
+        if (preg_match('#^media/barcodes/(\d+)$#', $folder, $m)) {
+            return Product::query()->whereKey((int) $m[1])->exists();
+        }
+        if (str_starts_with($folder, 'media/icons')) {
+            return true;
+        }
+        if (str_starts_with($folder, 'media/miscellaneous')) {
+            return true;
+        }
+        foreach (array_keys(self::ROOT_FOLDERS) as $root) {
+            if ($folder === 'media/' . $root) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Keep only files that belong to live models / allowed live folders.
+     *
+     * @param  list<string>  $files
+     * @return list<string>
+     */
+    public function filterLiveAssetPaths(array $files): array
+    {
+        $liveMediaIds = [];
+        Media::query()
+            ->where('disk', 'public')
+            ->orderBy('id')
+            ->chunkById(200, function ($chunk) use (&$liveMediaIds) {
+                foreach ($chunk as $media) {
+                    if ($this->mediaBelongsToLiveModel($media)) {
+                        $liveMediaIds[(int) $media->id] = true;
+                    }
+                }
+            });
+
+        $liveProductIds = array_fill_keys(
+            Product::query()->pluck('id')->map(static fn ($id) => (int) $id)->all(),
+            true
+        );
+        $liveCategoryIds = array_fill_keys(
+            ProductCategory::query()->pluck('id')->map(static fn ($id) => (int) $id)->all(),
+            true
+        );
+        $liveBrandIds = array_fill_keys(
+            ProductBrand::query()->pluck('id')->map(static fn ($id) => (int) $id)->all(),
+            true
+        );
+        $livePromotionIds = array_fill_keys(
+            Promotion::query()->pluck('id')->map(static fn ($id) => (int) $id)->all(),
+            true
+        );
+        $liveSliderIds = array_fill_keys(
+            Slider::query()->pluck('id')->map(static fn ($id) => (int) $id)->all(),
+            true
+        );
+
+        return array_values(array_filter($files, function (string $file) use (
+            $liveMediaIds,
+            $liveProductIds,
+            $liveCategoryIds,
+            $liveBrandIds,
+            $livePromotionIds,
+            $liveSliderIds
+        ) {
+            $file = str_replace('\\', '/', $file);
+
+            if (preg_match('#^media/products/(\d+)(?:/|$)#', $file, $m)) {
+                return isset($liveProductIds[(int) $m[1]]);
+            }
+            if (preg_match('#^media/categories/brands/(\d+)(?:/|$)#', $file, $m)) {
+                return isset($liveBrandIds[(int) $m[1]]);
+            }
+            if (preg_match('#^media/categories/(\d+)(?:/|$)#', $file, $m)) {
+                return isset($liveCategoryIds[(int) $m[1]]);
+            }
+            if (preg_match('#^media/promotions/(\d+)(?:/|$)#', $file, $m)) {
+                return isset($livePromotionIds[(int) $m[1]]);
+            }
+            if (preg_match('#^media/sliders/(\d+)(?:/|$)#', $file, $m)) {
+                return isset($liveSliderIds[(int) $m[1]]);
+            }
+            if (preg_match('#^media/barcodes/(\d+)(?:/|$)#', $file, $m)) {
+                return isset($liveProductIds[(int) $m[1]]);
+            }
+            if (str_starts_with($file, 'media/icons/')) {
+                return true;
+            }
+            if (str_starts_with($file, 'media/miscellaneous/')) {
+                return true;
+            }
+
+            // Legacy `{media_id}/file` — keep only if that media row is still live.
+            if (preg_match('#^(\d+)/#', $file, $m)) {
+                return isset($liveMediaIds[(int) $m[1]]);
+            }
+
+            return false;
+        }));
+    }
+
+    public function mediaBelongsToLiveModel(Media $media): bool
+    {
+        try {
+            $model = $media->model;
+        } catch (Throwable) {
+            return false;
+        }
+
+        if (!$model instanceof Model) {
+            return false;
+        }
+
+        if (in_array(SoftDeletes::class, class_uses_recursive($model), true) && method_exists($model, 'trashed') && $model->trashed()) {
+            return false;
+        }
+
+        if ($model instanceof ProductVariation) {
+            $productId = (int) ($model->product_id ?? 0);
+
+            return $productId > 0 && Product::query()->whereKey($productId)->exists();
+        }
+
+        return true;
     }
 
     public function detachMediaRecord(Media $media): void
