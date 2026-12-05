@@ -286,7 +286,7 @@ class FrontendOrderService
                     }
                 }
 
-                $this->order->order_serial_no = date('dmy') . $this->order->id;
+                $this->order->order_serial_no = Order::makeSerialNo((int) $this->order->id);
                 $this->order->save();
 
                 if ($request->order_type == OrderType::DELIVERY) {

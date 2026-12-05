@@ -174,4 +174,15 @@ class Order extends Model
             default => 'Swich',
         };
     }
+
+    /**
+     * Stable order number: DDMMYY-###### (always same shape).
+     * Old format was date('dmy').$id which jumped length at id 100 (05122699 vs 051226100).
+     */
+    public static function makeSerialNo(int $orderId, ?\DateTimeInterface $at = null): string
+    {
+        $stamp = $at ? $at->format('dmy') : date('dmy');
+
+        return $stamp . '-' . str_pad((string) max(0, $orderId), 6, '0', STR_PAD_LEFT);
+    }
 }
