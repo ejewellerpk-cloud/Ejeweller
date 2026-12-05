@@ -245,17 +245,31 @@
                                             <i class="lab lab-line-items text-lg"></i>
                                         </div>
                                     </div>
-                                    <div class="min-w-0 flex items-center gap-2">
-                                        <span class="font-medium text-heading leading-5">{{ textShortener(product.name, 40) }}</span>
-                                        <span
-                                            v-if="product.videos && product.videos.length > 0"
-                                            class="flex items-center justify-center w-5 h-5 rounded-full bg-red-100 text-red-600 shadow-sm shrink-0"
-                                            :title="product.videos.length + ' video(s) uploaded'"
-                                        >
-                                            <svg class="w-2.5 h-2.5 fill-current ml-0.5" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                                                <path d="M7 6v12l10-6z"/>
-                                            </svg>
-                                        </span>
+                                    <div class="min-w-0">
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="font-medium text-heading leading-5" :title="product.name">{{ textShortener(product.name, 40) }}</span>
+                                            <button
+                                                type="button"
+                                                class="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded-md text-slate-400 hover:text-primary hover:bg-primary/10 transition hidden-print"
+                                                :title="copiedProductId === product.id ? 'Copied!' : 'Copy product name'"
+                                                @click.stop="copyProductName(product)"
+                                            >
+                                                <i
+                                                    class="text-[11px]"
+                                                    :class="copiedProductId === product.id ? 'fa-solid fa-check text-emerald-500' : 'fa-regular fa-copy'"
+                                                ></i>
+                                            </button>
+                                            <span
+                                                v-if="product.videos && product.videos.length > 0"
+                                                class="flex items-center justify-center w-5 h-5 rounded-full bg-red-100 text-red-600 shadow-sm shrink-0"
+                                                :title="product.videos.length + ' video(s) uploaded'"
+                                            >
+                                                <svg class="w-2.5 h-2.5 fill-current ml-0.5" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                                                    <path d="M7 6v12l10-6z"/>
+                                                </svg>
+                                            </span>
+                                        </div>
+                                        <p class="text-[11px] text-slate-400 mt-0.5 leading-none">ID: {{ product.id }}</p>
                                     </div>
                                 </div>
                             </td>
@@ -415,6 +429,8 @@ export default {
             },
             productCategories: [],
             ENV: ENV,
+            copiedProductId: null,
+            copyResetTimer: null,
         }
     },
     computed: {
@@ -488,6 +504,49 @@ export default {
                 "product-thumb-fallback flex h-full w-full items-center justify-center text-slate-300";
             fallback.innerHTML = '<i class="lab lab-line-items text-lg"></i>';
             wrap.appendChild(fallback);
+        },
+        copyProductName(product) {
+            const name = (product?.name || "").trim();
+            if (!name) return;
+
+            const markCopied = () => {
+                if (this.copyResetTimer) {
+                    clearTimeout(this.copyResetTimer);
+                }
+                this.copiedProductId = product.id;
+                this.copyResetTimer = setTimeout(() => {
+                    this.copiedProductId = null;
+                    this.copyResetTimer = null;
+                }, 1500);
+                alertService.success("Product name copied");
+            };
+
+            if (navigator.clipboard?.writeText) {
+                navigator.clipboard.writeText(name).then(markCopied).catch(() => {
+                    this.fallbackCopyText(name) && markCopied();
+                });
+                return;
+            }
+
+            if (this.fallbackCopyText(name)) {
+                markCopied();
+            }
+        },
+        fallbackCopyText(text) {
+            try {
+                const area = document.createElement("textarea");
+                area.value = text;
+                area.setAttribute("readonly", "");
+                area.style.position = "fixed";
+                area.style.left = "-9999px";
+                document.body.appendChild(area);
+                area.select();
+                const ok = document.execCommand("copy");
+                document.body.removeChild(area);
+                return ok;
+            } catch (_) {
+                return false;
+            }
         },
         numberOnly: function (e) {
             return appService.floatNumber(e);

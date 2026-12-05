@@ -19,7 +19,19 @@ class MediaAssetService
         'promotions' => 'Promotions',
         'sliders' => 'Sliders',
         'barcodes' => 'Barcodes',
+        'icons' => 'Icons',
         'miscellaneous' => 'Miscellaneous',
+    ];
+
+    public const ICON_FOLDER_LABELS = [
+        'theme' => 'Theme',
+        'pwa' => 'PWA',
+        'benefits' => 'Benefits',
+        'payment-gateways' => 'Payment Gateways',
+        'social-login' => 'Social Login',
+        'languages' => 'Languages',
+        'notifications' => 'Notifications',
+        'outlets' => 'Outlets',
     ];
 
     public function buildFolderTree(): array
@@ -63,6 +75,8 @@ class MediaAssetService
                 );
             } elseif ($slug === 'barcodes') {
                 $node['children'] = $this->buildBarcodeChildren($disk, $basePath);
+            } elseif ($slug === 'icons') {
+                $node['children'] = $this->buildIconChildren($disk, $basePath);
             } else {
                 if ($disk->exists($basePath)) {
                     foreach ($disk->directories($basePath) as $directory) {
@@ -188,6 +202,25 @@ class MediaAssetService
             $children[] = [
                 'id' => $basePath . '/' . $id,
                 'name' => $label !== '' ? ($label . ' · barcode') : ('Barcode #' . $id),
+            ];
+        }
+
+        return $children;
+    }
+
+    protected function buildIconChildren($disk, string $basePath): array
+    {
+        if (!$disk->exists($basePath)) {
+            return [];
+        }
+
+        $children = [];
+        foreach ($disk->directories($basePath) as $directory) {
+            $slug = basename($directory);
+            $label = self::ICON_FOLDER_LABELS[$slug] ?? ucwords(str_replace(['-', '_'], ' ', $slug));
+            $children[] = [
+                'id' => $directory,
+                'name' => $label,
             ];
         }
 
