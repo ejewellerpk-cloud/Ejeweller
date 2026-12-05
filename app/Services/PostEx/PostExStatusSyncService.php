@@ -87,7 +87,7 @@ class PostExStatusSyncService
                 );
                 $trackingNumbers = $this->extractTrackingNumbers($response);
             } catch (Exception $exception) {
-                $stats['errors']++;
+                // Delivered-list is an optimization; tracking sync still covers Delivered.
                 Log::warning('PostEx delivered list sync failed (' . $from->toDateString() . '–' . $to->toDateString() . '): ' . $exception->getMessage());
                 $to = $from->copy()->subDay();
                 continue;

@@ -214,13 +214,12 @@ class PostExApiClient
 
     public function listOrders(int $orderStatusId, string $fromDate, string $toDate): array
     {
-        // Live API requires startDate/endDate (guide sometimes says fromDate/toDate).
+        // Live API (verified): startDate, endDate, orderStatusId
+        // Guide v4.1.9 wrongly documents fromDate/toDate/orderStatusID.
         return $this->decode($this->get('/order/v1/get-all-order', [
-            'orderStatusID' => $orderStatusId,
+            'orderStatusId' => $orderStatusId,
             'startDate'     => $fromDate,
             'endDate'       => $toDate,
-            'fromDate'      => $fromDate,
-            'toDate'        => $toDate,
         ]));
     }
 
