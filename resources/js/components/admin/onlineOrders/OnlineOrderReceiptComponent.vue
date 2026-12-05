@@ -147,7 +147,7 @@
                                 </tr>
                                 <tr>
                                     <td class="pt-1 pb-1 pr-1">{{ $t('label.phone') }}:</td>
-                                    <td class="pt-1 pb-1">{{ address.country_code + '' + address.phone }}</td>
+                                    <td class="pt-1 pb-1">{{ formatPhone(address.country_code, address.phone) }}</td>
                                 </tr>
                                 <tr v-if="order.order_type === enums.orderTypeEnum.DELIVERY">
                                     <td class="pt-1 pb-1 pr-1">{{ $t('label.address') }}:</td>
@@ -173,7 +173,7 @@
                             </tr>
                             <tr>
                                 <td class="pt-1 pb-1 pr-1">{{ $t('label.phone') }}:</td>
-                                <td class="pt-1 pb-1">{{ orderUser.country_code + '' + orderUser.phone }}</td>
+                                <td class="pt-1 pb-1">{{ formatPhone(orderUser.country_code, orderUser.phone) }}</td>
                             </tr>
                             <tr>
                                 <td class="pt-1 pb-1 pr-1">{{ $t('label.outlet') }}:</td>
@@ -210,6 +210,7 @@
 
 <script>
 import print from "vue3-print-nb";
+import appService from "../../../services/appService";
 import orderTypeEnum from "../../../enums/modules/orderTypeEnum";
 import addressTypeEnum from "../../../enums/modules/addressTypeEnum";
 
@@ -253,6 +254,11 @@ export default {
         outletAddress: function () {
             return this.$store.getters['onlineOrder/outletAddress'];
         }
+    },
+    methods: {
+        formatPhone(countryCode, phone) {
+            return appService.formatPhone(countryCode, phone);
+        },
     },
 }
 </script>

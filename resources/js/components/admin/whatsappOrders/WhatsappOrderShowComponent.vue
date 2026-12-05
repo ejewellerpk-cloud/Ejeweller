@@ -27,6 +27,10 @@
                             {{ $t('label.payment_type') }}:
                             <span class="text-heading">{{ order.payment_method_name }}</span>
                         </li>
+                        <li v-if="order.pos_payment_note" class="text-xs">
+                            Payment note:
+                            <span class="text-heading">{{ order.pos_payment_note }}</span>
+                        </li>
                         <li class="text-xs">
                             {{ $t('label.order_type') }}:
                             <span class="text-heading">{{ $t('menu.whatsapp_order') }}</span>
@@ -180,7 +184,7 @@
                             </li>
                             <li v-if="entry.address.phone" class="flex items-center gap-2.5">
                                 <i class="lab lab-line-call-calling lab-font-size-14"></i>
-                                <span class="text-xs" dir="ltr">{{ entry.address.country_code }}{{ entry.address.phone }}</span>
+                                <span class="text-xs" dir="ltr">{{ formatPhone(entry.address.country_code, entry.address.phone) }}</span>
                             </li>
                             <li class="flex items-center gap-2.5">
                                 <i class="lab lab-line-location lab-font-size-14"></i>
@@ -214,7 +218,7 @@
                             </li>
                             <li class="flex items-center gap-2.5">
                                 <i class="lab lab-line-call-calling lab-font-size-14"></i>
-                                <span class="text-xs" dir="ltr">{{ orderUser.country_code }}{{ orderUser.phone }}</span>
+                                <span class="text-xs" dir="ltr">{{ formatPhone(orderUser.country_code, orderUser.phone) }}</span>
                             </li>
                         </ul>
                     </div>
@@ -320,6 +324,9 @@ export default {
         },
         textShortener: function (text, number = 30) {
             return appService.textShortener(text, number);
+        },
+        formatPhone(countryCode, phone) {
+            return appService.formatPhone(countryCode, phone);
         },
         orderStatus: function (e) {
             this.loading.isActive = true;

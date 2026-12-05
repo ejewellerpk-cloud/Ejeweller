@@ -1,1 +1,0 @@
-import{_ as e}from"./globalState-5Zp5MJko.js";import{C as r,k as t,q as n}from"./vendor-i18n-DmJF8REU.js";import"./vendor-axios-BuNY4Ty6.js";import"./vendor-head-0qN0jnH0.js";const p={name:"SupplierComponent"};function s(c,a,m,_,i,u){const o=r("router-view");return t(),n(o)}const $=e(p,[["render",s]]);export{$ as default};

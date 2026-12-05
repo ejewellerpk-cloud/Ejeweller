@@ -179,6 +179,31 @@ export default {
         } catch (error) {}
     },
 
+    /**
+     * Safe phone display — never print JS "null"/"undefined" when country_code is missing.
+     * @param {string|null|undefined} countryCode
+     * @param {string|null|undefined} phone
+     */
+    formatPhone: function (countryCode, phone) {
+        const clean = (value) => {
+            if (value === null || value === undefined) return '';
+            const text = String(value).trim();
+            if (!text || text.toLowerCase() === 'null' || text.toLowerCase() === 'undefined') {
+                return '';
+            }
+            return text;
+        };
+        const code = clean(countryCode);
+        const number = clean(phone);
+        if (!number) return '';
+        if (!code) return number;
+        // Avoid duplicating dial code if phone already starts with it.
+        if (number.startsWith(code) || number.startsWith('+' + code.replace(/^\+/, ''))) {
+            return number;
+        }
+        return `${code}${number}`;
+    },
+
     textShortener: function (text, number = 30) {
         if (text) {
             if (!(text.length < number)) {

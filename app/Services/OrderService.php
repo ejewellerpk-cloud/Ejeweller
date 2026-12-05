@@ -282,6 +282,12 @@ class OrderService
         try {
             DB::transaction(function () use ($request) {
                 $shippingCharge = (float) ($request->shipping_charge ?? 0);
+                $countryCode = $this->normalizeDialCode($request->shipping_country_code);
+                $paymentStatus = (int) ($request->payment_status ?? PaymentStatus::UNPAID);
+                if (! in_array($paymentStatus, [PaymentStatus::PAID, PaymentStatus::UNPAID], true)) {
+                    $paymentStatus = PaymentStatus::UNPAID;
+                }
+                $paymentNote = trim((string) ($request->payment_note ?? ''));
 
                 $this->order = Order::create([
                     'user_id'          => $request->customer_id,
@@ -293,7 +299,8 @@ class OrderService
                     'order_type'       => OrderType::DELIVERY,
                     'source'           => Source::WHATSAPP,
                     'payment_method'   => $request->payment_method,
-                    'payment_status'   => PaymentStatus::UNPAID,
+                    'payment_status'   => $paymentStatus,
+                    'pos_payment_note' => $paymentNote !== '' ? $paymentNote : null,
                     'status'           => OrderStatus::PENDING,
                     'order_datetime'   => date('Y-m-d H:i:s'),
                     'active'           => Ask::YES,
@@ -347,7 +354,7 @@ class OrderService
                     'address_type' => AddressType::SHIPPING,
                     'full_name'    => $request->shipping_full_name,
                     'email'        => $request->shipping_email,
-                    'country_code' => $request->shipping_country_code,
+                    'country_code' => $countryCode,
                     'phone'        => $request->shipping_phone,
                     'country'      => $request->shipping_country,
                     'address'      => $request->shipping_address,
@@ -364,7 +371,7 @@ class OrderService
                     'address_type' => AddressType::BILLING,
                     'full_name'    => $request->shipping_full_name,
                     'email'        => $request->shipping_email,
-                    'country_code' => $request->shipping_country_code,
+                    'country_code' => $countryCode,
                     'phone'        => $request->shipping_phone,
                     'country'      => $request->shipping_country,
                     'address'      => $request->shipping_address,
@@ -397,6 +404,19 @@ class OrderService
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
+    }
+
+    private function normalizeDialCode(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $text = trim((string) $value);
+        if ($text === '' || strcasecmp($text, 'null') === 0 || strcasecmp($text, 'undefined') === 0) {
+            return null;
+        }
+
+        return $text;
     }
 
     /**

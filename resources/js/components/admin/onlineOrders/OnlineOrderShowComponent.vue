@@ -417,7 +417,7 @@
                             </li>
                             <li class="flex items-center gap-2.5" v-if="entry.address.phone">
                                 <i class="lab lab-line-call-calling lab-font-size-14"></i>
-                                <span class="text-xs" dir="ltr">{{ entry.address.country_code + '' + entry.address.phone }}</span>
+                                <span class="text-xs" dir="ltr">{{ formatPhone(entry.address.country_code, entry.address.phone) }}</span>
                             </li>
 
                             <li class="flex items-center gap-2.5">
@@ -458,8 +458,7 @@
                             </li>
                             <li v-if="orderUser.phone" class="flex items-center gap-2.5">
                                 <i class="lab lab-line-call-calling lab-font-size-14"></i>
-                                <span class="text-xs" dir="ltr">{{ orderUser.country_code + '' + orderUser.phone
-                                    }}</span>
+                                <span class="text-xs" dir="ltr">{{ formatPhone(orderUser.country_code, orderUser.phone) }}</span>
                             </li>
                             <li class="flex items-center gap-2.5">
                                 <i class="lab lab-line-location lab-font-size-14"></i>
@@ -698,6 +697,9 @@ export default {
         },
         textShortener: function (text, number = 30) {
             return appService.textShortener(text, number);
+        },
+        formatPhone(countryCode, phone) {
+            return appService.formatPhone(countryCode, phone);
         },
         printShippingSlip: async function () {
             if (!this.order?.id) {

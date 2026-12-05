@@ -5,9 +5,20 @@ function formatPhone(address) {
     if (!address) {
         return "";
     }
-    const code = address.country_code || "";
-    const phone = address.phone || "";
-    return `${code}${phone}`.trim();
+    const clean = (value) => {
+        if (value === null || value === undefined) return "";
+        const text = String(value).trim();
+        if (!text || text.toLowerCase() === "null" || text.toLowerCase() === "undefined") {
+            return "";
+        }
+        return text;
+    };
+    const code = clean(address.country_code);
+    const phone = clean(address.phone);
+    if (!phone) return "";
+    if (!code) return phone;
+    if (phone.startsWith(code)) return phone;
+    return `${code}${phone}`;
 }
 
 function formatAddress(address) {

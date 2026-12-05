@@ -22,6 +22,8 @@ class WhatsappOrderRequest extends FormRequest
             'shipping_charge'    => ['nullable', 'numeric', 'min:0'],
             'total'              => ['required', 'numeric'],
             'payment_method'     => ['required', 'numeric'],
+            'payment_status'     => ['nullable', 'numeric', 'in:5,10'],
+            'payment_note'       => ['nullable', 'string', 'max:500'],
             'products'           => ['required', 'json', new ValidJsonOrder],
             'note'               => ['nullable', 'string', 'max:2000'],
             'shipping_full_name' => ['required', 'string', 'max:191'],

@@ -73,10 +73,13 @@ class OrderDetailsResource extends JsonResource
             'active'                         => (int) $this->active,
             'return_and_refund'              => !$this->returnAndRefund,
             'user'                           => [
-                'name'  => $this->shippingAddress ? $this->shippingAddress->full_name : ($this->user ? $this->user->name : ''),
-                'email' => $this->shippingAddress ? $this->shippingAddress->email : ($this->user ? $this->user->email : ''),
-                'phone' => $this->shippingAddress ? $this->shippingAddress->phone : ($this->user ? $this->user->phone : ''),
-                'image' => $this->user ? $this->user->image : ''
+                'name'         => $this->shippingAddress ? $this->shippingAddress->full_name : ($this->user ? $this->user->name : ''),
+                'email'        => $this->shippingAddress ? $this->shippingAddress->email : ($this->user ? $this->user->email : ''),
+                'phone'        => $this->shippingAddress ? $this->shippingAddress->phone : ($this->user ? $this->user->phone : ''),
+                'country_code' => $this->cleanDialCode(
+                    $this->shippingAddress?->country_code ?? $this->user?->country_code
+                ),
+                'image'        => $this->user ? $this->user->image : ''
             ],
             'order_address'                  => AddressResource::collection($this->address),
             'outlet_address'                 => new OutletResource($this?->outletAddress),
@@ -94,6 +97,19 @@ class OrderDetailsResource extends JsonResource
             'postex_status'                  => $this->postex_status,
             'postex_booked_at'               => $this->postex_booked_at ? AppLibrary::datetime($this->postex_booked_at) : null,
         ] + $guestPayload;
+    }
+
+    private function cleanDialCode(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+        $text = trim((string) $value);
+        if ($text === '' || strcasecmp($text, 'null') === 0 || strcasecmp($text, 'undefined') === 0) {
+            return '';
+        }
+
+        return $text;
     }
 
     protected function paymentStatusLabel(): string

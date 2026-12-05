@@ -13,7 +13,7 @@
                         {{ $t('menu.whatsapp_order') }}
                     </h3>
                     <p class="text-xs text-gray-500 mt-1">
-                        Create a delivery order from WhatsApp chat — customer, products, shipping, then place COD order.
+                        Create a delivery order from WhatsApp chat — customer, products, shipping, then choose payment.
                     </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -177,6 +177,84 @@
                                     @keypress="floatNumber($event)" />
                             </div>
 
+                            <div class="w-full min-w-0">
+                                <label class="db-field-title required">{{ $t('label.payment_type') || 'Payment' }}</label>
+                                <div class="wa-pay-grid">
+                                    <button
+                                        type="button"
+                                        class="wa-pay-card"
+                                        :class="{ 'is-active': paymentMode === 'cod' }"
+                                        @click="selectPaymentMode('cod')"
+                                    >
+                                        <i class="fa-solid fa-truck"></i>
+                                        <strong>Cash on Delivery</strong>
+                                        <span>Collect on delivery</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="wa-pay-card"
+                                        :class="{ 'is-active': paymentMode === 'online' }"
+                                        @click="selectPaymentMode('online')"
+                                    >
+                                        <i class="fa-solid fa-globe"></i>
+                                        <strong>Online Payment</strong>
+                                        <span>Link / gateway unpaid</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="wa-pay-card"
+                                        :class="{ 'is-active': paymentMode === 'advance' }"
+                                        @click="selectPaymentMode('advance')"
+                                    >
+                                        <i class="fa-solid fa-money-bill-transfer"></i>
+                                        <strong>Advance Paid</strong>
+                                        <span>Already received</span>
+                                    </button>
+                                </div>
+
+                                <div v-if="paymentMode === 'online'" class="mt-3 space-y-2">
+                                    <p class="text-xs text-slate-500">Select online gateway for this order:</p>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button
+                                            v-for="gw in onlineGateways"
+                                            :key="'wa-gw-' + gw.id"
+                                            type="button"
+                                            class="wa-pay-chip"
+                                            :class="{ 'is-active': selectedGatewayId === gw.id }"
+                                            @click="selectedGatewayId = gw.id"
+                                        >
+                                            {{ gw.name }}
+                                        </button>
+                                    </div>
+                                    <p v-if="!onlineGateways.length" class="text-xs text-amber-600">
+                                        No online gateways enabled. Enable one in Settings → Payment Gateway.
+                                    </p>
+                                </div>
+
+                                <div v-if="paymentMode === 'advance'" class="mt-3 space-y-2">
+                                    <label class="db-field-title">How was advance paid?</label>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button
+                                            v-for="opt in advanceChannels"
+                                            :key="opt"
+                                            type="button"
+                                            class="wa-pay-chip"
+                                            :class="{ 'is-active': advanceChannel === opt }"
+                                            @click="advanceChannel = opt"
+                                        >
+                                            {{ opt }}
+                                        </button>
+                                    </div>
+                                    <input
+                                        v-model="paymentNote"
+                                        type="text"
+                                        class="db-field-control w-full"
+                                        placeholder="Txn ID / reference (optional)"
+                                    />
+                                    <p class="text-xs text-emerald-700">Order will be marked as Paid.</p>
+                                </div>
+                            </div>
+
                             <ul class="w-full space-y-2.5 border-y border-[#EFF0F6] py-4">
                                 <li class="flex items-start justify-between gap-3 text-sm">
                                     <span class="text-slate-500 shrink-0">{{ $t('label.sub_total') }}</span>
@@ -258,10 +336,12 @@ import sourceEnum from "../../../enums/modules/sourceEnum";
 import orderTypeEnum from "../../../enums/modules/orderTypeEnum";
 import statusEnum from "../../../enums/modules/statusEnum";
 import paymentTypeEnum from "../../../enums/modules/paymentTypeEnum";
+import paymentStatusEnum from "../../../enums/modules/paymentStatusEnum";
 import roleEnum from "../../../enums/modules/roleEnum";
 import appService from "../../../services/appService";
 import discountTypeEnum from "../../../enums/modules/discountTypeEnum";
 import alertService from "../../../services/alertService";
+import activityEnum from "../../../enums/modules/activityEnum";
 import ReceiptComponent from "../pos/ReceiptComponent";
 import PoscustomerComponent from "../pos/PosCustomerComponent";
 
@@ -323,6 +403,12 @@ export default {
             discountType: discountTypeEnum.PERCENTAGE,
             discountErrorMessage: "",
             lastCreatedOrderId: null,
+            paymentMode: 'cod', // cod | online | advance
+            selectedGatewayId: null,
+            paymentGateways: [],
+            paymentNote: '',
+            advanceChannel: 'JazzCash',
+            advanceChannels: ['JazzCash', 'EasyPaisa', 'Bank Transfer', 'Raast', 'Cash (Advance)', 'Other'],
         };
     },
     computed: {
@@ -331,6 +417,16 @@ export default {
         },
         setting() {
             return this.$store.getters["frontendSetting/lists"];
+        },
+        cashOnDeliveryGateway() {
+            return (this.paymentGateways || []).find((g) => String(g.slug || '').toLowerCase().includes('cash'))
+                || null;
+        },
+        onlineGateways() {
+            return (this.paymentGateways || []).filter((g) => {
+                const slug = String(g.slug || '').toLowerCase();
+                return !slug.includes('cashondelivery') && !slug.includes('cash_on_delivery') && slug !== 'cod';
+            });
         },
         categories() {
             return this.$store.getters["productCategory/depthTrees"];
@@ -375,6 +471,7 @@ export default {
     },
     mounted() {
         this.loadCountries();
+        this.loadPaymentGateways();
         this.productCategories();
         this.productBrands();
         this.productList();
@@ -388,6 +485,61 @@ export default {
                 order_type: "asc",
                 status: statusEnum.ACTIVE,
             }).catch(() => {});
+        },
+        loadPaymentGateways() {
+            this.$store.dispatch('frontendPaymentGateway/lists', {
+                paginate: 0,
+                order_column: 'id',
+                order_type: 'asc',
+                status: activityEnum.ENABLE,
+            }).then((res) => {
+                this.paymentGateways = res.data?.data || [];
+                if (!this.selectedGatewayId && this.onlineGateways.length) {
+                    this.selectedGatewayId = this.onlineGateways[0].id;
+                }
+            }).catch(() => {
+                this.paymentGateways = [];
+            });
+        },
+        selectPaymentMode(mode) {
+            this.paymentMode = mode;
+            if (mode === 'online' && !this.selectedGatewayId && this.onlineGateways.length) {
+                this.selectedGatewayId = this.onlineGateways[0].id;
+            }
+        },
+        matchGatewayByChannel(channel) {
+            const needle = String(channel || '').toLowerCase().replace(/\s+/g, '');
+            if (!needle) return null;
+            return (this.paymentGateways || []).find((g) => {
+                const name = String(g.name || '').toLowerCase().replace(/\s+/g, '');
+                const slug = String(g.slug || '').toLowerCase().replace(/[_-]/g, '');
+                return name.includes(needle) || slug.includes(needle) || needle.includes(name) || needle.includes(slug);
+            }) || null;
+        },
+        resolvePaymentPayload() {
+            const codId = this.cashOnDeliveryGateway?.id || paymentTypeEnum.CASH_ON_DELIVERY;
+            if (this.paymentMode === 'cod') {
+                return {
+                    payment_method: codId,
+                    payment_status: paymentStatusEnum.UNPAID,
+                    payment_note: '',
+                };
+            }
+            if (this.paymentMode === 'online') {
+                return {
+                    payment_method: this.selectedGatewayId || codId,
+                    payment_status: paymentStatusEnum.UNPAID,
+                    payment_note: this.paymentNote || 'Online payment pending',
+                };
+            }
+            // Advance already received — mark Paid; prefer matching gateway, else COD.
+            const matched = this.matchGatewayByChannel(this.advanceChannel);
+            const noteParts = [this.advanceChannel, this.paymentNote].map((v) => String(v || '').trim()).filter(Boolean);
+            return {
+                payment_method: matched?.id || codId,
+                payment_status: paymentStatusEnum.PAID,
+                payment_note: noteParts.join(' · ') || 'Advance paid',
+            };
         },
         onCountryChange(countryName) {
             this.states = [];
@@ -525,7 +677,8 @@ export default {
             this.shippingForm.shipping_full_name = customer.name || "";
             this.shippingForm.shipping_phone = customer.phone || "";
             this.shippingForm.shipping_email = customer.email || "";
-            this.shippingForm.shipping_country_code = customer.country_code || "";
+            const code = customer.country_code;
+            this.shippingForm.shipping_country_code = (code && String(code).toLowerCase() !== 'null') ? code : "";
 
             this.$store
                 .dispatch("customerAddress/lists", {
@@ -542,7 +695,10 @@ export default {
                     this.shippingForm.shipping_full_name = address.full_name || this.shippingForm.shipping_full_name;
                     this.shippingForm.shipping_phone = address.phone || this.shippingForm.shipping_phone;
                     this.shippingForm.shipping_email = address.email || this.shippingForm.shipping_email;
-                    this.shippingForm.shipping_country_code = address.country_code || this.shippingForm.shipping_country_code;
+                    const addrCode = address.country_code;
+                    if (addrCode && String(addrCode).toLowerCase() !== 'null') {
+                        this.shippingForm.shipping_country_code = addrCode;
+                    }
                     this.shippingForm.shipping_address = address.address || "";
                     this.shippingForm.shipping_zip_code = address.zip_code || "";
                     this.hydrateLocationDropdowns(address);
@@ -648,6 +804,14 @@ export default {
                 alertService.error(this.$t("label.products"));
                 return false;
             }
+            if (this.paymentMode === 'online' && !this.selectedGatewayId) {
+                alertService.error('Select an online payment gateway.');
+                return false;
+            }
+            if (this.paymentMode === 'advance' && !this.advanceChannel) {
+                alertService.error('Select how advance payment was received.');
+                return false;
+            }
             return true;
         },
         placeOrder() {
@@ -658,6 +822,8 @@ export default {
         },
         orderSubmit() {
             this.loading.isActive = true;
+            const payment = this.resolvePaymentPayload();
+            const dialCode = String(this.shippingForm.shipping_country_code || '').trim();
             const form = {
                 customer_id: this.checkoutProps.form.customer_id,
                 subtotal: this.subtotal,
@@ -667,13 +833,15 @@ export default {
                 total: this.orderGrandTotal,
                 order_type: orderTypeEnum.DELIVERY,
                 source: sourceEnum.WHATSAPP,
-                payment_method: paymentTypeEnum.CASH_ON_DELIVERY,
+                payment_method: payment.payment_method,
+                payment_status: payment.payment_status,
+                payment_note: payment.payment_note,
                 products: JSON.stringify(this.posCartProducts),
                 note: this.shippingForm.note,
                 shipping_full_name: this.shippingForm.shipping_full_name,
                 shipping_phone: this.shippingForm.shipping_phone,
                 shipping_email: this.shippingForm.shipping_email,
-                shipping_country_code: this.shippingForm.shipping_country_code,
+                shipping_country_code: (!dialCode || dialCode.toLowerCase() === 'null') ? '' : dialCode,
                 shipping_address: this.shippingForm.shipping_address,
                 shipping_city: this.shippingForm.shipping_city,
                 shipping_state: this.shippingForm.shipping_state,
@@ -722,3 +890,68 @@ export default {
     },
 };
 </script>
+
+<style scoped>
+.wa-pay-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+}
+
+.wa-pay-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    width: 100%;
+    text-align: left;
+    padding: 0.7rem 0.8rem;
+    border-radius: 0.75rem;
+    border: 1px solid #e2e8f0;
+    background: #fff;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.wa-pay-card i {
+    color: #64748b;
+    margin-bottom: 0.15rem;
+}
+
+.wa-pay-card strong {
+    font-size: 0.84rem;
+    color: #0f172a;
+}
+
+.wa-pay-card span {
+    font-size: 0.7rem;
+    color: #64748b;
+}
+
+.wa-pay-card.is-active {
+    border-color: #fb7185;
+    background: #fff4f1;
+    box-shadow: 0 0 0 1px rgba(251, 113, 133, 0.25);
+}
+
+.wa-pay-card.is-active i {
+    color: #e11d48;
+}
+
+.wa-pay-chip {
+    border: 1px solid #e2e8f0;
+    background: #fff;
+    border-radius: 999px;
+    padding: 0.3rem 0.7rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #475569;
+    cursor: pointer;
+}
+
+.wa-pay-chip.is-active {
+    border-color: #fb7185;
+    background: #fff1f2;
+    color: #be123c;
+}
+</style>
