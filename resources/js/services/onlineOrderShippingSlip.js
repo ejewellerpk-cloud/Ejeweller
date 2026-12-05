@@ -14,10 +14,16 @@ function formatPhone(address) {
         return text;
     };
     const code = clean(address.country_code);
-    const phone = clean(address.phone);
+    let phone = clean(address.phone);
+    if (!phone) return "";
+    if (String(code).replace(/\D/g, "") === "92") {
+        phone = phone.replace(/^0+/, "");
+    }
     if (!phone) return "";
     if (!code) return phone;
-    if (phone.startsWith(code)) return phone;
+    if (phone.startsWith(code) || phone.startsWith(String(code).replace(/^\+/, ""))) {
+        return phone;
+    }
     return `${code}${phone}`;
 }
 

@@ -62,7 +62,20 @@
                             </div>
                             <div class="w-full sm:w-1/2 px-1 py-2">
                                 <label class="db-field-title required">{{ $t('label.phone') }}</label>
-                                <input v-model="shippingForm.shipping_phone" type="text" class="db-field-control" />
+                                <div class="db-field-control flex items-center">
+                                    <span class="pl-2 text-sm text-slate-500 shrink-0" dir="ltr">{{ shippingForm.shipping_country_code || '+92' }}</span>
+                                    <input
+                                        v-model="shippingForm.shipping_phone"
+                                        type="text"
+                                        class="pl-2 text-sm w-full h-full"
+                                        dir="ltr"
+                                        inputmode="numeric"
+                                        maxlength="10"
+                                        placeholder="3XXXXXXXXX"
+                                        @keypress="phoneNumber($event)"
+                                        @input="onShippingPhoneInput"
+                                    />
+                                </div>
                             </div>
                             <div class="w-full sm:w-1/2 px-1 py-2">
                                 <label class="db-field-title">{{ $t('label.email') }}</label>
@@ -617,6 +630,15 @@ export default {
         onlyNumber(e) {
             return appService.onlyNumber(e);
         },
+        phoneNumber(e) {
+            return appService.phoneNumber(e);
+        },
+        onShippingPhoneInput(e) {
+            this.shippingForm.shipping_phone = appService.sanitizeNationalPhone(
+                e?.target?.value ?? this.shippingForm.shipping_phone,
+                this.shippingForm.shipping_country_code || '+92'
+            );
+        },
         floatNumber(e) {
             return appService.floatNumber(e);
         },
@@ -675,10 +697,13 @@ export default {
             const customer = this.customers.find((c) => c.id === customerId);
             if (!customer) return;
             this.shippingForm.shipping_full_name = customer.name || "";
-            this.shippingForm.shipping_phone = customer.phone || "";
-            this.shippingForm.shipping_email = customer.email || "";
             const code = customer.country_code;
-            this.shippingForm.shipping_country_code = (code && String(code).toLowerCase() !== 'null') ? code : "";
+            this.shippingForm.shipping_country_code = (code && String(code).toLowerCase() !== 'null') ? code : "+92";
+            this.shippingForm.shipping_phone = appService.sanitizeNationalPhone(
+                customer.phone || "",
+                this.shippingForm.shipping_country_code
+            );
+            this.shippingForm.shipping_email = customer.email || "";
 
             this.$store
                 .dispatch("customerAddress/lists", {
@@ -693,12 +718,15 @@ export default {
                         return;
                     }
                     this.shippingForm.shipping_full_name = address.full_name || this.shippingForm.shipping_full_name;
-                    this.shippingForm.shipping_phone = address.phone || this.shippingForm.shipping_phone;
-                    this.shippingForm.shipping_email = address.email || this.shippingForm.shipping_email;
                     const addrCode = address.country_code;
                     if (addrCode && String(addrCode).toLowerCase() !== 'null') {
                         this.shippingForm.shipping_country_code = addrCode;
                     }
+                    this.shippingForm.shipping_phone = appService.sanitizeNationalPhone(
+                        address.phone || this.shippingForm.shipping_phone,
+                        this.shippingForm.shipping_country_code || '+92'
+                    );
+                    this.shippingForm.shipping_email = address.email || this.shippingForm.shipping_email;
                     this.shippingForm.shipping_address = address.address || "";
                     this.shippingForm.shipping_zip_code = address.zip_code || "";
                     this.hydrateLocationDropdowns(address);

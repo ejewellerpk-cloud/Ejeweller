@@ -6,6 +6,7 @@ import purchaseStatusEnum from "../enums/modules/purchaseStatusEnum";
 import returnStatusEnum from "../enums/modules/returnStatusEnum";
 import statusEnum from "../enums/modules/statusEnum";
 import taxTypeEnum from "../enums/modules/taxTypeEnum";
+import { normalizeCallingCode, sanitizePhoneDigits } from "../utils/phoneNationalLength";
 
 /**
  * Bound at boot by createShopApp so storefront never static-imports the full admin Vuex store.
@@ -180,7 +181,17 @@ export default {
     },
 
     /**
+     * National phone input sanitize (PK: strip leading 0 → 3XXXXXXXXX beside +92).
+     */
+    sanitizeNationalPhone: function (value, callingCode = '+92') {
+        return sanitizePhoneDigits(value, {
+            callingCode: normalizeCallingCode(callingCode) || '+92',
+        });
+    },
+
+    /**
      * Safe phone display — never print JS "null"/"undefined" when country_code is missing.
+     * PK: +92 + 3XXXXXXXXX (no trunk 0).
      * @param {string|null|undefined} countryCode
      * @param {string|null|undefined} phone
      */
@@ -193,14 +204,26 @@ export default {
             }
             return text;
         };
-        const code = clean(countryCode);
-        const number = clean(phone);
+        let code = clean(countryCode);
+        let number = clean(phone);
+        if (!number) return '';
+
+        const dial = normalizeCallingCode(code);
+        const ccDigits = dial.replace(/\D/g, '');
+        // If phone already includes country digits, keep as-is.
+        if (ccDigits && (number.startsWith(dial) || number.startsWith(ccDigits) || number.startsWith('+' + ccDigits))) {
+            return number.startsWith('+') ? number : (number.startsWith(ccDigits) ? `+${number}` : number);
+        }
+
+        if (ccDigits === '92') {
+            number = sanitizePhoneDigits(number, { callingCode: '+92' });
+            code = dial || '+92';
+        } else if (code && number.startsWith('0')) {
+            number = number.replace(/^0+/, '');
+        }
+
         if (!number) return '';
         if (!code) return number;
-        // Avoid duplicating dial code if phone already starts with it.
-        if (number.startsWith(code) || number.startsWith('+' + code.replace(/^\+/, ''))) {
-            return number;
-        }
         return `${code}${number}`;
     },
 

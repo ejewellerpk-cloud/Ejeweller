@@ -72,15 +72,7 @@ class OrderDetailsResource extends JsonResource
             'note'                           => $this->note,
             'active'                         => (int) $this->active,
             'return_and_refund'              => !$this->returnAndRefund,
-            'user'                           => [
-                'name'         => $this->shippingAddress ? $this->shippingAddress->full_name : ($this->user ? $this->user->name : ''),
-                'email'        => $this->shippingAddress ? $this->shippingAddress->email : ($this->user ? $this->user->email : ''),
-                'phone'        => $this->shippingAddress ? $this->shippingAddress->phone : ($this->user ? $this->user->phone : ''),
-                'country_code' => $this->cleanDialCode(
-                    $this->shippingAddress?->country_code ?? $this->user?->country_code
-                ),
-                'image'        => $this->user ? $this->user->image : ''
-            ],
+            'user'                           => $this->customerPayload(),
             'order_address'                  => AddressResource::collection($this->address),
             'outlet_address'                 => new OutletResource($this?->outletAddress),
             'order_products'                 => OrderProductResource::collection($this->orderProducts),
@@ -99,17 +91,22 @@ class OrderDetailsResource extends JsonResource
         ] + $guestPayload;
     }
 
-    private function cleanDialCode(mixed $value): string
+    private function customerPayload(): array
     {
-        if ($value === null) {
-            return '';
-        }
-        $text = trim((string) $value);
-        if ($text === '' || strcasecmp($text, 'null') === 0 || strcasecmp($text, 'undefined') === 0) {
-            return '';
-        }
+        $dial = AppLibrary::cleanDialCode(
+            $this->shippingAddress?->country_code ?? $this->user?->country_code
+        );
+        $rawPhone = $this->shippingAddress
+            ? $this->shippingAddress->phone
+            : ($this->user ? $this->user->phone : '');
 
-        return $text;
+        return [
+            'name'         => $this->shippingAddress ? $this->shippingAddress->full_name : ($this->user ? $this->user->name : ''),
+            'email'        => $this->shippingAddress ? $this->shippingAddress->email : ($this->user ? $this->user->email : ''),
+            'phone'        => AppLibrary::nationalPhone($rawPhone === null ? '' : (string) $rawPhone, $dial),
+            'country_code' => $dial,
+            'image'        => $this->user ? $this->user->image : '',
+        ];
     }
 
     protected function paymentStatusLabel(): string

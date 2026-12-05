@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 
+use App\Libraries\AppLibrary;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 class AddressResource extends JsonResource
@@ -15,14 +16,16 @@ class AddressResource extends JsonResource
      */
     public function toArray($request): array
     {
+        $dial = AppLibrary::cleanDialCode($this->country_code);
+
         return [
             "id"           => $this->id,
             "user_id"      => $this->user_id,
             "address_type" => (int) ($this->address_type ?? 0),
             "full_name"    => $this->full_name,
             "email"        => $this->email === null ? '' : $this->email,
-            "country_code" => $this->cleanDialCode($this->country_code),
-            "phone"        => $this->phone === null ? '' : $this->phone,
+            "country_code" => $dial,
+            "phone"        => AppLibrary::nationalPhone($this->phone === null ? '' : $this->phone, $dial),
             "address"      => $this->address,
             "country"      => $this->country,
             "state"        => $this->state === null ? '' : $this->state,
@@ -31,18 +34,5 @@ class AddressResource extends JsonResource
             "latitude"     => $this->latitude,
             "longitude"    => $this->longitude,
         ];
-    }
-
-    private function cleanDialCode(mixed $value): string
-    {
-        if ($value === null) {
-            return '';
-        }
-        $text = trim((string) $value);
-        if ($text === '' || strcasecmp($text, 'null') === 0 || strcasecmp($text, 'undefined') === 0) {
-            return '';
-        }
-
-        return $text;
     }
 }

@@ -10,6 +10,7 @@ use App\Models\OrderAddress;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use App\Http\Requests\AddressRequest;
+use App\Libraries\AppLibrary;
 use App\Libraries\QueryExceptionLibrary;
 
 class AddressService
@@ -80,12 +81,13 @@ class AddressService
                 return;
             }
 
+            $dial = AppLibrary::cleanDialCode($last->country_code) ?: '+92';
             Address::create([
                 'user_id'      => $userId,
                 'full_name'    => $last->full_name,
                 'email'        => $last->email,
-                'country_code' => $last->country_code,
-                'phone'        => $last->phone,
+                'country_code' => $dial,
+                'phone'        => AppLibrary::nationalPhone((string) $last->phone, $dial),
                 'country'      => $last->country,
                 'state'        => $last->state,
                 'city'         => $last->city,
@@ -105,7 +107,9 @@ class AddressService
     public function store(AddressRequest $request)
     {
         try {
-            return Address::create($request->validated() + ['user_id' => Auth::user()->id]);
+            $data = $this->normalizePhonePayload($request->validated());
+
+            return Address::create($data + ['user_id' => Auth::user()->id]);
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
@@ -118,7 +122,7 @@ class AddressService
     public function update(AddressRequest $request, Address $address)
     {
         try {
-            return tap($address)->update($request->validated());
+            return tap($address)->update($this->normalizePhonePayload($request->validated()));
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
@@ -136,5 +140,16 @@ class AddressService
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
+    }
+
+    private function normalizePhonePayload(array $data): array
+    {
+        $dial = AppLibrary::cleanDialCode($data['country_code'] ?? '') ?: '+92';
+        $data['country_code'] = $dial;
+        if (array_key_exists('phone', $data)) {
+            $data['phone'] = AppLibrary::nationalPhone((string) ($data['phone'] ?? ''), $dial);
+        }
+
+        return $data;
     }
 }

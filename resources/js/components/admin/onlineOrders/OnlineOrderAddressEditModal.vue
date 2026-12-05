@@ -25,7 +25,18 @@
                         </div>
                         <div>
                             <label class="db-field-title required">{{ $t("label.phone") }}</label>
-                            <input v-model="form.phone" type="text" class="db-field-control" :class="errors.phone ? 'invalid' : ''" dir="ltr" />
+                            <input
+                                v-model="form.phone"
+                                type="text"
+                                class="db-field-control"
+                                :class="errors.phone ? 'invalid' : ''"
+                                dir="ltr"
+                                inputmode="numeric"
+                                maxlength="10"
+                                placeholder="3XXXXXXXXX"
+                                @keypress="phoneNumber($event)"
+                                @input="onPhoneInput"
+                            />
                             <small class="db-field-alert" v-if="errors.phone">{{ errors.phone[0] }}</small>
                         </div>
                         <div>
@@ -116,12 +127,13 @@ export default {
         open(orderId, address = {}) {
             this.orderId = orderId;
             this.errors = {};
+            const dial = address.country_code || "+92";
             this.form = {
                 address_type: addressTypeEnum.SHIPPING,
                 full_name: address.full_name || "",
                 email: address.email || "",
-                country_code: address.country_code || "",
-                phone: address.phone || "",
+                country_code: dial,
+                phone: appService.sanitizeNationalPhone(address.phone || "", dial),
                 address: address.address || "",
                 city: address.city || "",
                 state: address.state || "",
@@ -131,11 +143,24 @@ export default {
             };
             appService.modalShow("#orderAddressEditModal");
         },
+        phoneNumber(e) {
+            return appService.phoneNumber(e);
+        },
+        onPhoneInput(e) {
+            this.form.phone = appService.sanitizeNationalPhone(
+                e?.target?.value ?? this.form.phone,
+                this.form.country_code || "+92"
+            );
+        },
         close() {
             appService.modalHide("#orderAddressEditModal");
             this.saving = false;
         },
         save() {
+            this.form.phone = appService.sanitizeNationalPhone(
+                this.form.phone,
+                this.form.country_code || "+92"
+            );
             if (!this.orderId) {
                 return;
             }

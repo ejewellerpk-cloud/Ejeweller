@@ -53,7 +53,7 @@ class UserAddressService
     {
         try {
             DB::transaction(function () use ($request, $user) {
-                $this->address = Address::create($request->validated() + ['user_id' => $user->id]);
+                $this->address = Address::create($this->normalizePhonePayload($request->validated()) + ['user_id' => $user->id]);
             });
             return $this->address;
         } catch (Exception $exception) {
@@ -69,7 +69,7 @@ class UserAddressService
     {
         try {
             if ($user->id == $address->user_id) {
-                return tap($address)->update($request->validated());
+                return tap($address)->update($this->normalizePhonePayload($request->validated()));
             } else {
                 throw new Exception(trans('all.user_match'), 422);
             }
@@ -77,6 +77,17 @@ class UserAddressService
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
+    }
+
+    private function normalizePhonePayload(array $data): array
+    {
+        $dial = \App\Libraries\AppLibrary::cleanDialCode($data['country_code'] ?? '') ?: '+92';
+        $data['country_code'] = $dial;
+        if (array_key_exists('phone', $data)) {
+            $data['phone'] = \App\Libraries\AppLibrary::nationalPhone((string) ($data['phone'] ?? ''), $dial);
+        }
+
+        return $data;
     }
 
     /**

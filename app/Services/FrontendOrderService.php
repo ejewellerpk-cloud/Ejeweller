@@ -137,12 +137,23 @@ class FrontendOrderService
                 if (!$userId && $request->guest_info) {
                     $guestInfo = json_decode($request->guest_info);
                     $guestEmail = trim((string) ($guestInfo->email ?? ''));
-                    $guestPhone = trim((string) ($guestInfo->phone ?? ''));
+                    $guestDial = \App\Libraries\AppLibrary::cleanDialCode($guestInfo->country_code ?? '') ?: '+92';
+                    $guestPhone = \App\Libraries\AppLibrary::nationalPhone(
+                        trim((string) ($guestInfo->phone ?? '')),
+                        $guestDial
+                    );
+                    $guestInfo->country_code = $guestDial;
+                    $guestInfo->phone = $guestPhone;
                     $user = $guestEmail !== ''
                         ? User::where('email', $guestEmail)->first()
                         : null;
                     if (!$user && $guestPhone !== '') {
-                        $user = User::where('phone', $guestPhone)->first();
+                        $user = User::query()
+                            ->where(function ($q) use ($guestPhone) {
+                                $q->where('phone', $guestPhone)
+                                    ->orWhere('phone', '0' . $guestPhone);
+                            })
+                            ->first();
                     }
 
                     // SECURITY: only ever attach a guest order to an existing *Customer* account.
@@ -175,7 +186,7 @@ class FrontendOrderService
                             'password'          => bcrypt(Str::random(10)),
                             'email_verified_at' => now(),
                             'status'            => \App\Enums\Status::ACTIVE,
-                            'country_code'      => $guestInfo->country_code ?? '',
+                            'country_code'      => $guestDial,
                             'is_guest'          => \App\Enums\Ask::YES,
                         ]);
                         $user->assignRole(\App\Enums\Role::CUSTOMER);
@@ -293,14 +304,15 @@ class FrontendOrderService
                     $shippingAddress = Address::find($request->shipping_id);
                     $billingAddress  = Address::find($request->billing_id);
                     if ($shippingAddress) {
+                        $shipDial = \App\Libraries\AppLibrary::cleanDialCode($shippingAddress->country_code) ?: '+92';
                         OrderAddress::create([
                             'order_id'     => $this->order->id,
                             'user_id'      => $shippingAddress->user_id,
                             'address_type' => AddressType::SHIPPING,
                             'full_name'    => $shippingAddress->full_name,
                             'email'        => $shippingAddress->email,
-                            'country_code' => $shippingAddress->country_code,
-                            'phone'        => $shippingAddress->phone,
+                            'country_code' => $shipDial,
+                            'phone'        => \App\Libraries\AppLibrary::nationalPhone((string) $shippingAddress->phone, $shipDial),
                             'country'      => $shippingAddress->country,
                             'address'      => $shippingAddress->address,
                             'state'        => $shippingAddress->state,
@@ -311,14 +323,15 @@ class FrontendOrderService
                         ]);
                     } elseif ($request->guest_info) {
                         $guestInfo = json_decode($request->guest_info);
+                        $guestDial = \App\Libraries\AppLibrary::cleanDialCode($guestInfo->country_code ?? '') ?: '+92';
                         OrderAddress::create([
                             'order_id'     => $this->order->id,
                             'user_id'      => $this->order->user_id,
                             'address_type' => AddressType::SHIPPING,
                             'full_name'    => $guestInfo->full_name,
                             'email'        => $guestInfo->email,
-                            'country_code' => $guestInfo->country_code,
-                            'phone'        => $guestInfo->phone,
+                            'country_code' => $guestDial,
+                            'phone'        => \App\Libraries\AppLibrary::nationalPhone((string) ($guestInfo->phone ?? ''), $guestDial),
                             'country'      => $guestInfo->country,
                             'address'      => $guestInfo->address,
                             'state'        => $guestInfo->state,
@@ -330,14 +343,15 @@ class FrontendOrderService
                     }
 
                     if ($billingAddress) {
+                        $billDial = \App\Libraries\AppLibrary::cleanDialCode($billingAddress->country_code) ?: '+92';
                         OrderAddress::create([
                             'order_id'     => $this->order->id,
                             'user_id'      => $shippingAddress->user_id,
                             'address_type' => AddressType::BILLING,
                             'full_name'    => $billingAddress->full_name,
                             'email'        => $billingAddress->email,
-                            'country_code' => $billingAddress->country_code,
-                            'phone'        => $billingAddress->phone,
+                            'country_code' => $billDial,
+                            'phone'        => \App\Libraries\AppLibrary::nationalPhone((string) $billingAddress->phone, $billDial),
                             'country'      => $billingAddress->country,
                             'address'      => $billingAddress->address,
                             'state'        => $billingAddress->state,
@@ -348,14 +362,15 @@ class FrontendOrderService
                         ]);
                     } elseif ($request->guest_info) {
                         $guestInfo = json_decode($request->guest_info);
+                        $guestDial = \App\Libraries\AppLibrary::cleanDialCode($guestInfo->country_code ?? '') ?: '+92';
                         OrderAddress::create([
                             'order_id'     => $this->order->id,
                             'user_id'      => $this->order->user_id,
                             'address_type' => AddressType::BILLING,
                             'full_name'    => $guestInfo->full_name,
                             'email'        => $guestInfo->email,
-                            'country_code' => $guestInfo->country_code,
-                            'phone'        => $guestInfo->phone,
+                            'country_code' => $guestDial,
+                            'phone'        => \App\Libraries\AppLibrary::nationalPhone((string) ($guestInfo->phone ?? ''), $guestDial),
                             'country'      => $guestInfo->country,
                             'address'      => $guestInfo->address,
                             'state'        => $guestInfo->state,
@@ -602,11 +617,12 @@ class FrontendOrderService
             return null;
         }
 
+        $dial = \App\Libraries\AppLibrary::cleanDialCode($guestInfo->country_code ?? '') ?: '+92';
         $payload = [
             'full_name'    => trim((string) ($guestInfo->full_name ?? '')),
             'email'        => trim((string) ($guestInfo->email ?? '')),
-            'country_code' => trim((string) ($guestInfo->country_code ?? '')),
-            'phone'        => trim((string) ($guestInfo->phone ?? '')),
+            'country_code' => $dial,
+            'phone'        => \App\Libraries\AppLibrary::nationalPhone(trim((string) ($guestInfo->phone ?? '')), $dial),
             'country'      => trim((string) ($guestInfo->country ?? '')),
             'state'        => trim((string) ($guestInfo->state ?? '')),
             'city'         => trim((string) ($guestInfo->city ?? '')),

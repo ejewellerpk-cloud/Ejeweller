@@ -52,7 +52,9 @@
 
                                 </div>
                                 <input v-model="props.form.phone" v-on:keypress="phoneNumber($event)"
+                                    @input="onPhoneInput"
                                     v-bind:class="errors.phone ? 'invalid' : ''" type="text" id="phone"
+                                    dir="ltr" inputmode="numeric" maxlength="10" placeholder="3XXXXXXXXX"
                                     class=" pl-2 text-sm w-full h-full" />
                             </div>
 
@@ -195,6 +197,12 @@ export default {
     methods: {
         phoneNumber(e) {
             return appService.phoneNumber(e);
+        },
+        onPhoneInput(e) {
+            this.props.form.phone = appService.sanitizeNationalPhone(
+                e?.target?.value ?? this.props.form.phone,
+                this.props.form.country_code || '+92'
+            );
         },
         changeCountry: function (e) {
             this.props.flag = e.flag_emoji;

@@ -257,10 +257,18 @@ class AppLibrary
     }
 
     /**
-     * Display phone in local Pakistan format (03XXXXXXXXX) — keep leading 0.
-     * Accepts national (3… / 03…) or country-prefixed (92… / +92…) values.
+     * National phone without trunk 0 (Pakistan: 3XXXXXXXXX).
+     * Dial code stays separate (+92). Accepts 03… / 3… / 92… / +92….
      */
     public static function localPhone(?string $phone, ?string $countryCode = null): string
+    {
+        return self::nationalPhone($phone, $countryCode);
+    }
+
+    /**
+     * Normalize phone for storage/display beside dial code (+92 → 3072753841).
+     */
+    public static function nationalPhone(?string $phone, ?string $countryCode = null): string
     {
         $raw = trim((string) $phone);
         if ($raw === '') {
@@ -271,22 +279,48 @@ class AppLibrary
         $digits = preg_replace('/\D+/', '', $raw) ?? '';
 
         if (preg_match('/(?:92)?0?(3\d{9})$/', $combined, $matches)) {
-            return '0' . $matches[1];
+            return $matches[1];
         }
 
-        if (preg_match('/^03\d{9}$/', $digits)) {
-            return $digits;
+        if (preg_match('/^0+(3\d{9})$/', $digits, $matches)) {
+            return $matches[1];
         }
 
         if (preg_match('/^3\d{9}$/', $digits)) {
-            return '0' . $digits;
+            return $digits;
         }
 
         if (preg_match('/^92(3\d{9})$/', $digits, $matches)) {
-            return '0' . $matches[1];
+            return $matches[1];
+        }
+
+        // Generic: strip trunk zeros when a dial code is present.
+        $ccDigits = preg_replace('/\D+/', '', (string) $countryCode) ?? '';
+        if ($ccDigits !== '' && str_starts_with($digits, '0')) {
+            return ltrim($digits, '0');
         }
 
         return $raw;
+    }
+
+    /**
+     * Normalize dial code for storage (+92, never "null").
+     */
+    public static function cleanDialCode(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+        $text = trim((string) $value);
+        if ($text === '' || strcasecmp($text, 'null') === 0 || strcasecmp($text, 'undefined') === 0) {
+            return '';
+        }
+        if ($text[0] !== '+') {
+            $digits = preg_replace('/\D+/', '', $text) ?? '';
+            return $digits !== '' ? '+' . $digits : $text;
+        }
+
+        return $text;
     }
 
     public static function flatAmountFormat($amount): string

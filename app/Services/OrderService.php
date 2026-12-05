@@ -348,14 +348,17 @@ class OrderService
                     }
                 }
 
+                $dial = \App\Libraries\AppLibrary::cleanDialCode($countryCode) ?: '+92';
+                $nationalPhone = \App\Libraries\AppLibrary::nationalPhone((string) $request->shipping_phone, $dial);
+
                 OrderAddress::create([
                     'order_id'     => $this->order->id,
                     'user_id'      => $request->customer_id,
                     'address_type' => AddressType::SHIPPING,
                     'full_name'    => $request->shipping_full_name,
                     'email'        => $request->shipping_email,
-                    'country_code' => $countryCode,
-                    'phone'        => $request->shipping_phone,
+                    'country_code' => $dial,
+                    'phone'        => $nationalPhone,
                     'country'      => $request->shipping_country,
                     'address'      => $request->shipping_address,
                     'state'        => $request->shipping_state,
@@ -371,8 +374,8 @@ class OrderService
                     'address_type' => AddressType::BILLING,
                     'full_name'    => $request->shipping_full_name,
                     'email'        => $request->shipping_email,
-                    'country_code' => $countryCode,
-                    'phone'        => $request->shipping_phone,
+                    'country_code' => $dial,
+                    'phone'        => $nationalPhone,
                     'country'      => $request->shipping_country,
                     'address'      => $request->shipping_address,
                     'state'        => $request->shipping_state,
@@ -457,11 +460,15 @@ class OrderService
                 $type = AddressType::SHIPPING;
             }
 
+            $dial = \App\Libraries\AppLibrary::cleanDialCode($request->input('country_code', '')) ?: '+92';
             $payload = [
                 'full_name'    => trim((string) $request->input('full_name')),
                 'email'        => trim((string) $request->input('email', '')),
-                'country_code' => trim((string) $request->input('country_code', '')),
-                'phone'        => trim((string) $request->input('phone')),
+                'country_code' => $dial,
+                'phone'        => \App\Libraries\AppLibrary::nationalPhone(
+                    trim((string) $request->input('phone')),
+                    $dial
+                ),
                 'country'      => trim((string) $request->input('country', '')),
                 'address'      => trim((string) $request->input('address')),
                 'state'        => trim((string) $request->input('state', '')),

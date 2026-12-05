@@ -50,8 +50,11 @@
                                         </li>
                                     </ul>
                                 </div>
-                                <input v-model="props.form.phone" v-on:keypress="phoneNumber($event)" v-bind:class="errors.phone
-                                    ? 'invalid' : ''" type="text" id="phone" class="pl-2 text-sm w-full h-full" />
+                                <input v-model="props.form.phone" v-on:keypress="phoneNumber($event)"
+                                    @input="onPhoneInput"
+                                    v-bind:class="errors.phone ? 'invalid' : ''" type="text" id="phone"
+                                    class="pl-2 text-sm w-full h-full" dir="ltr" inputmode="numeric" maxlength="10"
+                                    placeholder="3XXXXXXXXX" />
                             </div>
                             <small class="db-field-alert" v-if="errors.phone">
                                 {{ errors.phone[0] }}
@@ -179,6 +182,12 @@ export default {
     methods: {
         phoneNumber(e) {
             return appService.phoneNumber(e);
+        },
+        onPhoneInput(e) {
+            this.props.form.phone = appService.sanitizeNationalPhone(
+                e?.target?.value ?? this.props.form.phone,
+                this.props.form.country_code || '+92'
+            );
         },
         change: function (e) {
             this.flag = e.flag_emoji;

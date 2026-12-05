@@ -1,9 +1,11 @@
 /**
- * Expected national mobile number digit lengths (without country calling code).
+ * Expected national mobile number digit lengths (without country calling code / trunk 0).
  * Keys: ISO2 (PK) and/or calling code (+92).
+ *
+ * Pakistan storefront standard: dial +92 + national 3XXXXXXXXX (10 digits, NO leading 0).
  */
 const BY_ISO2 = {
-    PK: 11, // Pakistan local: 03XXXXXXXXX (keep leading 0)
+    PK: 10, // Pakistan national mobile without trunk 0
     IN: 10,
     BD: 10,
     US: 10,
@@ -55,7 +57,7 @@ const BY_ISO2 = {
 };
 
 const BY_CALLING_CODE = {
-    '+92': 11,
+    '+92': 10,
     '+91': 10,
     '+880': 10,
     '+1': 10,
@@ -142,34 +144,24 @@ function isPakistan({ callingCode = '', iso2 = '' } = {}) {
 }
 
 /**
- * Pakistan local mobiles are stored/shown as 03XXXXXXXXX (11 digits, keep leading 0).
- * Users may type 03…, 3…, 92…, or 0092… — normalize to 03… without dropping the 0.
+ * Pakistan national mobile without trunk 0: 3XXXXXXXXX (10 digits).
+ * Users may type 03…, 3…, 92…, +92…, or 0092… — always strip to 3…
  */
 function normalizePakistanNationalDigits(digits) {
     let next = String(digits || '');
 
-    // International trunk: 0092XXXXXXXXXX
     if (next.startsWith('0092')) {
         next = next.slice(4);
     }
 
-    // Country code without +: 92XXXXXXXXXX
     if (next.startsWith('92') && next.length >= 12) {
         next = next.slice(2);
     } else if (next.startsWith('92') && next.length > 2) {
-        // While typing 92… strip country code once more digits follow
         next = next.slice(2);
     }
 
-    // Ensure local trunk 0 for mobile numbers (3XXXXXXXXX → 03XXXXXXXXX)
-    if (next.startsWith('3') && !next.startsWith('03')) {
-        next = '0' + next;
-    }
-
-    // Collapse accidental 00… but keep a single leading 0
-    while (next.startsWith('00')) {
-        next = next.slice(1);
-    }
+    // Drop trunk / accidental leading zeros (03… → 3…)
+    next = next.replace(/^0+/, '');
 
     return next;
 }

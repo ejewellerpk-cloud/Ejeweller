@@ -84,7 +84,13 @@ class CustomerService
         try {
             DB::transaction(function () use ($request) {
                 $email = $request->email ? trim((string) $request->email) : null;
-                $phone = $request->phone ? trim((string) $request->phone) : null;
+                $dial = \App\Libraries\AppLibrary::cleanDialCode($request->country_code) ?: '+92';
+                $phone = $request->phone
+                    ? \App\Libraries\AppLibrary::nationalPhone(trim((string) $request->phone), $dial)
+                    : null;
+                if ($phone === '') {
+                    $phone = null;
+                }
                 $password = $request->filled('password')
                     ? (string) $request->password
                     : Str::random(12);
@@ -94,7 +100,11 @@ class CustomerService
                     $user = User::withTrashed()->where('email', $email)->first();
                 }
                 if (!$user && $phone) {
-                    $user = User::withTrashed()->where('phone', $phone)->first();
+                    $user = User::withTrashed()
+                        ->where(function ($q) use ($phone) {
+                            $q->where('phone', $phone)->orWhere('phone', '0' . $phone);
+                        })
+                        ->first();
                 }
 
                 // Never reuse a staff account as a walk-in/customer record.
@@ -121,7 +131,7 @@ class CustomerService
                         'password'          => bcrypt($password),
                         'email_verified_at' => now(),
                         'status'            => $request->status,
-                        'country_code'      => $request->country_code,
+                        'country_code'      => $dial,
                         'is_guest'          => Ask::NO,
                     ]);
                     $this->user = $user;
@@ -134,7 +144,7 @@ class CustomerService
                         'password'          => bcrypt($password),
                         'email_verified_at' => now(),
                         'status'            => $request->status,
-                        'country_code'      => $request->country_code,
+                        'country_code'      => $dial,
                         'is_guest'          => Ask::NO,
                     ]);
                 }
