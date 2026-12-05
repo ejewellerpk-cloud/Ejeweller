@@ -259,7 +259,14 @@ export default {
         };
     },
     mounted() {
+        this.applyRouteFilters(this.$route.query || {});
         this.list();
+    },
+    watch: {
+        "$route.query"(query) {
+            this.applyRouteFilters(query || {});
+            this.list();
+        },
     },
     computed: {
         customers: function () {
@@ -288,6 +295,19 @@ export default {
         textShortener: function (text, number = 30) {
             return appService.textShortener(text, number);
         },
+        applyRouteFilters(query = {}) {
+            if (!Object.prototype.hasOwnProperty.call(query, "status")) {
+                return;
+            }
+            const qStatus = query.status;
+            if (qStatus !== undefined && qStatus !== null && qStatus !== "") {
+                const parsed = Number(qStatus);
+                this.props.search.status = Number.isFinite(parsed) ? parsed : null;
+            } else {
+                this.props.search.status = null;
+            }
+            this.props.search.page = 1;
+        },
         search: function () {
             this.list();
         },
@@ -305,6 +325,9 @@ export default {
             this.props.search.phone = "";
             this.props.search.status = null;
             this.props.search.push_notifications = null;
+            if (Object.keys(this.$route.query || {}).length) {
+                this.$router.replace({ path: this.$route.path, query: {} });
+            }
             this.list();
         },
         applyClear: function (close) {

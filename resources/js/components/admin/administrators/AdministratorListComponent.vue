@@ -267,7 +267,14 @@ export default {
         };
     },
     mounted() {
+        this.applyRouteFilters(this.$route.query || {});
         this.list();
+    },
+    watch: {
+        "$route.query"(query) {
+            this.applyRouteFilters(query || {});
+            this.list();
+        },
     },
     computed: {
         administrators: function () {
@@ -286,6 +293,19 @@ export default {
     methods: {
         permissionChecker(e) {
             return appService.permissionChecker(e);
+        },
+        applyRouteFilters(query = {}) {
+            if (!Object.prototype.hasOwnProperty.call(query, "status")) {
+                return;
+            }
+            const qStatus = query.status;
+            if (qStatus !== undefined && qStatus !== null && qStatus !== "") {
+                const parsed = Number(qStatus);
+                this.props.search.status = Number.isFinite(parsed) ? parsed : null;
+            } else {
+                this.props.search.status = null;
+            }
+            this.props.search.page = 1;
         },
         statusClass: function (status) {
             return appService.statusClass(status);
@@ -312,6 +332,9 @@ export default {
             this.props.search.email = "";
             this.props.search.phone = "";
             this.props.search.status = null;
+            if (Object.keys(this.$route.query || {}).length) {
+                this.$router.replace({ path: this.$route.path, query: {} });
+            }
             this.list();
         },
         applyClear: function (close) {

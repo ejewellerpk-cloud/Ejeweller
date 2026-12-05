@@ -38,6 +38,8 @@
                                 <router-link
                                     :to="'/admin/' + menu.url"
                                     class="db-sidebar-nav-menu"
+                                    @mouseenter="prefetchNav('/admin/' + menu.url)"
+                                    @focusin="prefetchNav('/admin/' + menu.url)"
                                     @click="onNavClick"
                                 >
                                     <i class="db-sidebar-icon text-sm" :class="[resolveMenuIcon(menu), iconToneClass(menu)]"></i>
@@ -57,6 +59,8 @@
                                 <router-link
                                     :to="'/admin/' + child.url"
                                     class="db-sidebar-nav-menu"
+                                    @mouseenter="prefetchNav('/admin/' + child.url)"
+                                    @focusin="prefetchNav('/admin/' + child.url)"
                                     @click="onNavClick"
                                 >
                                     <i class="db-sidebar-icon text-sm" :class="[resolveMenuIcon(child), iconToneClass(child)]"></i>
@@ -79,6 +83,8 @@
                         <router-link
                             :to="'/admin/' + menu.url"
                             class="db-sidebar-nav-menu"
+                            @mouseenter="prefetchNav('/admin/' + menu.url)"
+                            @focusin="prefetchNav('/admin/' + menu.url)"
                             @click="onNavClick"
                         >
                             <i class="db-sidebar-icon text-sm" :class="[resolveMenuIcon(menu), iconToneClass(menu)]"></i>
@@ -99,6 +105,8 @@
                     <router-link
                         :to="{ name: 'admin.media' }"
                         class="db-sidebar-nav-menu"
+                        @mouseenter="prefetchNav({ name: 'admin.media' })"
+                        @focusin="prefetchNav({ name: 'admin.media' })"
                         @click="onNavClick"
                     >
                         <i class="db-sidebar-icon fa-solid fa-photo-film text-sm db-sidebar-icon--rose"></i>
@@ -112,6 +120,7 @@
 
 <script>
 import appService from "../../../services/appService";
+import { prefetchAdminRoute } from "../../../services/adminRoutePrefetch";
 
 const MENU_ICON_FALLBACKS = {
     dashboard: 'lab lab-line-dashboard',
@@ -282,6 +291,9 @@ export default {
             if (changed) {
                 this.openGroups = next;
             }
+        },
+        prefetchNav(location) {
+            prefetchAdminRoute(this.$router, location);
         },
         onNavClick() {
             // Desktop sidebar stays open; only close the mobile drawer.

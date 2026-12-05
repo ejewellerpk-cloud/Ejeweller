@@ -17,6 +17,10 @@ import BackendNavbarComponent from "./layouts/backend/BackendNavbarComponent";
 import BackendMenuComponent from "./layouts/backend/BackendMenuComponent";
 import BackendAiSidebarComponent from "./layouts/backend/BackendAiSidebarComponent.vue";
 import DisplayModeEnum from "../enums/modules/displayModeEnum";
+import {
+    ADMIN_IDLE_PREFETCH_PATHS,
+    prefetchAdminRoutesIdle,
+} from "../services/adminRoutePrefetch";
 
 export default {
     name: "AdminShell",
@@ -46,6 +50,7 @@ export default {
     mounted() {
         if (this.logged) {
             this.startPendingOrderPoll();
+            prefetchAdminRoutesIdle(this.$router, ADMIN_IDLE_PREFETCH_PATHS);
         }
     },
     beforeUnmount() {
@@ -96,8 +101,12 @@ export default {
             this.displayModeDefine();
         },
         logged(isLogged) {
-            if (isLogged) this.startPendingOrderPoll();
-            else this.stopPendingOrderPoll();
+            if (isLogged) {
+                this.startPendingOrderPoll();
+                prefetchAdminRoutesIdle(this.$router, ADMIN_IDLE_PREFETCH_PATHS);
+            } else {
+                this.stopPendingOrderPoll();
+            }
         },
     },
 };
