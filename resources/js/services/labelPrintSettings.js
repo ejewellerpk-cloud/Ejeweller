@@ -139,30 +139,38 @@ function guessLabelsPerSourcePage(page, trackingCount, pageCount) {
 }
 
 /**
- * Crop one vertical band from a source page (top → bottom, i=0 is top).
+ * Extract one vertical band from a source page (top → bottom, i=0 is top).
+ *
+ * IMPORTANT: Do NOT rely on setCropBox alone. CropBox only clips viewers; pdf-lib
+ * embedPdf/drawPage still scales the FULL page content into the destination, so the
+ * real label (top ~1/3 of A4) looks tiny inside each slot. translateContent + setSize
+ * moves the band onto origin (0,0) with a true page height = bandH.
  */
-async function cropBandDoc(srcDoc, pageIndex, bandIndex, bands) {
+async function extractBandDoc(srcDoc, pageIndex, bandIndex, bands) {
     const srcPage = srcDoc.getPages()[pageIndex];
     const { width, height } = srcPage.getSize();
     const bandH = height / bands;
-    const y = height - (bandIndex + 1) * bandH;
+    // Band i occupies PDF y [height-(i+1)*bandH, height-i*bandH] → map to [0, bandH]
+    const shiftY = -(height - (bandIndex + 1) * bandH);
 
     const mid = await PDFDocument.create();
-    const [copied] = await mid.copyPages(srcDoc, [pageIndex]);
-    mid.addPage(copied);
-    copied.setCropBox(0, y, width, bandH);
-    copied.setMediaBox(0, y, width, bandH);
+    const [page] = await mid.copyPages(srcDoc, [pageIndex]);
+    mid.addPage(page);
+    page.translateContent(0, shiftY);
+    page.setSize(width, bandH);
+    page.setMediaBox(0, 0, width, bandH);
+    page.setCropBox(0, 0, width, bandH);
     return mid;
 }
 
 /**
  * Extract label-sized PDFs from a source page.
- * Single label on A4 → crop top 1/3 (PostEx label height). Multi → equal bands.
+ * Single label on A4 → top 1/3 (PostEx label height). Multi → equal bands.
  */
 async function extractLabelDocs(srcDoc, pageIndex, bands) {
     const docs = [];
     for (let i = 0; i < bands; i++) {
-        docs.push(await cropBandDoc(srcDoc, pageIndex, i, bands));
+        docs.push(await extractBandDoc(srcDoc, pageIndex, i, bands));
     }
     return docs;
 }
@@ -224,6 +232,8 @@ function drawCutGutter(page, font, yCenter, left, right) {
 
 /**
  * Rebuild PostEx PDF: N labels per A4, top-left anchored, cut gutters between.
+ * Labels are true band extracts (translateContent) — not CropBox-only, which made
+ * drawPage scale full A4 content and left the real label looking tiny.
  */
 async function repackPostExPdf(blob, {
     perPage = 4,
@@ -241,7 +251,7 @@ async function repackPostExPdf(blob, {
     const bands = guessLabelsPerSourcePage(srcPages[0], trackingCount, srcPages.length);
     const labelDocs = [];
     for (let p = 0; p < srcPages.length; p++) {
-        // Always crop bands — even "1 per page" PostEx A4 is label-only in the top third.
+        // Always extract bands — even "1 per page" PostEx A4 is label-only in the top third.
         const pageBands = await extractLabelDocs(srcDoc, p, bands === 1 ? 3 : bands);
         if (bands === 1) {
             // Keep only the top band (real label); discard empty lower 2/3 of A4.
@@ -279,7 +289,7 @@ async function repackPostExPdf(blob, {
             const ew = emb.width || 1;
             const eh = emb.height || 1;
 
-            // Fill the slot (prefer full width) — was tiny because full A4 whitespace was scaled in.
+            // Fit true label band into slot (prefer full width).
             const fit = Math.min(usableW / ew, slotH / eh);
             const scale = fit * userScale;
             const drawW = ew * scale;
