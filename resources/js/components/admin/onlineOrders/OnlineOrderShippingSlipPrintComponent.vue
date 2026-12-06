@@ -72,10 +72,10 @@ export default {
 
             await preloadImages(slips.map((s) => s.qrCodeUrl));
 
-            // Pack as many as fit: 100% → 3/page; smaller % → 4+ if space allows.
+            // 100% → 4/page (bottom margin off). Smaller % packs more.
             const perPage = labelSettings.apply_shipping_slip
                 ? slipsPerPage(labelSettings.scale_percent)
-                : 3;
+                : 4;
             this.slipPages = chunkSlips(slips, perPage);
             await this.$nextTick();
             await new Promise((r) => setTimeout(r, 350));

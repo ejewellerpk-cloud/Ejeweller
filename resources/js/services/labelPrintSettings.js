@@ -39,17 +39,17 @@ export async function fetchLabelPrintResolved(force = false) {
 
 /**
  * How many slips fit on one A4 page at the given size %.
- * 100% → 3 (original). ~80% or smaller → 4+ (bottom margin removed so 4 fit).
+ * Bottom margin is 0, so 100% packs 4/page (not 3). Smaller % packs more.
  */
 export function slipsPerPage(scalePercent) {
     const scale = Math.max(10, Math.min(200, Number(scalePercent) || 100));
-    // Slightly generous so 4 fit once size is under ~80% (no bottom margin).
-    return Math.min(6, Math.max(1, Math.floor((3 * 100) / scale + 0.15)));
+    // 100% → 4, ~75% → 5, ~50% → 6, 120% → 3
+    return Math.min(6, Math.max(1, Math.floor(400 / scale)));
 }
 
 /**
  * Shipping-slip CSS: left-safe margins + N slips/page from size %.
- * Slots fill the page (no center gap) so if 4 fit, 4 print.
+ * Content is capped so each slip’s full border fits inside its slot.
  */
 export function buildShippingSlipCss(settings) {
     const s = { ...DEFAULT_RESOLVED, ...(settings || {}) };
@@ -62,21 +62,25 @@ export function buildShippingSlipCss(settings) {
     const mr = Number(s.margin_right_mm) || 0;
     const perPage = slipsPerPage(scale);
     const slotPct = (100 / perPage).toFixed(3);
-    const factor = scale / 100;
+    // Cap so 4-up at 100% actually fits (≈75% of old 3-up height) — no clipped bottom border.
+    const fitCap = 3 / perPage;
+    const factor = Math.min(scale / 100, fitCap);
 
     return `
 ${shippingSlipPrintCss}
-@page { size: A4 portrait; margin: 4mm ${Math.max(2, mr)}mm 0 ${ml}mm; }
+@page { size: A4 portrait; margin: 3mm ${Math.max(2, mr)}mm 0 ${ml}mm; }
 .shipping-slip-page {
-  height: 293mm;
+  height: 294mm;
   justify-content: flex-start;
   gap: 0;
+  padding: 0;
 }
 .shipping-slip-slot {
   flex: 0 0 ${slotPct}%;
   min-height: ${slotPct}%;
   max-height: ${slotPct}%;
   overflow: hidden;
+  display: flex;
 }
 .shipping-slip-slot > * {
   transform: scale(${factor});

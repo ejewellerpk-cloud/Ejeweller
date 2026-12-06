@@ -49,7 +49,7 @@
                             class="db-field-control"
                         />
                         <small class="text-xs text-gray-400">
-                            100 = original (3/page) · ~80 = 4/page · bottom margin off so 4 fit
+                            100 = 4 slips / page · smaller % packs more · larger % packs fewer
                         </small>
                     </div>
 
