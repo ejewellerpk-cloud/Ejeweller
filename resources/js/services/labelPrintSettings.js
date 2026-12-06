@@ -1,4 +1,5 @@
 import axios from "axios";
+import { PDFDocument } from "pdf-lib";
 import { shippingSlipPrintCss } from "./onlineOrderShippingSlip";
 
 const DEFAULT_RESOLVED = {
@@ -62,22 +63,66 @@ ${shippingSlipPrintCss}
 `;
 }
 
+function mmToPt(mm) {
+    return (Number(mm) || 0) * (72 / 25.4);
+}
+
 /**
- * Always open PostEx PDF in the browser's native PDF viewer (same as before).
- * Percentage/margins apply to shipping slips only — rewriting PostEx via PDF.js
- * was shrinking the label onto a blank A4 page.
+ * Scale PDF page content by % from top-left (same idea as shipping slip).
+ * Page size stays the same so the native PDF viewer still opens normally.
+ */
+async function applyScaleToPdfBlob(blob, scalePercent, marginLeftMm = 0) {
+    const factor = Math.max(10, Math.min(200, Number(scalePercent) || 100)) / 100;
+    const mlPt = mmToPt(marginLeftMm);
+
+    if (Math.abs(factor - 1) < 0.001 && mlPt <= 0) {
+        return blob;
+    }
+
+    const bytes = await blob.arrayBuffer();
+    const pdfDoc = await PDFDocument.load(bytes);
+    const pages = pdfDoc.getPages();
+
+    for (const page of pages) {
+        const { height } = page.getSize();
+        // Calls apply in write order: scale from bottom-left, then shift up so top-left stays fixed.
+        page.scaleContent(factor, factor);
+        page.translateContent(mlPt, height * (1 - factor));
+    }
+
+    const out = await pdfDoc.save();
+    return new Blob([out], { type: "application/pdf" });
+}
+
+/**
+ * Open PostEx PDF in the native browser PDF viewer.
+ * When admin size settings apply, content is scaled in the PDF bytes first
+ * (top-left anchored), then opened in the same viewer as before.
  */
 export async function openPostExPdfWithLabelSettings(blob, filename = "postex-airway-bill.pdf") {
-    const pdfBlob = blob instanceof Blob ? blob : new Blob([blob], { type: "application/pdf" });
-    const url = window.URL.createObjectURL(pdfBlob);
+    const settings = await fetchLabelPrintResolved(true);
+    let pdfBlob = blob instanceof Blob ? blob : new Blob([blob], { type: "application/pdf" });
 
+    const scale = Math.max(10, Math.min(200, Number(settings.scale_percent) || 100));
+    const ml = Number(settings.margin_left_mm) || 0;
+    const shouldApply =
+        settings.apply_postex_airway && (Math.abs(scale - 100) >= 0.01 || ml > 0);
+
+    if (shouldApply) {
+        try {
+            pdfBlob = await applyScaleToPdfBlob(pdfBlob, scale, ml);
+        } catch (e) {
+            console.warn("PostEx label scale failed; opening original PDF.", e);
+        }
+    }
+
+    const url = window.URL.createObjectURL(pdfBlob);
     const win = window.open(url, "_blank");
     if (!win) {
         window.URL.revokeObjectURL(url);
         throw new Error("Please allow pop-ups to print airway bills.");
     }
 
-    // Keep blob alive while the viewer is open
     setTimeout(() => window.URL.revokeObjectURL(url), 120000);
     return win;
 }
