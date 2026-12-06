@@ -5,6 +5,7 @@
                 <h2 class="ch-panel__title">Winning ads</h2>
                 <p class="ch-panel__hint">
                     Live Meta Insights first, then detect.
+                    Suggestions only — nothing auto-pauses or scales until admin Approve.
                     Meta ROAS ≠ Store ROAS.
                     <template v-if="board.synced_at">
                         · as of {{ formatSynced(board.synced_at) }}
@@ -38,7 +39,9 @@
         </div>
 
         <div v-if="(board.recommendations || []).length" class="ch-winners__recs">
-            <h3 class="ch-panel__title" style="font-size:1rem;margin-bottom:0.5rem">Recommendations (Approve)</h3>
+            <h3 class="ch-panel__title" style="font-size:1rem;margin-bottom:0.5rem">
+                Suggestions for admin — Approve to apply, or Dismiss
+            </h3>
             <article
                 v-for="rec in board.recommendations"
                 :key="'rec-' + rec.id"
@@ -160,10 +163,10 @@ export default {
             }
         },
         recActionLabel(rec) {
-            if (rec === 'pause') return 'Pause losing ad';
-            if (rec === 'scale') return 'Scale winner (+20% ad set budget)';
-            if (rec === 'refresh') return 'Refresh fatigued creative';
-            return rec || 'Keep';
+            if (rec === 'pause') return 'Suggest: pause this losing ad';
+            if (rec === 'scale') return 'Suggest: scale winner (+20% ad set budget)';
+            if (rec === 'refresh') return 'Suggest: refresh fatigued creative';
+            return rec || 'Keep watching';
         },
     },
 };

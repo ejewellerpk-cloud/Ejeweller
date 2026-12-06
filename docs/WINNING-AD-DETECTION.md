@@ -9,9 +9,12 @@ Never scores from equal-share Product P&L or invents Meta purchases.
 1. Admin → Campaigns → **Winning Ads**
 2. Click **Refresh & Detect** (live pull + classify)
 3. Review badges: Testing / Winner / Average / Loser / Fatigued
-4. Approve recommendations (pause loser, +20% scale winner, mark refresh) or Dismiss
+4. Review **suggestions only** — the system never auto-pauses or auto-scales.
+5. Admin clicks **Approve** to apply (pause loser / +20% scale / mark refresh) or **Dismiss**
 
 Columns are dual-labeled: **Meta ROAS** (Ads Manager purchases) vs **Store ROAS** (Hub UTM, when mapped).
+
+**No auto-stop:** cron/`campaigns:winning-ads-sync` only live-fetches + scores. Meta status/budget change only after admin Approve.
 
 ## APIs
 

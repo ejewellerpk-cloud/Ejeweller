@@ -12,6 +12,7 @@ use Illuminate\Support\Collection;
 
 /**
  * Classifies ads from ORIGINAL synced Meta insight rows only (never estimates).
+ * Never auto-pauses or auto-scales — only writes recommendations; admin must Approve.
  */
 class WinningAdDetectionService
 {
@@ -263,7 +264,7 @@ class WinningAdDetectionService
             'labels' => [
                 'meta_roas' => 'Meta purchase ROAS (Ads Manager)',
                 'store_roas' => 'Store UTM ROAS (Hub attribution)',
-                'pipeline' => 'Live Meta Insights → detect (never estimates)',
+                'pipeline' => 'Live Meta Insights → detect → recommend (admin Approve only; never auto-stop)',
             ],
         ];
     }
