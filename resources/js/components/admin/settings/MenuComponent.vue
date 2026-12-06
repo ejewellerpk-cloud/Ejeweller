@@ -121,6 +121,10 @@
                 <i class="text-sm lab lab-line-truck-check"></i>
                 {{ $t("menu.postex_cod") }}
             </router-link>
+            <router-link :to="{ name: 'admin.settings.labelPrint' }" class="settings-menu-link">
+                <i class="text-sm lab lab-line-printer"></i>
+                Label Print Size
+            </router-link>
             <router-link :to="{ name: 'admin.settings.socialLogin' }" class="settings-menu-link">
                 <i class="text-sm lab lab-line-social"></i>
                 {{ $t("menu.social_login") }}

@@ -13,6 +13,7 @@ const CookiesComponent = () =>  import("../../components/admin/settings/Cookies/
 const AnalyticComponent = () =>  import("../../components/admin/settings/analytics/AnalyticComponent");
 const FacebookCapiComponent = () =>  import("../../components/admin/settings/FacebookCapi/FacebookCapiComponent");
 const PostExComponent = () => import("../../components/admin/settings/PostEx/PostExComponent.vue");
+const LabelPrintComponent = () => import("../../components/admin/settings/LabelPrint/LabelPrintComponent.vue");
 const IntelligenceAnalyticsSettingsComponent = () => import("../../components/admin/settings/Intelligence/IntelligenceAnalyticsSettingsComponent.vue");
 const AnalyticListComponent = () =>  import("../../components/admin/settings/analytics/AnalyticListComponent");
 const AnalyticShowComponent = () =>  import("../../components/admin/settings/analytics/AnalyticShowComponent");
@@ -759,7 +760,18 @@ export default [
                     permissionUrl: "settings",
                     breadcrumb: "postex_cod",
                 },
-            }
+            },
+            {
+                path: "label-print",
+                component: LabelPrintComponent,
+                name: "admin.settings.labelPrint",
+                meta: {
+                    isFrontend: false,
+                    auth: true,
+                    permissionUrl: "settings",
+                    breadcrumb: "label_print",
+                },
+            },
         ],
     },
 ];

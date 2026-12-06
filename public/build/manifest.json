@@ -100,23 +100,24 @@
       "_vendor-i18n-DmJF8REU.js"
     ]
   },
-  "_OnlineOrderCancelModal-DYDhTaNe.js": {
-    "file": "assets/OnlineOrderCancelModal-DYDhTaNe.js",
+  "_OnlineOrderCancelModal-CPn33IKa.js": {
+    "file": "assets/OnlineOrderCancelModal-CPn33IKa.js",
     "name": "OnlineOrderCancelModal",
     "imports": [
       "_globalState-Db7nRKF5.js",
       "_vendor-i18n-DmJF8REU.js",
       "_addressTypeEnum-B8tmtoFX.js",
+      "resources/js/admin.js",
       "_vendor-axios-BuNY4Ty6.js",
       "_LoadingComponent-CpvevXwA.js"
     ],
     "css": [
-      "assets/OnlineOrderCancelModal-_1u4Iv0k.css"
+      "assets/OnlineOrderCancelModal-irSv9Tuy.css"
     ]
   },
-  "_OnlineOrderCancelModal-_1u4Iv0k.css": {
-    "file": "assets/OnlineOrderCancelModal-_1u4Iv0k.css",
-    "src": "_OnlineOrderCancelModal-_1u4Iv0k.css"
+  "_OnlineOrderCancelModal-irSv9Tuy.css": {
+    "file": "assets/OnlineOrderCancelModal-irSv9Tuy.css",
+    "src": "_OnlineOrderCancelModal-irSv9Tuy.css"
   },
   "_OrderDetailsComponent-CkJV9lZI.js": {
     "file": "assets/OrderDetailsComponent-CkJV9lZI.js",
@@ -809,15 +810,16 @@
     "src": "public/themes/default/fonts/urbanist/Urbanist-SemiBold.woff2"
   },
   "resources/css/app.css": {
-    "file": "assets/app-CzQsewOd.css",
+    "file": "assets/app-uXVuyCji.css",
     "src": "resources/css/app.css",
     "isEntry": true
   },
   "resources/js/admin.js": {
-    "file": "assets/admin-hNevpeLp.js",
+    "file": "assets/admin-DhfRzYqP.js",
     "name": "admin",
     "src": "resources/js/admin.js",
     "isEntry": true,
+    "isDynamicEntry": true,
     "imports": [
       "_globalState-Db7nRKF5.js",
       "_vendor-axios-BuNY4Ty6.js",
@@ -938,6 +940,7 @@
       "resources/js/components/admin/settings/analytics/AnalyticComponent.vue",
       "resources/js/components/admin/settings/FacebookCapi/FacebookCapiComponent.vue",
       "resources/js/components/admin/settings/PostEx/PostExComponent.vue",
+      "resources/js/components/admin/settings/LabelPrint/LabelPrintComponent.vue",
       "resources/js/components/admin/settings/Intelligence/IntelligenceAnalyticsSettingsComponent.vue",
       "resources/js/components/admin/settings/analytics/AnalyticListComponent.vue",
       "resources/js/components/admin/settings/analytics/AnalyticShowComponent.vue",
@@ -1350,7 +1353,7 @@
     ]
   },
   "resources/js/components/admin/dashboard/DashboardComponent.vue": {
-    "file": "assets/DashboardComponent-7WS9PYWS.js",
+    "file": "assets/DashboardComponent-B12yUj8O.js",
     "name": "DashboardComponent",
     "src": "resources/js/components/admin/dashboard/DashboardComponent.vue",
     "isDynamicEntry": true,
@@ -1548,7 +1551,7 @@
     ]
   },
   "resources/js/components/admin/intelligence/IntelligenceDashboardComponent.vue": {
-    "file": "assets/IntelligenceDashboardComponent-CwZ8TXvi.js",
+    "file": "assets/IntelligenceDashboardComponent-CeEHh0f5.js",
     "name": "IntelligenceDashboardComponent",
     "src": "resources/js/components/admin/intelligence/IntelligenceDashboardComponent.vue",
     "isDynamicEntry": true,
@@ -1621,51 +1624,61 @@
     ]
   },
   "resources/js/components/admin/onlineOrders/OnlineOrderListComponent.vue": {
-    "file": "assets/OnlineOrderListComponent-fe23uarD.js",
+    "file": "assets/OnlineOrderListComponent-ClZD6nsX.js",
     "name": "OnlineOrderListComponent",
     "src": "resources/js/components/admin/onlineOrders/OnlineOrderListComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_LoadingComponent-CpvevXwA.js",
       "_globalState-Db7nRKF5.js",
+      "_LoadingComponent-CpvevXwA.js",
       "_TableLimitComponent-DgnZjJip.js",
       "_paymentStatusEnum-BFZ-8Kbc.js",
       "_ListFilterPanel-BHzFaQ-o.js",
       "_ExcelComponent-0lvXYp7d.js",
       "_vue-datepicker-DXly10N_.js",
       "_vendor-axios-BuNY4Ty6.js",
-      "_OnlineOrderCancelModal-DYDhTaNe.js",
+      "_OnlineOrderCancelModal-CPn33IKa.js",
       "_vendor-i18n-DmJF8REU.js",
+      "_vendor-head-0qN0jnH0.js",
       "__commonjsHelpers-D6-XlEtG.js",
       "_index-NdQpqJYE.js",
-      "_vendor-head-0qN0jnH0.js",
       "_vue3-print-nb.es-rq70L8IB.js",
-      "_addressTypeEnum-B8tmtoFX.js"
+      "_addressTypeEnum-B8tmtoFX.js",
+      "resources/js/admin.js",
+      "_vendor-vuex-B9CVQORV.js"
+    ],
+    "dynamicImports": [
+      "resources/js/admin.js"
     ],
     "css": [
-      "assets/OnlineOrderListComponent-Dg3yZJ6U.css",
+      "assets/OnlineOrderListComponent-dF9ShDQP.css",
       "assets/main-SNBWRz00.css"
     ]
   },
   "resources/js/components/admin/onlineOrders/OnlineOrderShowComponent.vue": {
-    "file": "assets/OnlineOrderShowComponent-DG43TzvO.js",
+    "file": "assets/OnlineOrderShowComponent-i5jtFSjH.js",
     "name": "OnlineOrderShowComponent",
     "src": "resources/js/components/admin/onlineOrders/OnlineOrderShowComponent.vue",
     "isDynamicEntry": true,
     "imports": [
-      "_LoadingComponent-CpvevXwA.js",
       "_globalState-Db7nRKF5.js",
+      "_LoadingComponent-CpvevXwA.js",
       "_paymentStatusEnum-BFZ-8Kbc.js",
       "_addressTypeEnum-B8tmtoFX.js",
       "_vendor-axios-BuNY4Ty6.js",
       "_vendor-i18n-DmJF8REU.js",
       "_vue3-print-nb.es-rq70L8IB.js",
-      "_OnlineOrderCancelModal-DYDhTaNe.js",
+      "_OnlineOrderCancelModal-CPn33IKa.js",
       "_OrderWhatsappMessagesModal-ByYhT6iH.js",
       "_orderAddresses-D7Q8EwQZ.js",
+      "_vendor-head-0qN0jnH0.js",
       "__commonjsHelpers-D6-XlEtG.js",
       "_index-NdQpqJYE.js",
-      "_vendor-head-0qN0jnH0.js"
+      "resources/js/admin.js",
+      "_vendor-vuex-B9CVQORV.js"
+    ],
+    "dynamicImports": [
+      "resources/js/admin.js"
     ]
   },
   "resources/js/components/admin/pos/PosComponent.vue": {
@@ -1859,7 +1872,7 @@
     ]
   },
   "resources/js/components/admin/products/ProductCreateAndEditComponent.vue": {
-    "file": "assets/ProductCreateAndEditComponent-CDslZAL9.js",
+    "file": "assets/ProductCreateAndEditComponent-CHqksf_2.js",
     "name": "ProductCreateAndEditComponent",
     "src": "resources/js/components/admin/products/ProductCreateAndEditComponent.vue",
     "isDynamicEntry": true,
@@ -1905,7 +1918,7 @@
     ]
   },
   "resources/js/components/admin/products/ProductShowComponent.vue": {
-    "file": "assets/ProductShowComponent-Nz9lF6lU.js",
+    "file": "assets/ProductShowComponent-DNU_cvRg.js",
     "name": "ProductShowComponent",
     "src": "resources/js/components/admin/products/ProductShowComponent.vue",
     "isDynamicEntry": true,
@@ -2668,6 +2681,23 @@
       "_index-NdQpqJYE.js"
     ]
   },
+  "resources/js/components/admin/settings/LabelPrint/LabelPrintComponent.vue": {
+    "file": "assets/LabelPrintComponent-DDYZyiwW.js",
+    "name": "LabelPrintComponent",
+    "src": "resources/js/components/admin/settings/LabelPrint/LabelPrintComponent.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "_LoadingComponent-CpvevXwA.js",
+      "_globalState-Db7nRKF5.js",
+      "resources/js/admin.js",
+      "_vendor-i18n-DmJF8REU.js",
+      "__commonjsHelpers-D6-XlEtG.js",
+      "_index-NdQpqJYE.js",
+      "_vendor-axios-BuNY4Ty6.js",
+      "_vendor-head-0qN0jnH0.js",
+      "_vendor-vuex-B9CVQORV.js"
+    ]
+  },
   "resources/js/components/admin/settings/Language/LanguageComponent.vue": {
     "file": "assets/LanguageComponent-Bup6gG2t.js",
     "name": "LanguageComponent",
@@ -2703,7 +2733,7 @@
     ]
   },
   "resources/js/components/admin/settings/Language/LanguageShowComponent.vue": {
-    "file": "assets/LanguageShowComponent-CtU04_zK.js",
+    "file": "assets/LanguageShowComponent-DMCo1Axy.js",
     "name": "LanguageShowComponent",
     "src": "resources/js/components/admin/settings/Language/LanguageShowComponent.vue",
     "isDynamicEntry": true,
@@ -3181,7 +3211,7 @@
     ]
   },
   "resources/js/components/admin/settings/SettingsComponent.vue": {
-    "file": "assets/SettingsComponent-DnF0H_WV.js",
+    "file": "assets/SettingsComponent-Dn2Fwjqc.js",
     "name": "SettingsComponent",
     "src": "resources/js/components/admin/settings/SettingsComponent.vue",
     "isDynamicEntry": true,
@@ -3635,7 +3665,7 @@
     ]
   },
   "resources/js/components/admin/stock/StockListComponent.vue": {
-    "file": "assets/StockListComponent-BfZUW9_7.js",
+    "file": "assets/StockListComponent-ByFJFDzt.js",
     "name": "StockListComponent",
     "src": "resources/js/components/admin/stock/StockListComponent.vue",
     "isDynamicEntry": true,

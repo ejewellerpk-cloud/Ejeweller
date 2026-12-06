@@ -1213,11 +1213,11 @@ export default {
                             const json = JSON.parse(text);
                             throw new Error(json.message || 'Unable to open airway bills.');
                         }
-                        const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-                        const win = window.open(url, '_blank');
-                        if (!win) {
-                            throw new Error('Please allow pop-ups to print airway bills.');
-                        }
+                        const { openPostExPdfWithLabelSettings } = await import("../../../services/labelPrintSettings");
+                        await openPostExPdfWithLabelSettings(
+                            new Blob([res.data], { type: "application/pdf" }),
+                            `postex-airway-bills-${ids.length}.pdf`
+                        );
                         opened += 1;
                     } catch (err) {
                         lastError = err;

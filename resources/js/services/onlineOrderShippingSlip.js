@@ -288,16 +288,18 @@ body { margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; color: 
 .courier-slip__footer strong { margin-right: 4px; }
 `;
 
-export function openPrintWindow(html, title = "Print") {
+export function openPrintWindow(html, title = "Print", customCss = null) {
     const printWindow = window.open("", "_blank");
     if (!printWindow) {
         return null;
     }
 
+    const css = customCss || shippingSlipPrintCss;
+
     printWindow.document.open();
     printWindow.document.write(
         `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>` +
-            `<style>${shippingSlipPrintCss}</style></head><body>${html}</body></html>`
+            `<style>${css}</style></head><body>${html}</body></html>`
     );
     printWindow.document.close();
 

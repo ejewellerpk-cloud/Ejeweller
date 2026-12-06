@@ -872,8 +872,11 @@ export default {
                     const json = JSON.parse(text);
                     throw new Error(json.message || 'Unable to open airway bill.');
                 }
-                const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-                window.open(url, '_blank');
+                const { openPostExPdfWithLabelSettings } = await import("../../../services/labelPrintSettings");
+                await openPostExPdfWithLabelSettings(
+                    new Blob([res.data], { type: "application/pdf" }),
+                    `postex-airway-bill-${this.order?.order_serial_no || "order"}.pdf`
+                );
             } catch (err) {
                 let message = 'Unable to open airway bill.';
                 if (err?.response?.status === 504) {

@@ -47,6 +47,7 @@ use App\Http\Controllers\Admin\SupplierController;
 use App\Http\Controllers\Admin\TimezoneController;
 use App\Http\Controllers\Admin\WhatsappController;
 use App\Http\Controllers\Admin\PostExController;
+use App\Http\Controllers\Admin\LabelPrintController;
 use App\Http\Controllers\Admin\PostExOrderController;
 use App\Http\Controllers\Admin\PostExOperationController;
 use App\Http\Controllers\Admin\PostExShipmentController;
@@ -601,6 +602,12 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
             Route::post('/load-sheet', [PostExOperationController::class, 'generateLoadSheet']);
             Route::put('/shipper-advice/{trackingNumber}', [PostExOperationController::class, 'saveShipperAdvice']);
             Route::get('/shipper-advice/{trackingNumber}', [PostExOperationController::class, 'getShipperAdvice']);
+        });
+
+        Route::prefix('label-print')->name('labelPrint.')->group(function () {
+            Route::get('/', [LabelPrintController::class, 'index']);
+            Route::get('/resolved', [LabelPrintController::class, 'resolved']);
+            Route::match(['put', 'patch'], '/', [LabelPrintController::class, 'update']);
         });
 
 

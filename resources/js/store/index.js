@@ -118,6 +118,7 @@ import { userFcmToken } from "./modules/userFcmToken";
 import { whatsappOrder } from "./modules/whatsappOrder";
 import { whatsapp } from "./modules/whatsapp";
 import { postex } from "./modules/postex";
+import { labelPrint } from "./modules/labelPrint";
 import { aiAgent } from "./modules/aiAgent";
 import { ai } from "./modules/ai";
 import { media } from "./modules/media";
@@ -245,6 +246,7 @@ export default new createStore({
         pwa,
         whatsapp,
         postex,
+        labelPrint,
         review,
         aiAgent,
         ai,

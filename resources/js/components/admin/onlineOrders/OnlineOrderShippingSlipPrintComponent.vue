@@ -26,6 +26,10 @@ import {
     openPrintWindow,
     preloadImages,
 } from "../../../services/onlineOrderShippingSlip";
+import {
+    buildShippingSlipCss,
+    fetchLabelPrintResolved,
+} from "../../../services/labelPrintSettings";
 
 export default {
     name: "OnlineOrderShippingSlipPrintComponent",
@@ -52,6 +56,11 @@ export default {
                 return false;
             }
 
+            const labelSettings = await fetchLabelPrintResolved(true);
+            const perPage = labelSettings.apply_shipping_slip
+                ? Math.max(1, Math.min(6, Number(labelSettings.labels_per_page) || 1))
+                : 3;
+
             const slips = [];
             for (const id of ids) {
                 const res = await this.$store.dispatch("onlineOrder/show", id);
@@ -65,7 +74,7 @@ export default {
 
             await preloadImages(slips.map((s) => s.qrCodeUrl));
 
-            this.slipPages = chunkSlips(slips, 3);
+            this.slipPages = chunkSlips(slips, perPage);
             await this.$nextTick();
             await new Promise((r) => setTimeout(r, 350));
 
@@ -76,7 +85,8 @@ export default {
                 return false;
             }
 
-            const opened = openPrintWindow(html, this.$t("menu.online_orders"));
+            const customCss = buildShippingSlipCss(labelSettings);
+            const opened = openPrintWindow(html, this.$t("menu.online_orders"), customCss);
             if (!opened) {
                 alertService.error("Please allow pop-ups to print shipping slips.");
                 return false;
