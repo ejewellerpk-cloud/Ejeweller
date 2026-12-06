@@ -116,42 +116,53 @@ function mmToPt(mm) {
     return (Number(mm) || 0) * (72 / 25.4);
 }
 
+function isA4LikePage(page) {
+    const { width, height } = page.getSize();
+    return height > width && height >= 750;
+}
+
 /**
- * PostEx get-invoice usually stacks ~3 labels on A4. Thermal / single pages → 1.
+ * PostEx get-invoice: often 3 labels / A4, or 1 label sitting on a full A4 sheet.
  */
 function guessLabelsPerSourcePage(page, trackingCount, pageCount) {
-    const { width, height } = page.getSize();
-    const a4Like = height > width && height >= 750;
-    if (!a4Like) {
+    if (!isA4LikePage(page)) {
         return 1;
     }
     if (trackingCount > 0 && pageCount > 0) {
         const avg = trackingCount / pageCount;
         if (avg >= 2.4) return 3;
         if (avg >= 1.4) return 2;
-        return 1;
+        return 1; // one tracking per page (still crop top band — label is not full A4)
     }
+    // Unknown count: PostEx bulk default is 3-up
     return 3;
 }
 
 /**
- * Split one source page into vertical label bands (top → bottom).
+ * Crop one vertical band from a source page (top → bottom, i=0 is top).
  */
-async function extractLabelDocs(srcDoc, pageIndex, bands) {
-    const docs = [];
+async function cropBandDoc(srcDoc, pageIndex, bandIndex, bands) {
     const srcPage = srcDoc.getPages()[pageIndex];
     const { width, height } = srcPage.getSize();
     const bandH = height / bands;
+    const y = height - (bandIndex + 1) * bandH;
 
+    const mid = await PDFDocument.create();
+    const [copied] = await mid.copyPages(srcDoc, [pageIndex]);
+    mid.addPage(copied);
+    copied.setCropBox(0, y, width, bandH);
+    copied.setMediaBox(0, y, width, bandH);
+    return mid;
+}
+
+/**
+ * Extract label-sized PDFs from a source page.
+ * Single label on A4 → crop top 1/3 (PostEx label height). Multi → equal bands.
+ */
+async function extractLabelDocs(srcDoc, pageIndex, bands) {
+    const docs = [];
     for (let i = 0; i < bands; i++) {
-        const mid = await PDFDocument.create();
-        const [copied] = await mid.copyPages(srcDoc, [pageIndex]);
-        mid.addPage(copied);
-        // Visual top band first (i=0). PDF y grows upward.
-        const y = height - (i + 1) * bandH;
-        copied.setCropBox(0, y, width, bandH);
-        copied.setMediaBox(0, y, width, bandH);
-        docs.push(mid);
+        docs.push(await cropBandDoc(srcDoc, pageIndex, i, bands));
     }
     return docs;
 }
@@ -230,18 +241,17 @@ async function repackPostExPdf(blob, {
     const bands = guessLabelsPerSourcePage(srcPages[0], trackingCount, srcPages.length);
     const labelDocs = [];
     for (let p = 0; p < srcPages.length; p++) {
-        const pageBands = bands === 1
-            ? await (async () => {
-                const mid = await PDFDocument.create();
-                const [copied] = await mid.copyPages(srcDoc, [p]);
-                mid.addPage(copied);
-                return [mid];
-            })()
-            : await extractLabelDocs(srcDoc, p, bands);
-        labelDocs.push(...pageBands);
+        // Always crop bands — even "1 per page" PostEx A4 is label-only in the top third.
+        const pageBands = await extractLabelDocs(srcDoc, p, bands === 1 ? 3 : bands);
+        if (bands === 1) {
+            // Keep only the top band (real label); discard empty lower 2/3 of A4.
+            labelDocs.push(pageBands[0]);
+        } else {
+            labelDocs.push(...pageBands);
+        }
     }
 
-    // Drop trailing empty-looking bands when last source page is partial (e.g. 4 labels → 3+1).
+    // Drop trailing empty bands when last source page is partial (e.g. 4 labels → 3+1).
     if (trackingCount > 0 && labelDocs.length > trackingCount) {
         labelDocs.length = trackingCount;
     }
@@ -251,43 +261,38 @@ async function repackPostExPdf(blob, {
     const ml = mmToPt(marginLeftMm);
     const mr = mmToPt(2);
     const mt = mmToPt(3);
-    const mb = mmToPt(0);
+    const mb = mmToPt(2);
     const cutPt = mmToPt(CUT_MM);
     const usableW = A4_W - ml - mr;
     const usableH = A4_H - mt - mb;
-    const cutTotal = Math.max(0, perPage - 1) * cutPt;
-    const slotH = (usableH - cutTotal) / perPage;
+    const n = Math.max(1, perPage);
+    const cutTotal = Math.max(0, n - 1) * cutPt;
+    const slotH = (usableH - cutTotal) / n;
     const userScale = Math.max(0.1, Math.min(2, (Number(scalePercent) || 100) / 100));
 
-    for (let i = 0; i < labelDocs.length; i += perPage) {
+    for (let i = 0; i < labelDocs.length; i += n) {
         const page = outDoc.addPage([A4_W, A4_H]);
-        const chunk = labelDocs.slice(i, i + perPage);
+        const chunk = labelDocs.slice(i, i + n);
 
         for (let s = 0; s < chunk.length; s++) {
-            const [embedded] = await outDoc.embedPdf(await chunk[s].save());
-            const emb = embedded;
-            const ew = emb.width;
-            const eh = emb.height;
+            const [emb] = await outDoc.embedPdf(await chunk[s].save());
+            const ew = emb.width || 1;
+            const eh = emb.height || 1;
 
-            // Fit label into slot, then apply user % (cap so it stays in slot).
+            // Fill the slot (prefer full width) — was tiny because full A4 whitespace was scaled in.
             const fit = Math.min(usableW / ew, slotH / eh);
-            const scale = Math.min(fit * userScale, fit);
+            const scale = fit * userScale;
             const drawW = ew * scale;
             const drawH = eh * scale;
 
-            // Top-left of this slot (PDF y from bottom).
             const slotTop = A4_H - mt - s * (slotH + cutPt);
-            const x = ml;
+            const x = ml; // top-left
             const y = slotTop - drawH;
 
-            page.drawPage(emb, {
-                x,
-                y,
-                width: drawW,
-                height: drawH,
-            });
+            page.drawPage(emb, { x, y, width: drawW, height: drawH });
 
-            if (s < perPage - 1) {
+            // CUT only between real labels — never under empty slots.
+            if (s < chunk.length - 1) {
                 const cutY = slotTop - slotH - cutPt / 2;
                 drawCutGutter(page, font, cutY, ml, A4_W - mr);
             }
