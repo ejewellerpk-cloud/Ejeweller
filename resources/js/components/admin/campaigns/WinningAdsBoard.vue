@@ -6,9 +6,9 @@
                 <p class="wa-kicker">Detection · admin approve only</p>
                 <h2 class="wa-title">Winning ads</h2>
                 <p class="wa-sub">
-                    Live Meta Insights → score → suggest. Nothing auto-pauses or scales.
-                    <strong>Meta ROAS</strong> = Meta purchase revenue ÷ spend (Ads Manager).
-                    <strong>Store ROAS</strong> = your store UTM revenue ÷ spend (separate).
+                    Live Meta Insights → score → suggest (admin Approve only).
+                    Matches Ads Manager: <strong>Purchases</strong> + <strong>Meta CPA</strong> (cost/purchase).
+                    <strong>Meta ROAS</strong> needs purchase <em>value</em> from Pixel/CAPI — if Meta shows value Rs0, ROAS stays —.
                 </p>
             </div>
             <div class="wa-toolbar__actions">
@@ -92,10 +92,11 @@
                             {{ rec.adset_name || 'Ad set' }}
                         </p>
                         <div class="wa-rec__metrics">
-                            <span><em>Meta ROAS</em> {{ formatRoas(rec.meta_roas) }}</span>
-                            <span><em>Store ROAS</em> {{ formatRoas(rec.store_roas) }}</span>
                             <span><em>Spend</em> {{ formatMoney(rec.spend) }}</span>
                             <span><em>Purchases</em> {{ rec.purchases ?? 0 }}</span>
+                            <span><em>Meta CPA</em> {{ formatCpa(rec.meta_cpa) }}</span>
+                            <span><em>Meta ROAS</em> {{ formatRoas(rec.meta_roas) }}</span>
+                            <span><em>Store ROAS</em> {{ formatRoas(rec.store_roas) }}</span>
                             <span v-if="rec.confidence != null"><em>Conf.</em> {{ Math.round(rec.confidence * 100) }}%</span>
                         </div>
                         <p v-if="(rec.reasons || [])[0]" class="wa-rec__reason">{{ rec.reasons[0] }}</p>
@@ -156,8 +157,9 @@
                             <th>Status</th>
                             <th>Ad</th>
                             <th class="text-right">Spend</th>
-                            <th class="text-right wa-hide-sm">Purch.</th>
-                            <th class="text-right">Meta ROAS</th>
+                            <th class="text-right">Purch.</th>
+                            <th class="text-right">Meta CPA</th>
+                            <th class="text-right wa-hide-sm">Meta ROAS</th>
                             <th class="text-right wa-hide-md">Store ROAS</th>
                             <th class="text-right wa-hide-lg">CTR</th>
                             <th class="text-right wa-hide-md">Conf.</th>
@@ -179,8 +181,9 @@
                                 <div class="wa-adpath truncate">{{ ad.campaign_name || '—' }} · {{ ad.adset_name || 'ad set' }}</div>
                             </td>
                             <td class="text-right tabular-nums">{{ formatMoney(ad.spend) }}</td>
-                            <td class="text-right tabular-nums wa-hide-sm">{{ ad.purchases }}</td>
-                            <td class="text-right tabular-nums wa-roas" :class="{ 'is-good': (ad.meta_roas || 0) >= 1 }">
+                            <td class="text-right tabular-nums">{{ ad.purchases }}</td>
+                            <td class="text-right tabular-nums wa-cpa">{{ formatCpa(ad.meta_cpa) }}</td>
+                            <td class="text-right tabular-nums wa-roas wa-hide-sm" :class="{ 'is-good': (ad.meta_roas || 0) >= 1 }">
                                 {{ formatRoas(ad.meta_roas) }}
                             </td>
                             <td class="text-right tabular-nums wa-hide-md">{{ formatRoas(ad.store_roas) }}</td>
@@ -263,6 +266,10 @@ export default {
         formatRoas(v) {
             if (v == null || v === '' || Number.isNaN(Number(v))) return '—';
             return Number(v).toFixed(2) + 'x';
+        },
+        formatCpa(v) {
+            if (v == null || v === '' || Number.isNaN(Number(v))) return '—';
+            return this.formatMoney(Number(v));
         },
         formatSynced(iso) {
             try {
@@ -718,6 +725,7 @@ export default {
     max-width: 16rem;
 }
 
+.wa-cpa { font-weight: 700; color: #44403c; }
 .wa-roas { font-weight: 750; }
 .wa-roas.is-good { color: #047857; }
 

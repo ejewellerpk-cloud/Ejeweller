@@ -512,10 +512,15 @@ class WinningAdDetectionService
         }
 
         // Purchases counted but Meta sent no purchase value → cannot compute ROAS yet.
+        // Still useful: Meta CPA = spend/purchases (Ads Manager "Cost per result").
         if ($purchases > 0 && $metaRoas === null) {
+            $cpaNote = $metaCpa !== null
+                ? sprintf(' Meta CPA %s (Ads Manager cost/purchase).', number_format($metaCpa, 0))
+                : '';
             $reasons[] = sprintf(
-                'Average: %d Meta purchase(s) but purchase value missing (Pixel/CAPI value). Meta ROAS unknown — check Ads Manager Purchase conversion value.',
-                $purchases
+                'Average: %d website purchase(s); purchase value missing so Meta ROAS unknown.%s Check Pixel/CAPI Purchase value.',
+                $purchases,
+                $cpaNote
             );
 
             return [MarketingAdVerdict::STATUS_AVERAGE, 0.5, $reasons, MarketingAdVerdict::REC_KEEP, $scores];
