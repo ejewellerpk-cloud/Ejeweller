@@ -21,7 +21,12 @@
                             <i class="lab lab-line-calendar lab-font-size-16"></i>
                             <span class="text-xs">{{ order.order_datetime }}</span>
                         </li>
-
+                        <li class="flex items-center gap-2" v-if="order.source">
+                            <i class="fa-solid fa-shuffle text-xs"></i>
+                            <span class="text-xs capitalize">Source: {{ order.source }}</span>
+                            <span v-if="order.stock_restored" class="text-xs text-green-600">· stock restored</span>
+                            <span v-if="order.wallet_credited" class="text-xs text-green-600">· wallet credited</span>
+                        </li>
                     </ul>
                 </div>
 

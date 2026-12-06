@@ -1065,6 +1065,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::get('/', [ReturnAndRefundController::class, 'index']);
         Route::get('/show/{returnAndRefund}', [ReturnAndRefundController::class, 'show']);
         Route::post('/change-status/{returnAndRefund}', [ReturnAndRefundController::class, 'changeStatus']);
+        Route::post('/process-order/{order}', [ReturnAndRefundController::class, 'processOrder']);
         Route::get('/export', [ReturnAndRefundController::class, 'export']);
     });
 

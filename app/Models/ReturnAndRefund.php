@@ -11,7 +11,19 @@ class ReturnAndRefund extends Model implements HasMedia
 {
     use InteractsWithMedia;
     protected $table = "return_and_refunds";
-    protected $fillable = ['return_reason_id', 'note', 'reject_reason', 'order_id', 'user_id', 'order_serial_no', 'status'];
+    protected $fillable = [
+        'return_reason_id',
+        'note',
+        'reject_reason',
+        'order_id',
+        'user_id',
+        'order_serial_no',
+        'status',
+        'source',
+        'stock_restored',
+        'wallet_credited',
+        'fulfilled_at',
+    ];
     protected $casts = [
         'id'               => 'integer',
         'return_reason_id' => 'integer',
@@ -20,7 +32,11 @@ class ReturnAndRefund extends Model implements HasMedia
         'order_id'         => 'integer',
         'user_id'          => 'integer',
         'order_serial_no'  => 'string',
-        'status'           => 'integer'
+        'status'           => 'integer',
+        'source'           => 'string',
+        'stock_restored'   => 'boolean',
+        'wallet_credited'  => 'boolean',
+        'fulfilled_at'     => 'datetime',
     ];
 
     public function getImagesAttribute(): array

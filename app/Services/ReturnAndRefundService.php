@@ -3,8 +3,6 @@
 namespace App\Services;
 
 use Exception;
-use App\Enums\Ask;
-use App\Models\User;
 use App\Models\Order;
 use App\Models\ReturnAndRefund;
 use App\Enums\OrderStatus;
@@ -14,7 +12,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use App\Http\Requests\PaginateRequest;
 use App\Models\ReturnAndRefundProduct;
-use Dipokhalder\Settings\Facades\Settings;
 use App\Http\Requests\OrderStatusRequest;
 use App\Http\Requests\ReturnAndRefundRequest;
 use App\Libraries\QueryExceptionLibrary;
@@ -188,31 +185,33 @@ class ReturnAndRefundService
             $previousStatus = (int) $returnAndRefund->status;
             $newStatus      = (int) $request->status;
 
-            DB::transaction(function () use ($returnAndRefund, $previousStatus, $newStatus, $request) {
-                // Re-read under lock so concurrent ACCEPT requests cannot both credit the wallet.
-                $locked = ReturnAndRefund::where('id', $returnAndRefund->id)->lockForUpdate()->first();
-                if ($locked) {
-                    $previousStatus = (int) $locked->status;
-                }
+            if ($newStatus === ReturnOrderStatus::ACCEPT && $previousStatus !== ReturnOrderStatus::ACCEPT) {
+                // Professional fulfill: stock restore + wallet (idempotent).
+                return app(OrderReturnFulfillmentService::class)
+                    ->fulfillAcceptedRequest($returnAndRefund, OrderReturnFulfillmentService::SOURCE_CUSTOMER);
+            }
 
-                // Credit the wallet exactly once: only on the transition TO accept (not accept -> accept).
-                $creditNow = $newStatus === ReturnOrderStatus::ACCEPT
-                    && $previousStatus !== ReturnOrderStatus::ACCEPT;
-
-                if ($creditNow) {
-                    $order = Order::findOrFail($returnAndRefund->order_id);
-                    if ($order->payment_method !== 1 && Settings::group('site')->get('site_is_return_product_price_add_to_credit') === Ask::YES) {
-                        $user          = User::findOrFail($returnAndRefund->user_id);
-                        $user->balance += $returnAndRefund?->returnProducts->sum('return_price');
-                        $user->save();
-                    }
-                }
-
+            DB::transaction(function () use ($returnAndRefund, $request) {
                 $returnAndRefund->status = $request->status;
                 $returnAndRefund->save();
             });
 
-            return $returnAndRefund;
+            return $returnAndRefund->fresh();
+        } catch (Exception $exception) {
+            Log::info($exception->getMessage());
+            throw new Exception(QueryExceptionLibrary::message($exception), 422);
+        }
+    }
+
+    /**
+     * Admin: process a full return on an order (manual) — creates request if needed, restores stock, credits wallet.
+     *
+     * @throws Exception
+     */
+    public function processOrderReturn(Order $order, ?string $note = null): ReturnAndRefund
+    {
+        try {
+            return app(OrderReturnFulfillmentService::class)->processAdminManualReturn($order, $note);
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);

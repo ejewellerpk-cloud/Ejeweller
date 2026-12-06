@@ -97,6 +97,15 @@
                         <i class="lab lab-line-printer lab-font-size-16 text-white"></i>
                         <span class="text-sm capitalize text-white">{{ $t('button.print_shipping_slip') }}</span>
                     </button>
+                    <button
+                        type="button"
+                        :disabled="returnProcessLoading"
+                        @click="processManualReturn"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-amber-600 text-white"
+                    >
+                        <i class="fa-solid fa-rotate-left"></i>
+                        <span class="text-sm capitalize text-white">{{ $t('button.process_return') || 'Process return' }}</span>
+                    </button>
                 </div>
 
                 <div class="flex flex-wrap gap-3"
@@ -189,6 +198,16 @@
                     >
                         <i class="lab lab-line-printer lab-font-size-16 text-white"></i>
                         <span class="text-sm capitalize text-white">{{ $t('button.print_shipping_slip') }}</span>
+                    </button>
+                    <button
+                        v-if="order.status === enums.orderStatusEnum.REJECTED"
+                        type="button"
+                        :disabled="returnProcessLoading"
+                        @click="processManualReturn"
+                        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-amber-600 text-white"
+                    >
+                        <i class="fa-solid fa-rotate-left"></i>
+                        <span class="text-sm capitalize text-white">{{ $t('button.process_return') || 'Process return' }}</span>
                     </button>
                 </div>
             </div>
@@ -523,6 +542,7 @@ export default {
                 isActive: false
             },
             slipPrintLoading: false,
+            returnProcessLoading: false,
             postexLoading: false,
             postexEnabled: false,
             payment_status: null,
@@ -755,6 +775,31 @@ export default {
             }).catch((err) => {
                 this.loading.isActive = false;
             });
+        },
+        processManualReturn: async function () {
+            if (!this.order?.id) return;
+            const ok = window.confirm(
+                this.$t('message.confirm_process_return')
+                || 'Process return for this order? Stock will be restored and (non-COD) wallet credited if enabled.'
+            );
+            if (!ok) return;
+            this.returnProcessLoading = true;
+            this.loading.isActive = true;
+            try {
+                await axios.post(`admin/return-and-refund/process-order/${this.order.id}`, {
+                    note: 'Admin manual return from order page',
+                });
+                alertService.success(
+                    this.$t('message.return_processed')
+                    || 'Return processed: stock restored / wallet updated.'
+                );
+                await this.$store.dispatch('onlineOrder/show', this.$route.params.id);
+            } catch (err) {
+                alertService.error(err?.response?.data?.message || err?.message || 'Return failed');
+            } finally {
+                this.returnProcessLoading = false;
+                this.loading.isActive = false;
+            }
         },
         changePaymentStatus: function (e) {
             try {

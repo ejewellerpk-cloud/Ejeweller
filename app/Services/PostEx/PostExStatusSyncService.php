@@ -318,7 +318,23 @@ class PostExStatusSyncService
             Log::info('PostEx auto-delivered order ' . $order->id . ' (' . $order->postex_tracking_number . ')');
         }
 
+        // Professional return: when PostEx marks Returned → create/accept Return & Refund + stock/wallet.
+        if ($mapped === OrderStatus::REJECTED && $this->isPostExReturnedStatus($postexStatus, $statusId)) {
+            app(\App\Services\OrderReturnFulfillmentService::class)
+                ->fulfillFromPostEx($order->fresh(), $postexStatus);
+        }
+
         return $result;
+    }
+
+    protected function isPostExReturnedStatus(string $postexStatus, int|string|null $statusId = null): bool
+    {
+        if ((int) $statusId === 6) {
+            return true;
+        }
+        $key = $this->mapper->normalize($postexStatus);
+
+        return str_contains($key, 'returned') && !str_contains($key, 'out for return');
     }
 
     /**

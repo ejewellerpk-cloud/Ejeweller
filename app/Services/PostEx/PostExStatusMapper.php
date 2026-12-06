@@ -26,12 +26,12 @@ class PostExStatusMapper
         3  => OrderStatus::ON_THE_WAY, // PostEx WareHouse
         4  => OrderStatus::ON_THE_WAY, // Out For Delivery
         5  => OrderStatus::DELIVERED,
-        6  => OrderStatus::REJECTED, // Returned
+        6  => OrderStatus::REJECTED, // Returned — parcel back; auto-fulfill return
         7  => OrderStatus::CANCELED, // Un-Assigned By Me
         8  => OrderStatus::CANCELED, // Expired
         9  => OrderStatus::ON_THE_WAY, // Delivery Under Review
         15 => OrderStatus::ON_THE_WAY, // Picked By PostEx
-        16 => OrderStatus::REJECTED, // Out For Return
+        16 => null, // Out For Return — still in transit; wait for Returned (6)
         17 => OrderStatus::ON_THE_WAY, // Attempted
         18 => OrderStatus::ON_THE_WAY, // En-Route to PostEx warehouse
     ];
@@ -62,7 +62,8 @@ class PostExStatusMapper
             return OrderStatus::DELIVERED;
         }
 
-        if ($this->containsAny($key, ['out for return', 'returned', 'return requested'])) {
+        // Only fully "Returned" flips shop order. "Out for return" is tracked on postex_status only.
+        if ($this->containsAny($key, ['returned']) && !$this->containsAny($key, ['out for return'])) {
             return OrderStatus::REJECTED;
         }
 
