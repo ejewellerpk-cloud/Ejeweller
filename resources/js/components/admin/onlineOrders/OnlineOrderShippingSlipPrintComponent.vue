@@ -5,14 +5,23 @@
             :key="'page-' + pageIndex"
             class="shipping-slip-page"
         >
-            <div
-                v-for="(slip, slotIndex) in page"
-                :key="'slot-' + pageIndex + '-' + slotIndex"
-                class="shipping-slip-slot"
-                :class="{ 'shipping-slip-slot--empty': !slip }"
-            >
-                <OnlineOrderShippingSlipComponent v-if="slip" :slip="slip" />
-            </div>
+            <template v-for="(slip, slotIndex) in page" :key="'wrap-' + pageIndex + '-' + slotIndex">
+                <div
+                    class="shipping-slip-slot"
+                    :class="{ 'shipping-slip-slot--empty': !slip }"
+                >
+                    <OnlineOrderShippingSlipComponent v-if="slip" :slip="slip" />
+                </div>
+                <div
+                    v-if="slotIndex < page.length - 1"
+                    class="shipping-slip-cut"
+                    aria-hidden="true"
+                >
+                    <span class="shipping-slip-cut__line"></span>
+                    <span class="shipping-slip-cut__icon">✂</span>
+                    <span class="shipping-slip-cut__line"></span>
+                </div>
+            </template>
         </div>
     </div>
 </template>
@@ -72,10 +81,8 @@ export default {
 
             await preloadImages(slips.map((s) => s.qrCodeUrl));
 
-            // 100% → 4/page (bottom margin off). Smaller % packs more.
-            const perPage = labelSettings.apply_shipping_slip
-                ? slipsPerPage(labelSettings.scale_percent)
-                : 4;
+            // Always pack 4/page at normal size (scissors gutters between).
+            const perPage = slipsPerPage(labelSettings.scale_percent);
             this.slipPages = chunkSlips(slips, perPage);
             await this.$nextTick();
             await new Promise((r) => setTimeout(r, 350));
@@ -87,7 +94,11 @@ export default {
                 return false;
             }
 
-            const customCss = buildShippingSlipCss(labelSettings);
+            const customCss = buildShippingSlipCss(labelSettings) || buildShippingSlipCss({
+                ...labelSettings,
+                apply_shipping_slip: true,
+                scale_percent: 100,
+            });
             const opened = openPrintWindow(html, this.$t("menu.online_orders"), customCss);
             if (!opened) {
                 alertService.error("Please allow pop-ups to print shipping slips.");

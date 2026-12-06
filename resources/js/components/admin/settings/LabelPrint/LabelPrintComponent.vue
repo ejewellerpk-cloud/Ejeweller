@@ -49,7 +49,7 @@
                             class="db-field-control"
                         />
                         <small class="text-xs text-gray-400">
-                            100 = 4 slips / page · smaller % packs more · larger % packs fewer
+                            100 = 4 / page with scissors cut lines · smaller packs more
                         </small>
                     </div>
 

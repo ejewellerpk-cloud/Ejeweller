@@ -38,33 +38,30 @@ export async function fetchLabelPrintResolved(force = false) {
 }
 
 /**
- * How many slips fit on one A4 page at the given size %.
- * Bottom margin is 0, so 100% packs 4/page (not 3). Smaller % packs more.
+ * Slips per A4 page. Default 4 (with scissors gutters).
+ * Larger size % → fewer; much smaller → more.
  */
 export function slipsPerPage(scalePercent) {
     const scale = Math.max(10, Math.min(200, Number(scalePercent) || 100));
-    // 100% → 4, ~75% → 5, ~50% → 6, 120% → 3
-    return Math.min(6, Math.max(1, Math.floor(400 / scale)));
+    if (scale > 115) return 3;
+    if (scale > 85) return 4; // normal / 100% → always 4
+    if (scale > 65) return 5;
+    return 6;
 }
 
 /**
- * Shipping-slip CSS: left-safe margins + N slips/page from size %.
- * Content is capped so each slip’s full border fits inside its slot.
+ * Shipping-slip CSS: 4-up with scissors cut gutters + size % inside each slot.
  */
 export function buildShippingSlipCss(settings) {
     const s = { ...DEFAULT_RESOLVED, ...(settings || {}) };
-    if (!s.apply_shipping_slip) {
-        return null;
-    }
-
+    // Always emit CSS so packing + scissors never fall back to old 3-up styles.
     const scale = Math.max(10, Math.min(200, Number(s.scale_percent) || 100));
     const ml = Math.max(SAFE_LEFT_MM, Number(s.margin_left_mm) || 0);
     const mr = Number(s.margin_right_mm) || 0;
     const perPage = slipsPerPage(scale);
-    const slotPct = (100 / perPage).toFixed(3);
-    // Cap so 4-up at 100% actually fits (≈75% of old 3-up height) — no clipped bottom border.
-    const fitCap = 3 / perPage;
-    const factor = Math.min(scale / 100, fitCap);
+    const cutMm = 5;
+    // Leave room for scissors gutters; scale content so full border fits.
+    const factor = Math.min(1, (scale / 100) * (3 / perPage) * 0.98);
 
     return `
 ${shippingSlipPrintCss}
@@ -76,11 +73,35 @@ ${shippingSlipPrintCss}
   padding: 0;
 }
 .shipping-slip-slot {
-  flex: 0 0 ${slotPct}%;
-  min-height: ${slotPct}%;
-  max-height: ${slotPct}%;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
   overflow: hidden;
   display: flex;
+}
+.shipping-slip-cut {
+  flex: 0 0 ${cutMm}mm;
+  height: ${cutMm}mm;
+  max-height: ${cutMm}mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  overflow: visible;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.shipping-slip-cut__line {
+  flex: 1 1 auto;
+  height: 0;
+  border-top: 1px dashed #444;
+}
+.shipping-slip-cut__icon {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 1;
+  color: #333;
+  padding: 0 4px;
 }
 .shipping-slip-slot > * {
   transform: scale(${factor});

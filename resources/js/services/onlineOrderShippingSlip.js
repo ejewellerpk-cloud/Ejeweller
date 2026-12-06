@@ -134,7 +134,7 @@ export function buildShippingSlip(order, company = {}) {
     };
 }
 
-export function chunkSlips(slips, perPage = 3) {
+export function chunkSlips(slips, perPage = 4) {
     const pages = [];
     for (let i = 0; i < slips.length; i += perPage) {
         const chunk = slips.slice(i, i + perPage);
@@ -178,13 +178,32 @@ body { margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; color: 
 }
 .shipping-slip-page:last-child { page-break-after: auto; }
 .shipping-slip-slot {
-  flex: 0 0 25%;
-  min-height: 25%;
-  max-height: 25%;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: hidden;
   display: flex;
 }
 .shipping-slip-slot--empty { visibility: hidden; pointer-events: none; }
+.shipping-slip-cut {
+  flex: 0 0 5mm;
+  height: 5mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.shipping-slip-cut__line {
+  flex: 1 1 auto;
+  height: 0;
+  border-top: 1px dashed #444;
+}
+.shipping-slip-cut__icon {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 1;
+  color: #333;
+  padding: 0 4px;
+}
 .courier-slip {
   width: 100%;
   height: 100%;
