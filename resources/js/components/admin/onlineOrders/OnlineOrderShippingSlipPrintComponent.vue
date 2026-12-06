@@ -57,9 +57,6 @@ export default {
             }
 
             const labelSettings = await fetchLabelPrintResolved(true);
-            const perPage = labelSettings.apply_shipping_slip
-                ? Math.max(1, Math.min(6, Number(labelSettings.labels_per_page) || 1))
-                : 3;
 
             const slips = [];
             for (const id of ids) {
@@ -74,7 +71,8 @@ export default {
 
             await preloadImages(slips.map((s) => s.qrCodeUrl));
 
-            this.slipPages = chunkSlips(slips, perPage);
+            // Original layout: 3 slips per A4 page; percentage only scales that layout.
+            this.slipPages = chunkSlips(slips, 3);
             await this.$nextTick();
             await new Promise((r) => setTimeout(r, 350));
 
