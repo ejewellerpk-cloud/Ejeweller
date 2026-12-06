@@ -109,7 +109,14 @@
                             </span>
                         </td>
                     </tr>
-                    <tr v-if="!(board.ads || []).length">
+                    <tr v-if="board.needs_migrate">
+                        <td colspan="8" class="ch-empty-cell">
+                            Tables missing on server. Run
+                            <code>php artisan migrate --force</code>
+                            then click <strong>Refresh &amp; Detect</strong>.
+                        </td>
+                    </tr>
+                    <tr v-else-if="!(board.ads || []).length">
                         <td colspan="8" class="ch-empty-cell">
                             No verdicts yet. Click <strong>Refresh &amp; Detect</strong> to live-fetch Meta ad Insights.
                         </td>

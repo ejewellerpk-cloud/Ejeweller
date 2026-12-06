@@ -9,6 +9,7 @@ use App\Models\MarketingCampaignAdset;
 use Dipokhalder\Settings\Facades\Settings;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Classifies ads from ORIGINAL synced Meta insight rows only (never estimates).
@@ -29,6 +30,16 @@ class WinningAdDetectionService
      */
     public function refreshAndDetect(?string $from = null, ?string $to = null, string $window = '7d'): array
     {
+        if (!Schema::hasTable('marketing_ad_insight_dailies') || !Schema::hasTable('marketing_ad_verdicts')) {
+            return [
+                'ok' => false,
+                'needs_migrate' => true,
+                'message' => 'Winning Ads tables missing. On server run: php artisan migrate --force',
+                'stale' => true,
+                'board' => $this->board($window, true),
+            ];
+        }
+
         $sync = $this->insightsSync->syncLive($from, $to);
         if (!($sync['ok'] ?? false)) {
             return [
@@ -217,6 +228,33 @@ class WinningAdDetectionService
      */
     public function board(string $window = '7d', ?bool $forceStale = null): array
     {
+        if (!Schema::hasTable('marketing_ad_verdicts') || !Schema::hasTable('marketing_ad_insight_dailies')) {
+            return [
+                'ok' => false,
+                'needs_migrate' => true,
+                'stale' => true,
+                'synced_at' => null,
+                'window' => $window,
+                'summary' => [
+                    'winner' => 0,
+                    'loser' => 0,
+                    'fatigued' => 0,
+                    'average' => 0,
+                    'testing' => 0,
+                    'total' => 0,
+                ],
+                'ads' => [],
+                'recommendations' => [],
+                'thresholds' => $this->thresholds(),
+                'labels' => [
+                    'meta_roas' => 'Meta purchase ROAS (Ads Manager)',
+                    'store_roas' => 'Store UTM ROAS (Hub attribution)',
+                    'pipeline' => 'Run: php artisan migrate --force',
+                ],
+                'message' => 'Winning Ads tables missing. Run: php artisan migrate --force',
+            ];
+        }
+
         $syncedAt = $this->lastSyncedAt();
         $stale = $forceStale;
         if ($stale === null) {
@@ -562,14 +600,22 @@ class WinningAdDetectionService
     private function lastSyncedAt(): ?Carbon
     {
         $raw = Settings::group('site')->get('site_winning_ads_last_synced_at');
-        if (!$raw) {
-            $latest = MarketingAdInsightDaily::query()->max('synced_at');
+        if ($raw) {
+            try {
+                return Carbon::parse($raw);
+            } catch (\Throwable $e) {
+                // fall through
+            }
+        }
 
-            return $latest ? Carbon::parse($latest) : null;
+        if (!Schema::hasTable('marketing_ad_insight_dailies')) {
+            return null;
         }
 
         try {
-            return Carbon::parse($raw);
+            $latest = MarketingAdInsightDaily::query()->max('synced_at');
+
+            return $latest ? Carbon::parse($latest) : null;
         } catch (\Throwable $e) {
             return null;
         }

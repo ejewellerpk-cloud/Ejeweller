@@ -7,6 +7,7 @@ use App\Models\MarketingCampaign;
 use App\Models\MarketingCampaignAdset;
 use Dipokhalder\Settings\Facades\Settings;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -23,6 +24,14 @@ class MetaAdInsightsSyncService
      */
     public function syncLive(?string $from = null, ?string $to = null): array
     {
+        if (!Schema::hasTable('marketing_ad_insight_dailies')) {
+            return [
+                'ok' => false,
+                'needs_migrate' => true,
+                'message' => 'Table marketing_ad_insight_dailies missing. Run: php artisan migrate --force',
+            ];
+        }
+
         [$token, $accountId] = $this->metaCredentials();
         if (!$token || !$accountId) {
             return [
