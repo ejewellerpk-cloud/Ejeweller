@@ -135,6 +135,17 @@
                                 <span>Sync Meta spend</span>
                             </button>
                         </template>
+                        <template v-else-if="activeTab === 'winners'">
+                            <button
+                                type="button"
+                                class="ch-btn ch-btn--meta"
+                                :disabled="winningRefreshing"
+                                @click="refreshWinningAds"
+                            >
+                                <i class="fa-brands fa-meta"></i>
+                                <span>{{ winningRefreshing ? 'Fetching…' : 'Refresh & Detect' }}</span>
+                            </button>
+                        </template>
                     </template>
                 </div>
             </header>
@@ -1830,6 +1841,20 @@
                 </div>
             </section>
 
+            <!-- WINNING ADS: live Meta Insights → detect -->
+            <section v-show="!workspaceOpen && activeTab === 'winners'" class="ch-panel">
+                <WinningAdsBoard
+                    :board="winningBoard"
+                    :window="winningWindow"
+                    :refreshing="winningRefreshing"
+                    :format-money="formatMoney"
+                    @refresh="refreshWinningAds"
+                    @approve="approveWinningRecommendation"
+                    @dismiss="dismissWinningRecommendation"
+                    @change-window="onWinningWindowChange"
+                />
+            </section>
+
             <!-- FUNNEL: Ad → Landing → Cart → Abandon → Order (Hub ads only) -->
             <section v-show="!workspaceOpen && activeTab === 'funnel'" class="ch-panel">
                 <div class="ch-panel__head">
@@ -2627,6 +2652,7 @@
 <script>
 import axios from 'axios';
 import LoadingComponent from '../components/LoadingComponent.vue';
+import WinningAdsBoard from './WinningAdsBoard.vue';
 import alertService from '../../../services/alertService';
 
 const OBJECTIVE_OPTIONS = [
@@ -2807,7 +2833,7 @@ const CTA_OPTIONS = [
 
 export default {
     name: 'CampaignHubComponent',
-    components: { LoadingComponent },
+    components: { LoadingComponent, WinningAdsBoard },
     data() {
         const to = new Date();
         const from = new Date();
@@ -2820,11 +2846,22 @@ export default {
                 { id: 'campaigns', label: 'Campaigns', icon: 'lab lab-line-promotion' },
                 { id: 'product-pnl', label: 'Product P&L', icon: 'fa-solid fa-scale-balanced' },
                 { id: 'performance', label: 'Performance', icon: 'fa-solid fa-chart-line' },
+                { id: 'winners', label: 'Winning Ads', icon: 'fa-solid fa-trophy' },
                 { id: 'funnel', label: 'Funnel', icon: 'fa-solid fa-filter' },
                 { id: 'recovery', label: 'Recovery', icon: 'lab lab-line-refresh' },
                 { id: 'audiences', label: 'Audiences', icon: 'fa-solid fa-users' },
                 { id: 'catalog', label: 'Catalog', icon: 'lab lab-line-box' },
             ],
+            winningBoard: {
+                ads: [],
+                recommendations: [],
+                summary: {},
+                stale: true,
+                synced_at: null,
+                window: '7d',
+            },
+            winningWindow: '7d',
+            winningRefreshing: false,
             productPnL: { products: [], totals: {}, labels: {}, message: null },
             productPnLSearch: '',
             productPnLFilter: 'all',
@@ -3306,6 +3343,7 @@ export default {
             }
             if (this.activeTab === 'product-pnl') this.loadProductPnL();
             if (this.activeTab === 'performance') this.loadPerformance();
+            if (this.activeTab === 'winners') this.loadWinningAds();
             if (this.activeTab === 'funnel') this.loadFunnel();
             if (this.activeTab === 'recovery') this.loadRecovery();
             if (this.activeTab === 'audiences') this.loadAudiences();
@@ -3892,6 +3930,84 @@ export default {
                 alertService.error(e.response?.data?.message || e.message);
             } finally {
                 this.loading.isActive = false;
+            }
+        },
+        async loadWinningAds(silent = false) {
+            if (!silent) this.loading.isActive = true;
+            try {
+                const res = await axios.get('admin/campaigns/winning-ads', {
+                    params: { window: this.winningWindow },
+                });
+                this.winningBoard = res.data?.data || {
+                    ads: [],
+                    recommendations: [],
+                    summary: {},
+                    stale: true,
+                };
+            } catch (e) {
+                if (!silent) alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                if (!silent) this.loading.isActive = false;
+            }
+        },
+        async refreshWinningAds() {
+            this.winningRefreshing = true;
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post('admin/campaigns/winning-ads/refresh', {
+                    from: this.from,
+                    to: this.to,
+                    window: this.winningWindow,
+                });
+                const d = res.data?.data || {};
+                if (res.data?.status || d.ok) {
+                    this.winningBoard = d.board || d;
+                    alertService.success(d.message || res.data?.message || 'Live Insights synced & detected');
+                } else {
+                    if (d.board) this.winningBoard = { ...d.board, stale: true };
+                    alertService.error(d.message || res.data?.message || 'Refresh failed');
+                }
+            } catch (e) {
+                alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                this.winningRefreshing = false;
+                this.loading.isActive = false;
+            }
+        },
+        async onWinningWindowChange(window) {
+            this.winningWindow = window || '7d';
+            await this.loadWinningAds();
+        },
+        async approveWinningRecommendation(rec) {
+            if (!rec?.id) return;
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(`admin/campaigns/winning-ads/recommendations/${rec.id}/approve`);
+                if (res.data?.status) {
+                    alertService.success(res.data?.message || 'Approved');
+                    await this.loadWinningAds(true);
+                    await this.loadCampaigns(true);
+                } else {
+                    alertService.error(res.data?.message || 'Approve failed');
+                }
+            } catch (e) {
+                alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
+        },
+        async dismissWinningRecommendation(rec) {
+            if (!rec?.id) return;
+            try {
+                const res = await axios.post(`admin/campaigns/winning-ads/recommendations/${rec.id}/dismiss`);
+                if (res.data?.status) {
+                    alertService.success(res.data?.message || 'Dismissed');
+                    await this.loadWinningAds(true);
+                } else {
+                    alertService.error(res.data?.message || 'Dismiss failed');
+                }
+            } catch (e) {
+                alertService.error(e.response?.data?.message || e.message);
             }
         },
         async loadFunnel() {

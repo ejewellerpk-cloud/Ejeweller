@@ -4817,7 +4817,6 @@ class MarketingCampaignService
         $targeting = is_array($draft->targeting) ? $draft->targeting : [];
         foreach ($products as $product) {
             $link = $this->productTrackingLink($campaign, $product, $base, $draft);
-            $urlTags = $this->campaignUrlTags($campaign, $product);
             $copy = $this->resolveProductAdCopy($product, $targeting, $ctaType);
             $title = $copy['headline'] !== '' ? $copy['headline'] : $this->sanitizeMetaAdText((string) $product->name, 40);
             $message = $copy['primary_text'] !== ''
@@ -4836,6 +4835,11 @@ class MarketingCampaignService
                     $mediaIds = [($mediaIds[0] ?? null)];
                 }
             }
+
+            $creativeKey = $videoIds !== []
+                ? ('v' . (int) ($videoIds[0] ?? 0))
+                : ('m' . (int) ($mediaIds[0] ?? $product->id));
+            $urlTags = $this->campaignUrlTags($campaign, $product, $creativeKey);
 
             foreach ($videoIds as $videoIndex => $videoId) {
                 $videoPayload = $this->resolveMetaCreativeVideo($token, $accountId, $product, $videoId);
@@ -5444,6 +5448,10 @@ class MarketingCampaignService
         parse_str((string) ($campaign->utm_query ?? ''), $params);
         $params['utm_content'] = Str::slug((string) ($product->slug ?: $product->name ?: ('product-' . $product->id)))
             ?: ('product-' . $product->id);
+        // Forward-compatible creative token (funnel still keys off utm_content = product slug).
+        if (empty($params['utm_term'])) {
+            $params['utm_term'] = 'p' . (int) $product->id;
+        }
         $q = http_build_query(array_filter($params, fn ($v) => $v !== null && $v !== ''));
 
         // Absolute override URLs may already include a query string.
@@ -5478,14 +5486,20 @@ class MarketingCampaignService
 
     /**
      * Meta creative url_tags (Ads Manager Tracking field) from campaign UTMs.
+     * utm_content stays product slug (Hub funnel). utm_term = creative short id for winning-ad mapping.
      */
-    private function campaignUrlTags(MarketingCampaign $campaign, $product = null): string
+    private function campaignUrlTags(MarketingCampaign $campaign, $product = null, ?string $creativeKey = null): string
     {
         $params = [];
         parse_str((string) ($campaign->utm_query ?? ''), $params);
         if ($product) {
             $params['utm_content'] = Str::slug((string) ($product->slug ?: $product->name ?: ('product-' . $product->id)))
                 ?: ('product-' . $product->id);
+            $token = $creativeKey
+                ?: ('p' . (int) $product->id);
+            $params['utm_term'] = Str::slug(substr((string) $token, 0, 48)) ?: ('p' . (int) $product->id);
+        } elseif ($creativeKey) {
+            $params['utm_term'] = Str::slug(substr((string) $creativeKey, 0, 48));
         }
 
         return http_build_query(array_filter($params, fn ($v) => $v !== null && $v !== ''));

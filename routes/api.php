@@ -985,6 +985,11 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/audiences/sync', [MarketingCampaignController::class, 'syncAudience']);
         Route::post('/audiences/lookalike', [MarketingCampaignController::class, 'createLookalike']);
         Route::post('/sync-meta-spend', [MarketingCampaignController::class, 'syncMetaSpend']);
+        Route::post('/sync-ad-insights', [MarketingCampaignController::class, 'syncAdInsights']);
+        Route::post('/winning-ads/refresh', [MarketingCampaignController::class, 'refreshWinningAds']);
+        Route::get('/winning-ads', [MarketingCampaignController::class, 'winningAds']);
+        Route::post('/winning-ads/recommendations/{recommendation}/approve', [MarketingCampaignController::class, 'approveWinningAdRecommendation']);
+        Route::post('/winning-ads/recommendations/{recommendation}/dismiss', [MarketingCampaignController::class, 'dismissWinningAdRecommendation']);
         Route::get('/meta/status', [MarketingCampaignController::class, 'metaStatus']);
         Route::get('/meta/campaigns', [MarketingCampaignController::class, 'metaCampaigns']);
         Route::get('/meta/pages', [MarketingCampaignController::class, 'metaPages']);

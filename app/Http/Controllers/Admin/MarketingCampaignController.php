@@ -11,7 +11,9 @@ use App\Models\MarketingCampaignSpend;
 use App\Models\Product;
 use App\Services\CartRecoveryService;
 use App\Services\MarketingCampaignService;
+use App\Services\MetaAdInsightsSyncService;
 use App\Services\MetaCatalogSyncService;
+use App\Services\WinningAdDetectionService;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
@@ -24,6 +26,8 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         protected MarketingCampaignService $campaigns,
         protected CartRecoveryService $recovery,
         protected MetaCatalogSyncService $metaCatalog,
+        protected MetaAdInsightsSyncService $adInsights,
+        protected WinningAdDetectionService $winningAds,
     ) {
         parent::__construct();
     }
@@ -876,6 +880,92 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
                     (int) ($data['limit'] ?? 40)
                 ),
             ]);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function syncAdInsights(Request $request)
+    {
+        try {
+            $result = $this->adInsights->syncLive(
+                $request->input('from'),
+                $request->input('to')
+            );
+
+            $detect = $request->boolean('detect');
+            $detection = null;
+            if ($detect && ($result['ok'] ?? false)) {
+                $window = (string) $request->input('window', '7d');
+                $detection = $this->winningAds->computeVerdicts($window, $result['synced_at'] ?? null);
+            }
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => array_merge($result, $detection ? ['detection' => $detection] : []),
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function refreshWinningAds(Request $request)
+    {
+        try {
+            $window = (string) $request->input('window', '7d');
+            $result = $this->winningAds->refreshAndDetect(
+                $request->input('from'),
+                $request->input('to'),
+                $window
+            );
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function winningAds(Request $request)
+    {
+        try {
+            $window = (string) $request->input('window', '7d');
+            $board = $this->winningAds->board($window);
+
+            return response(['status' => true, 'data' => $board]);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function approveWinningAdRecommendation(int $recommendation)
+    {
+        try {
+            $result = $this->winningAds->approveRecommendation($recommendation);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result['data'] ?? null,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function dismissWinningAdRecommendation(int $recommendation)
+    {
+        try {
+            $result = $this->winningAds->dismissRecommendation($recommendation);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+            ], ($result['ok'] ?? false) ? 200 : 422);
         } catch (Exception $e) {
             return response(['status' => false, 'message' => $e->getMessage()], 422);
         }
