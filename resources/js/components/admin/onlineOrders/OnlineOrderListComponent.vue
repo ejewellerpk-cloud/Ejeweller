@@ -1216,7 +1216,8 @@ export default {
                         const { openPostExPdfWithLabelSettings } = await import("../../../services/labelPrintSettings");
                         await openPostExPdfWithLabelSettings(
                             new Blob([res.data], { type: "application/pdf" }),
-                            `postex-airway-bills-${ids.length}.pdf`
+                            `postex-airway-bills-${ids.length}.pdf`,
+                            { trackingCount: ids.length }
                         );
                         opened += 1;
                     } catch (err) {

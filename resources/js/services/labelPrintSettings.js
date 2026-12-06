@@ -1,9 +1,12 @@
 import axios from "axios";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { shippingSlipPrintCss } from "./onlineOrderShippingSlip";
 
 /** Keeps left border visible (printers clip ~1–2mm). */
 const SAFE_LEFT_MM = 3;
+const CUT_MM = 5;
+const A4_W = 595.28;
+const A4_H = 841.89;
 
 const DEFAULT_RESOLVED = {
     apply_shipping_slip: true,
@@ -38,13 +41,12 @@ export async function fetchLabelPrintResolved(force = false) {
 }
 
 /**
- * Slips per A4 page. Default 4 (with scissors gutters).
- * Larger size % → fewer; much smaller → more.
+ * Slips / PostEx labels per A4 page. Default 4 (with scissors gutters).
  */
 export function slipsPerPage(scalePercent) {
     const scale = Math.max(10, Math.min(200, Number(scalePercent) || 100));
     if (scale > 115) return 3;
-    if (scale > 85) return 4; // normal / 100% → always 4
+    if (scale > 85) return 4;
     if (scale > 65) return 5;
     return 6;
 }
@@ -54,13 +56,11 @@ export function slipsPerPage(scalePercent) {
  */
 export function buildShippingSlipCss(settings) {
     const s = { ...DEFAULT_RESOLVED, ...(settings || {}) };
-    // Always emit CSS so packing + scissors never fall back to old 3-up styles.
     const scale = Math.max(10, Math.min(200, Number(s.scale_percent) || 100));
     const ml = Math.max(SAFE_LEFT_MM, Number(s.margin_left_mm) || 0);
     const mr = Number(s.margin_right_mm) || 0;
     const perPage = slipsPerPage(scale);
-    const cutMm = 5;
-    // Leave room for scissors gutters; scale content so full border fits.
+    const cutMm = CUT_MM;
     const factor = Math.min(1, (scale / 100) * (3 / perPage) * 0.98);
 
     return `
@@ -117,51 +117,210 @@ function mmToPt(mm) {
 }
 
 /**
- * Scale PDF page content by % from top-left (same idea as shipping slip).
- * Page size stays the same so the native PDF viewer still opens normally.
+ * PostEx get-invoice usually stacks ~3 labels on A4. Thermal / single pages → 1.
  */
-async function applyScaleToPdfBlob(blob, scalePercent, marginLeftMm = 0) {
-    const factor = Math.max(10, Math.min(200, Number(scalePercent) || 100)) / 100;
-    const mlPt = mmToPt(marginLeftMm);
+function guessLabelsPerSourcePage(page, trackingCount, pageCount) {
+    const { width, height } = page.getSize();
+    const a4Like = height > width && height >= 750;
+    if (!a4Like) {
+        return 1;
+    }
+    if (trackingCount > 0 && pageCount > 0) {
+        const avg = trackingCount / pageCount;
+        if (avg >= 2.4) return 3;
+        if (avg >= 1.4) return 2;
+        return 1;
+    }
+    return 3;
+}
 
-    if (Math.abs(factor - 1) < 0.001 && mlPt <= 0) {
+/**
+ * Split one source page into vertical label bands (top → bottom).
+ */
+async function extractLabelDocs(srcDoc, pageIndex, bands) {
+    const docs = [];
+    const srcPage = srcDoc.getPages()[pageIndex];
+    const { width, height } = srcPage.getSize();
+    const bandH = height / bands;
+
+    for (let i = 0; i < bands; i++) {
+        const mid = await PDFDocument.create();
+        const [copied] = await mid.copyPages(srcDoc, [pageIndex]);
+        mid.addPage(copied);
+        // Visual top band first (i=0). PDF y grows upward.
+        const y = height - (i + 1) * bandH;
+        copied.setCropBox(0, y, width, bandH);
+        copied.setMediaBox(0, y, width, bandH);
+        docs.push(mid);
+    }
+    return docs;
+}
+
+function drawCutGutter(page, font, yCenter, left, right) {
+    const gray = rgb(0.35, 0.35, 0.35);
+    const text = "CUT";
+    const fontSize = 7;
+    const textW = font.widthOfTextAtSize(text, fontSize);
+    const mid = (left + right) / 2;
+    const gap = 10;
+    const textLeft = mid - textW / 2;
+    const textRight = mid + textW / 2;
+
+    // Dashed line left of text
+    let x = left;
+    const dash = 4;
+    const gapDash = 3;
+    while (x + dash < textLeft - gap) {
+        page.drawLine({
+            start: { x, y: yCenter },
+            end: { x: x + dash, y: yCenter },
+            thickness: 0.6,
+            color: gray,
+        });
+        x += dash + gapDash;
+    }
+    // Dashed line right of text
+    x = textRight + gap;
+    while (x + dash < right) {
+        page.drawLine({
+            start: { x, y: yCenter },
+            end: { x: Math.min(x + dash, right), y: yCenter },
+            thickness: 0.6,
+            color: gray,
+        });
+        x += dash + gapDash;
+    }
+
+    page.drawText(text, {
+        x: textLeft,
+        y: yCenter - fontSize / 3,
+        size: fontSize,
+        font,
+        color: gray,
+    });
+
+    // Tiny scissors-like mark left of CUT
+    const sx = textLeft - 8;
+    page.drawCircle({ x: sx - 2, y: yCenter + 2, size: 1.2, borderWidth: 0.5, borderColor: gray });
+    page.drawCircle({ x: sx - 2, y: yCenter - 2, size: 1.2, borderWidth: 0.5, borderColor: gray });
+    page.drawLine({
+        start: { x: sx, y: yCenter },
+        end: { x: sx + 4, y: yCenter },
+        thickness: 0.5,
+        color: gray,
+    });
+}
+
+/**
+ * Rebuild PostEx PDF: N labels per A4, top-left anchored, cut gutters between.
+ */
+async function repackPostExPdf(blob, {
+    perPage = 4,
+    scalePercent = 100,
+    marginLeftMm = SAFE_LEFT_MM,
+    trackingCount = 0,
+} = {}) {
+    const srcBytes = await blob.arrayBuffer();
+    const srcDoc = await PDFDocument.load(srcBytes);
+    const srcPages = srcDoc.getPages();
+    if (!srcPages.length) {
         return blob;
     }
 
-    const bytes = await blob.arrayBuffer();
-    const pdfDoc = await PDFDocument.load(bytes);
-    const pages = pdfDoc.getPages();
-
-    for (const page of pages) {
-        const { height } = page.getSize();
-        // Calls apply in write order: scale from bottom-left, then shift up so top-left stays fixed.
-        page.scaleContent(factor, factor);
-        page.translateContent(mlPt, height * (1 - factor));
+    const bands = guessLabelsPerSourcePage(srcPages[0], trackingCount, srcPages.length);
+    const labelDocs = [];
+    for (let p = 0; p < srcPages.length; p++) {
+        const pageBands = bands === 1
+            ? await (async () => {
+                const mid = await PDFDocument.create();
+                const [copied] = await mid.copyPages(srcDoc, [p]);
+                mid.addPage(copied);
+                return [mid];
+            })()
+            : await extractLabelDocs(srcDoc, p, bands);
+        labelDocs.push(...pageBands);
     }
 
-    const out = await pdfDoc.save();
+    // Drop trailing empty-looking bands when last source page is partial (e.g. 4 labels → 3+1).
+    if (trackingCount > 0 && labelDocs.length > trackingCount) {
+        labelDocs.length = trackingCount;
+    }
+
+    const outDoc = await PDFDocument.create();
+    const font = await outDoc.embedFont(StandardFonts.Helvetica);
+    const ml = mmToPt(marginLeftMm);
+    const mr = mmToPt(2);
+    const mt = mmToPt(3);
+    const mb = mmToPt(0);
+    const cutPt = mmToPt(CUT_MM);
+    const usableW = A4_W - ml - mr;
+    const usableH = A4_H - mt - mb;
+    const cutTotal = Math.max(0, perPage - 1) * cutPt;
+    const slotH = (usableH - cutTotal) / perPage;
+    const userScale = Math.max(0.1, Math.min(2, (Number(scalePercent) || 100) / 100));
+
+    for (let i = 0; i < labelDocs.length; i += perPage) {
+        const page = outDoc.addPage([A4_W, A4_H]);
+        const chunk = labelDocs.slice(i, i + perPage);
+
+        for (let s = 0; s < chunk.length; s++) {
+            const [embedded] = await outDoc.embedPdf(await chunk[s].save());
+            const emb = embedded;
+            const ew = emb.width;
+            const eh = emb.height;
+
+            // Fit label into slot, then apply user % (cap so it stays in slot).
+            const fit = Math.min(usableW / ew, slotH / eh);
+            const scale = Math.min(fit * userScale, fit);
+            const drawW = ew * scale;
+            const drawH = eh * scale;
+
+            // Top-left of this slot (PDF y from bottom).
+            const slotTop = A4_H - mt - s * (slotH + cutPt);
+            const x = ml;
+            const y = slotTop - drawH;
+
+            page.drawPage(emb, {
+                x,
+                y,
+                width: drawW,
+                height: drawH,
+            });
+
+            if (s < perPage - 1) {
+                const cutY = slotTop - slotH - cutPt / 2;
+                drawCutGutter(page, font, cutY, ml, A4_W - mr);
+            }
+        }
+    }
+
+    const out = await outDoc.save();
     return new Blob([out], { type: "application/pdf" });
 }
 
 /**
- * Open PostEx PDF in the native browser PDF viewer.
- * When admin size settings apply, content is scaled in the PDF bytes first
- * (top-left anchored), then opened in the same viewer as before.
+ * Open PostEx PDF in the native viewer.
+ * When settings apply: repack to 4-up (or scale %) with cut gutters — same idea as shipping slips.
  */
-export async function openPostExPdfWithLabelSettings(blob, filename = "postex-airway-bill.pdf") {
+export async function openPostExPdfWithLabelSettings(blob, filename = "postex-airway-bill.pdf", options = {}) {
     const settings = await fetchLabelPrintResolved(true);
     let pdfBlob = blob instanceof Blob ? blob : new Blob([blob], { type: "application/pdf" });
 
     const scale = Math.max(10, Math.min(200, Number(settings.scale_percent) || 100));
-    // Always keep a small left inset so the label border isn’t clipped.
     const ml = Math.max(SAFE_LEFT_MM, Number(settings.margin_left_mm) || 0);
-    const shouldApply = !!settings.apply_postex_airway;
+    const perPage = slipsPerPage(scale);
+    const trackingCount = Math.max(0, Number(options.trackingCount) || 0);
 
-    if (shouldApply) {
+    if (settings.apply_postex_airway) {
         try {
-            pdfBlob = await applyScaleToPdfBlob(pdfBlob, scale, ml);
+            pdfBlob = await repackPostExPdf(pdfBlob, {
+                perPage,
+                scalePercent: scale,
+                marginLeftMm: ml,
+                trackingCount,
+            });
         } catch (e) {
-            console.warn("PostEx label scale failed; opening original PDF.", e);
+            console.warn("PostEx 4-up repack failed; opening original PDF.", e);
         }
     }
 

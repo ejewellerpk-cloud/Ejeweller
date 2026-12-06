@@ -875,7 +875,8 @@ export default {
                 const { openPostExPdfWithLabelSettings } = await import("../../../services/labelPrintSettings");
                 await openPostExPdfWithLabelSettings(
                     new Blob([res.data], { type: "application/pdf" }),
-                    `postex-airway-bill-${this.order?.order_serial_no || "order"}.pdf`
+                    `postex-airway-bill-${this.order?.order_serial_no || "order"}.pdf`,
+                    { trackingCount: 1 }
                 );
             } catch (err) {
                 let message = 'Unable to open airway bill.';
