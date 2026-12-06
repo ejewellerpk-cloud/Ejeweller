@@ -57,7 +57,7 @@ ${shippingSlipPrintCss}
 @page { size: A4 portrait; margin: 4mm ${mr}mm 4mm ${ml}mm; }
 .shipping-slip-page {
   transform: scale(${factor});
-  transform-origin: top center;
+  transform-origin: top left;
 }
 `;
 }
