@@ -163,17 +163,17 @@ export function preloadImages(urls) {
 
 /** Full CSS injected into the print popup (vue3-print-nb iframe missed scoped/off-screen styles). */
 export const shippingSlipPrintCss = `
-@page { size: A4 portrait; margin: 4mm 4mm 4mm 3mm; }
+@page { size: A4 portrait; margin: 4mm 4mm 0 3mm; }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; }
 .shipping-slip-page {
   width: 100%;
-  height: 287mm;
+  height: 293mm;
   page-break-after: always;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 1.5mm;
+  justify-content: flex-start;
+  gap: 0;
 }
 .shipping-slip-page:last-child { page-break-after: auto; }
 .shipping-slip-slot {

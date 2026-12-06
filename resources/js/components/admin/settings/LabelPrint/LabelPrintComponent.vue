@@ -49,7 +49,7 @@
                             class="db-field-control"
                         />
                         <small class="text-xs text-gray-400">
-                            100 = original (3/page) · ~75 = 4/page · smaller packs more on one page
+                            100 = original (3/page) · ~80 = 4/page · bottom margin off so 4 fit
                         </small>
                     </div>
 
