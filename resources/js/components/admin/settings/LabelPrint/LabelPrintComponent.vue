@@ -7,7 +7,8 @@
         </div>
         <div class="db-card-body">
             <p class="text-sm text-gray-500 mb-4">
-                Original size = 100%. Use percentage to print smaller or larger. Save applies immediately.
+                Original size = 100%. Percentage + margins apply to shipping slips.
+                PostEx airway bill always opens in the normal PDF viewer (PostEx original layout).
             </p>
 
             <form @submit.prevent="save">
