@@ -62,7 +62,8 @@ class LabelPrintSettingsService
             'scale_percent'       => $scale,
             'margin_left_mm'      => $ml,
             'margin_right_mm'     => $mr,
-            'is_original'         => abs($scale - 100.0) < 0.01 && $ml <= 0 && $mr <= 0,
+            // 3mm left is the default border-safe inset, still counts as original size.
+            'is_original'         => abs($scale - 100.0) < 0.01 && $ml <= 3.01 && $mr <= 0,
             'raw'                 => $s,
         ];
     }
@@ -73,7 +74,7 @@ class LabelPrintSettingsService
             'label_print_apply_shipping_slip' => Activity::ENABLE,
             'label_print_apply_postex_airway' => Activity::ENABLE,
             'label_print_scale_percent'       => 100,
-            'label_print_margin_left_mm'      => 0,
+            'label_print_margin_left_mm'      => 3,
             'label_print_margin_right_mm'     => 0,
         ];
     }

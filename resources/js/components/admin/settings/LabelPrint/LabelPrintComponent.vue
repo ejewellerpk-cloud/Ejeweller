@@ -119,7 +119,7 @@ export default {
                 label_print_apply_shipping_slip: activityEnum.ENABLE,
                 label_print_apply_postex_airway: activityEnum.ENABLE,
                 label_print_scale_percent: 100,
-                label_print_margin_left_mm: 0,
+                label_print_margin_left_mm: 3,
                 label_print_margin_right_mm: 0,
             },
             errors: {},
@@ -156,7 +156,7 @@ export default {
         },
         resetOriginal() {
             this.form.label_print_scale_percent = 100;
-            this.form.label_print_margin_left_mm = 0;
+            this.form.label_print_margin_left_mm = 3; // small left inset so border prints fully
             this.form.label_print_margin_right_mm = 0;
         },
         save() {

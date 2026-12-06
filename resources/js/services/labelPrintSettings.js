@@ -2,11 +2,14 @@ import axios from "axios";
 import { PDFDocument } from "pdf-lib";
 import { shippingSlipPrintCss } from "./onlineOrderShippingSlip";
 
+/** Keeps left border visible (printers clip ~1–2mm). */
+const SAFE_LEFT_MM = 3;
+
 const DEFAULT_RESOLVED = {
     apply_shipping_slip: true,
     apply_postex_airway: true,
     scale_percent: 100,
-    margin_left_mm: 0,
+    margin_left_mm: SAFE_LEFT_MM,
     margin_right_mm: 0,
     is_original: true,
 };
@@ -45,11 +48,15 @@ export function buildShippingSlipCss(settings) {
     }
 
     const scale = Math.max(10, Math.min(200, Number(s.scale_percent) || 100));
-    const ml = Number(s.margin_left_mm) || 0;
+    const ml = Math.max(SAFE_LEFT_MM, Number(s.margin_left_mm) || 0);
     const mr = Number(s.margin_right_mm) || 0;
 
-    if (scale === 100 && ml <= 0 && mr <= 0) {
-        return null; // original
+    if (scale === 100 && ml <= SAFE_LEFT_MM && mr <= 0) {
+        // Original layout but keep a small left inset so the box border prints fully.
+        return `
+${shippingSlipPrintCss}
+@page { size: A4 portrait; margin: 4mm 4mm 4mm ${SAFE_LEFT_MM}mm; }
+`;
     }
 
     const factor = scale / 100;
@@ -104,9 +111,9 @@ export async function openPostExPdfWithLabelSettings(blob, filename = "postex-ai
     let pdfBlob = blob instanceof Blob ? blob : new Blob([blob], { type: "application/pdf" });
 
     const scale = Math.max(10, Math.min(200, Number(settings.scale_percent) || 100));
-    const ml = Number(settings.margin_left_mm) || 0;
-    const shouldApply =
-        settings.apply_postex_airway && (Math.abs(scale - 100) >= 0.01 || ml > 0);
+    // Always keep a small left inset so the label border isn’t clipped.
+    const ml = Math.max(SAFE_LEFT_MM, Number(settings.margin_left_mm) || 0);
+    const shouldApply = !!settings.apply_postex_airway;
 
     if (shouldApply) {
         try {

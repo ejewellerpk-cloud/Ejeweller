@@ -163,7 +163,7 @@ export function preloadImages(urls) {
 
 /** Full CSS injected into the print popup (vue3-print-nb iframe missed scoped/off-screen styles). */
 export const shippingSlipPrintCss = `
-@page { size: A4 portrait; margin: 4mm; }
+@page { size: A4 portrait; margin: 4mm 4mm 4mm 3mm; }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; }
 .shipping-slip-page {
