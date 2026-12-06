@@ -1,5 +1,14 @@
 import axios from "axios";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import {
+    PDFDocument,
+    StandardFonts,
+    rgb,
+    pushGraphicsState,
+    popGraphicsState,
+    rectangle,
+    clip,
+    endPath,
+} from "pdf-lib";
 import { shippingSlipPrintCss } from "./onlineOrderShippingSlip";
 
 /** Keeps left border visible (printers clip ~1–2mm). */
@@ -7,6 +16,8 @@ const SAFE_LEFT_MM = 3;
 const CUT_MM = 5;
 const A4_W = 595.28;
 const A4_H = 841.89;
+/** PostEx single-label-on-A4: content sits in the top ~280–300pt (rest is blank). */
+const POSTEX_SINGLE_LABEL_H = 300;
 
 const DEFAULT_RESOLVED = {
     apply_shipping_slip: true,
@@ -138,43 +149,6 @@ function guessLabelsPerSourcePage(page, trackingCount, pageCount) {
     return 3;
 }
 
-/**
- * Extract one vertical band from a source page (top → bottom, i=0 is top).
- *
- * IMPORTANT: Do NOT rely on setCropBox alone. CropBox only clips viewers; pdf-lib
- * embedPdf/drawPage still scales the FULL page content into the destination, so the
- * real label (top ~1/3 of A4) looks tiny inside each slot. translateContent + setSize
- * moves the band onto origin (0,0) with a true page height = bandH.
- */
-async function extractBandDoc(srcDoc, pageIndex, bandIndex, bands) {
-    const srcPage = srcDoc.getPages()[pageIndex];
-    const { width, height } = srcPage.getSize();
-    const bandH = height / bands;
-    // Band i occupies PDF y [height-(i+1)*bandH, height-i*bandH] → map to [0, bandH]
-    const shiftY = -(height - (bandIndex + 1) * bandH);
-
-    const mid = await PDFDocument.create();
-    const [page] = await mid.copyPages(srcDoc, [pageIndex]);
-    mid.addPage(page);
-    page.translateContent(0, shiftY);
-    page.setSize(width, bandH);
-    page.setMediaBox(0, 0, width, bandH);
-    page.setCropBox(0, 0, width, bandH);
-    return mid;
-}
-
-/**
- * Extract label-sized PDFs from a source page.
- * Single label on A4 → top 1/3 (PostEx label height). Multi → equal bands.
- */
-async function extractLabelDocs(srcDoc, pageIndex, bands) {
-    const docs = [];
-    for (let i = 0; i < bands; i++) {
-        docs.push(await extractBandDoc(srcDoc, pageIndex, i, bands));
-    }
-    return docs;
-}
-
 function drawCutGutter(page, font, yCenter, left, right) {
     const gray = rgb(0.35, 0.35, 0.35);
     const text = "CUT";
@@ -231,9 +205,12 @@ function drawCutGutter(page, font, yCenter, left, right) {
 }
 
 /**
- * Rebuild PostEx PDF: N labels per A4, top-left anchored, cut gutters between.
- * Labels are true band extracts (translateContent) — not CropBox-only, which made
- * drawPage scale full A4 content and left the real label looking tiny.
+ * Rebuild PostEx PDF: N labels per A4, top-left, CUT gutters.
+ *
+ * Root cause of tiny labels: CropBox / translateContent page surgery still left
+ * embedPdf/drawPage scaling the FULL A4 into each slot (label = top ~1/3 → tiny).
+ * Fix: embed the original page once, clip each slot to the label band, position
+ * so that band maps 1:1 into the slot at width-filling scale.
  */
 async function repackPostExPdf(blob, {
     perPage = 4,
@@ -248,26 +225,46 @@ async function repackPostExPdf(blob, {
         return blob;
     }
 
-    const bands = guessLabelsPerSourcePage(srcPages[0], trackingCount, srcPages.length);
-    const labelDocs = [];
+    const bandsPerPage = guessLabelsPerSourcePage(srcPages[0], trackingCount, srcPages.length);
+
+    // Flatten to label descriptors: { pageIndex, bandIndex, bandH, pageW, pageH }
+    const labels = [];
     for (let p = 0; p < srcPages.length; p++) {
-        // Always extract bands — even "1 per page" PostEx A4 is label-only in the top third.
-        const pageBands = await extractLabelDocs(srcDoc, p, bands === 1 ? 3 : bands);
-        if (bands === 1) {
-            // Keep only the top band (real label); discard empty lower 2/3 of A4.
-            labelDocs.push(pageBands[0]);
+        const { width: pageW, height: pageH } = srcPages[p].getSize();
+        const bands = bandsPerPage;
+        if (bands === 1 && isA4LikePage(srcPages[p])) {
+            // Single sticker on A4 — only the top label band has content.
+            labels.push({
+                pageIndex: p,
+                bandIndex: 0,
+                bandH: Math.min(POSTEX_SINGLE_LABEL_H, pageH),
+                pageW,
+                pageH,
+            });
         } else {
-            labelDocs.push(...pageBands);
+            const bandH = pageH / bands;
+            for (let b = 0; b < bands; b++) {
+                labels.push({ pageIndex: p, bandIndex: b, bandH, pageW, pageH });
+            }
         }
     }
 
-    // Drop trailing empty bands when last source page is partial (e.g. 4 labels → 3+1).
-    if (trackingCount > 0 && labelDocs.length > trackingCount) {
-        labelDocs.length = trackingCount;
+    if (trackingCount > 0 && labels.length > trackingCount) {
+        labels.length = trackingCount;
+    }
+    if (!labels.length) {
+        return blob;
     }
 
     const outDoc = await PDFDocument.create();
     const font = await outDoc.embedFont(StandardFonts.Helvetica);
+    // Embed each source page once.
+    const embeddedByPage = {};
+    for (let p = 0; p < srcPages.length; p++) {
+        const [emb] = await outDoc.embedPdf(srcBytes, [p]);
+        embeddedByPage[p] = emb;
+    }
+
     const ml = mmToPt(marginLeftMm);
     const mr = mmToPt(2);
     const mt = mmToPt(3);
@@ -275,36 +272,55 @@ async function repackPostExPdf(blob, {
     const cutPt = mmToPt(CUT_MM);
     const usableW = A4_W - ml - mr;
     const usableH = A4_H - mt - mb;
-    const n = Math.max(1, perPage);
-    const cutTotal = Math.max(0, n - 1) * cutPt;
-    const slotH = (usableH - cutTotal) / n;
     const userScale = Math.max(0.1, Math.min(2, (Number(scalePercent) || 100) / 100));
 
-    for (let i = 0; i < labelDocs.length; i += n) {
+    // Width-fill first; pack as many as fit (capped by perPage). Forcing equal
+    // 4-up slots on tall PostEx bands was shrinking labels and leaving a blank right column.
+    const sample = labels[0];
+    const widthScale = (usableW / sample.pageW) * userScale;
+    const labelDrawH = sample.bandH * widthScale;
+    const fitAtWidth = Math.max(1, Math.floor((usableH + cutPt) / (labelDrawH + cutPt)));
+    const n = Math.max(1, Math.min(perPage, fitAtWidth));
+
+    for (let i = 0; i < labels.length; i += n) {
         const page = outDoc.addPage([A4_W, A4_H]);
-        const chunk = labelDocs.slice(i, i + n);
+        const chunk = labels.slice(i, i + n);
+        const cutsOnPage = Math.max(0, chunk.length - 1) * cutPt;
+        // Prefer width-fill; only shrink if this page's labels still won't fit.
+        let scale = widthScale;
+        const needH = chunk.length * (sample.bandH * scale) + cutsOnPage;
+        if (needH > usableH) {
+            scale *= usableH / needH;
+        }
 
+        let cursorY = A4_H - mt;
         for (let s = 0; s < chunk.length; s++) {
-            const [emb] = await outDoc.embedPdf(await chunk[s].save());
-            const ew = emb.width || 1;
-            const eh = emb.height || 1;
+            const label = chunk[s];
+            const emb = embeddedByPage[label.pageIndex];
+            const { pageW, pageH, bandIndex, bandH } = label;
 
-            // Fit true label band into slot (prefer full width).
-            const fit = Math.min(usableW / ew, slotH / eh);
-            const scale = fit * userScale;
-            const drawW = ew * scale;
-            const drawH = eh * scale;
+            const drawW = pageW * scale;
+            const drawH = pageH * scale;
+            const clipH = bandH * scale;
+            const x = ml;
+            // Map source top-of-band to cursorY.
+            const y = cursorY - (pageH - bandIndex * bandH) * scale;
+            const clipY = cursorY - clipH;
 
-            const slotTop = A4_H - mt - s * (slotH + cutPt);
-            const x = ml; // top-left
-            const y = slotTop - drawH;
-
+            page.pushOperators(
+                pushGraphicsState(),
+                rectangle(x, clipY, drawW, clipH),
+                clip(),
+                endPath()
+            );
             page.drawPage(emb, { x, y, width: drawW, height: drawH });
+            page.pushOperators(popGraphicsState());
 
-            // CUT only between real labels — never under empty slots.
+            cursorY -= clipH;
             if (s < chunk.length - 1) {
-                const cutY = slotTop - slotH - cutPt / 2;
+                const cutY = cursorY - cutPt / 2;
                 drawCutGutter(page, font, cutY, ml, A4_W - mr);
+                cursorY -= cutPt;
             }
         }
     }
