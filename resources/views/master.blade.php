@@ -249,6 +249,18 @@
             window.FACEBOOK_PIXEL_ID = @json($fbPixelId);
             window.FACEBOOK_PIXEL_CURRENCY = @json($fbPixelCurrency);
             window.__FB_PIXEL_BOOT_EVENT_ID__ = 'pv_boot_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+            // Persist fbclid ASAP so short ad sessions still attribute (_fbc).
+            (function ensureFbcEarly(){
+                try {
+                    var m = (location.search || '').match(/[?&]fbclid=([^&]+)/);
+                    if (!m) return;
+                    var fbclid = decodeURIComponent(m[1].replace(/\+/g, ' '));
+                    var existing = (document.cookie.match(/(?:^|; )_fbc=([^;]*)/) || [])[1];
+                    if (existing && decodeURIComponent(existing).indexOf(fbclid) !== -1) return;
+                    var fbc = 'fb.1.' + Date.now() + '.' + fbclid;
+                    document.cookie = '_fbc=' + encodeURIComponent(fbc) + '; path=/; max-age=' + (90*24*60*60) + '; SameSite=Lax';
+                } catch (e) {}
+            })();
             !function(f,b,e,v,n,t,s){
                 if(f.fbq)return;n=f.fbq=function(){n.callMethod?
                 n.callMethod.apply(n,arguments):n.queue.push(arguments)};
@@ -264,21 +276,57 @@
             window.__FB_PIXEL_BOOTED__ = true;
             fbq('track', 'PageView', {}, {eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
             window.__FB_PIXEL_PV_SENT__ = true;
+            // First-party CAPI PageView immediately (same event_id) — survives bounce before Vue/fbevents.
+            (function earlyCapiPageView(){
+                try {
+                    var fbcMatch = document.cookie.match(/(?:^|; )_fbc=([^;]*)/);
+                    var fbpMatch = document.cookie.match(/(?:^|; )_fbp=([^;]*)/);
+                    var body = JSON.stringify({
+                        event_name: 'PageView',
+                        event_id: window.__FB_PIXEL_BOOT_EVENT_ID__,
+                        custom_data: {},
+                        event_source_url: location.href,
+                        fbp: fbpMatch ? decodeURIComponent(fbpMatch[1]) : null,
+                        fbc: fbcMatch ? decodeURIComponent(fbcMatch[1]) : null
+                    });
+                    var url = @json(url('/api/frontend/capi/event'));
+                    var headers = {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'x-api-key': @json((string) config('app.api_key'))
+                    };
+                    if (navigator.sendBeacon) {
+                        try {
+                            var blob = new Blob([body], { type: 'application/json' });
+                            // sendBeacon cannot set x-api-key; use fetch keepalive for API key auth.
+                        } catch (e) {}
+                    }
+                    fetch(url, { method: 'POST', headers: headers, body: body, keepalive: true, credentials: 'same-origin' })
+                        .then(function(){ window.__FB_PIXEL_BOOT_CAPI_SENT__ = true; })
+                        .catch(function(){});
+                } catch (e) {}
+            })();
             (function deferFbEvents(){
                 var loaded = false;
+                var isPaidClick = /(?:^|[?&])fbclid=/.test(location.search || '');
                 var load = function(){
                     if (loaded) return;
                     loaded = true;
                     if(window.__loadFbEvents) window.__loadFbEvents();
                 };
+                // Paid ad landings: load Pixel immediately so short visits still count.
+                if (isPaidClick) {
+                    load();
+                    return;
+                }
                 var afterLcp = function(){
                     if ('requestIdleCallback' in window) {
-                        requestIdleCallback(load, {timeout: 4000});
+                        requestIdleCallback(load, {timeout: 2500});
                     } else {
-                        setTimeout(load, 1200);
+                        setTimeout(load, 800);
                     }
                 };
-                // Wait for hero/PDP LCP handoff so fbevents doesn't fight LCP/TBT.
+                // Wait for hero/PDP LCP handoff so fbevents doesn't fight LCP/TBT (organic only).
                 var watchLcp = function(){
                     if (document.documentElement.classList.contains('hero-lcp-ready')) {
                         afterLcp();
@@ -297,7 +345,7 @@
                 } else {
                     watchLcp();
                 }
-                setTimeout(load, 6000);
+                setTimeout(load, 3500);
             })();
         </script>
         <noscript>

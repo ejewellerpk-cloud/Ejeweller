@@ -203,8 +203,11 @@ export const pixelService = {
         window.__FB_PIXEL_SPA_READY__ = true;
 
         // First SPA settle: mirror the SAME head event_id to CAPI only (browser already fired).
+        // Skip if head already sent early CAPI with this boot id (dedupe-safe either way).
         if (isFirstSettle && window.__FB_PIXEL_BOOT_EVENT_ID__) {
-            this.sendCapiEvent('PageView', {}, window.__FB_PIXEL_BOOT_EVENT_ID__);
+            if (!window.__FB_PIXEL_BOOT_CAPI_SENT__) {
+                this.sendCapiEvent('PageView', {}, window.__FB_PIXEL_BOOT_EVENT_ID__);
+            }
             window.__FB_PIXEL_PV_SENT__ = true;
             return;
         }

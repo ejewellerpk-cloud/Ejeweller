@@ -186,7 +186,27 @@ php artisan optimize:clear
 
 ---
 
-## 14. Known limitations
+## 14. Ads clicks vs Pixel/CAPI PageView (expected gap)
+
+**Ads Manager “Clicks / Link clicks” ≠ Events Manager PageView.**
+
+| Metric | Who counts it | When |
+|--------|----------------|------|
+| Link clicks | Meta (on the ad) | User taps the ad |
+| Landing page views / Pixel PageView | Pixel + CAPI on your site | Page actually loads **and** tracking fires |
+
+Common reasons clicks > site events (often 40–70% match is normal):
+
+1. Bounce before page/JS finishes (especially mobile in-app browser)
+2. Ad blockers / iOS privacy blocking `fbevents.js` (first-party CAPI still helps)
+3. Accidental taps / multiple destinations on one ad
+4. Instant Experience / on-Meta destinations that never hit your URL
+
+**Shopperzz mitigation (2026-12):** paid landings with `fbclid` load `fbevents.js` immediately; head also fires first-party CAPI `PageView` with the same boot `event_id` so short sessions are not lost waiting for Vue/LCP defer.
+
+Compare in Ads Manager: **Link clicks** vs **Landing page views** (and LPV rate), not clicks vs raw Events Manager totals alone.
+
+## 15. Known limitations
 
 - Ads Manager Purchases ≠ all store orders (attribution windows / organic / POS / chat)
 - No CMP
