@@ -49,7 +49,7 @@
                             class="db-field-control"
                         />
                         <small class="text-xs text-gray-400">
-                            100 = original · 80 = 20% smaller · 120 = 20% larger (range 10–200)
+                            100 = original (3/page) · ~75 = 4/page · smaller packs more on one page
                         </small>
                     </div>
 

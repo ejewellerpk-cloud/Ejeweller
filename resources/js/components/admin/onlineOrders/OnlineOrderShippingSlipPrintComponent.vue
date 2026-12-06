@@ -29,6 +29,7 @@ import {
 import {
     buildShippingSlipCss,
     fetchLabelPrintResolved,
+    slipsPerPage,
 } from "../../../services/labelPrintSettings";
 
 export default {
@@ -71,8 +72,11 @@ export default {
 
             await preloadImages(slips.map((s) => s.qrCodeUrl));
 
-            // Original layout: 3 slips per A4 page; percentage only scales that layout.
-            this.slipPages = chunkSlips(slips, 3);
+            // Pack as many as fit: 100% → 3/page; smaller % → 4+ if space allows.
+            const perPage = labelSettings.apply_shipping_slip
+                ? slipsPerPage(labelSettings.scale_percent)
+                : 3;
+            this.slipPages = chunkSlips(slips, perPage);
             await this.$nextTick();
             await new Promise((r) => setTimeout(r, 350));
 

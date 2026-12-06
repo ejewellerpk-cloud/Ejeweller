@@ -38,8 +38,17 @@ export async function fetchLabelPrintResolved(force = false) {
 }
 
 /**
- * Original shipping-slip CSS + optional scale % and L/R margins.
- * 100% + 0 margins → null (caller uses stock CSS).
+ * How many slips fit on one A4 page at the given size %.
+ * 100% → 3 (original). Smaller % packs more (e.g. 75% → 4).
+ */
+export function slipsPerPage(scalePercent) {
+    const scale = Math.max(10, Math.min(200, Number(scalePercent) || 100));
+    return Math.min(6, Math.max(1, Math.floor((3 * 100) / scale)));
+}
+
+/**
+ * Shipping-slip CSS: left-safe margins + N slips/page from size %.
+ * Slots fill the page (no center gap) so if 4 fit, 4 print.
  */
 export function buildShippingSlipCss(settings) {
     const s = { ...DEFAULT_RESOLVED, ...(settings || {}) };
@@ -50,22 +59,28 @@ export function buildShippingSlipCss(settings) {
     const scale = Math.max(10, Math.min(200, Number(s.scale_percent) || 100));
     const ml = Math.max(SAFE_LEFT_MM, Number(s.margin_left_mm) || 0);
     const mr = Number(s.margin_right_mm) || 0;
-
-    if (scale === 100 && ml <= SAFE_LEFT_MM && mr <= 0) {
-        // Original layout but keep a small left inset so the box border prints fully.
-        return `
-${shippingSlipPrintCss}
-@page { size: A4 portrait; margin: 4mm 4mm 4mm ${SAFE_LEFT_MM}mm; }
-`;
-    }
-
+    const perPage = slipsPerPage(scale);
+    const slotPct = (100 / perPage).toFixed(3);
     const factor = scale / 100;
+
     return `
 ${shippingSlipPrintCss}
-@page { size: A4 portrait; margin: 4mm ${mr}mm 4mm ${ml}mm; }
+@page { size: A4 portrait; margin: 4mm ${Math.max(4, mr)}mm 4mm ${ml}mm; }
 .shipping-slip-page {
+  justify-content: flex-start;
+  gap: 1mm;
+}
+.shipping-slip-slot {
+  flex: 0 0 calc(${slotPct}% - 1mm);
+  min-height: calc(${slotPct}% - 1mm);
+  max-height: calc(${slotPct}% - 1mm);
+  overflow: hidden;
+}
+.shipping-slip-slot > * {
   transform: scale(${factor});
   transform-origin: top left;
+  width: ${(100 / factor).toFixed(3)}%;
+  height: ${(100 / factor).toFixed(3)}%;
 }
 `;
 }
