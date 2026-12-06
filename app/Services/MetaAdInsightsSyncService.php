@@ -75,6 +75,7 @@ class MetaAdInsightsSyncService
             'cpm',
             'actions',
             'action_values',
+            'purchase_roas',
             'date_start',
         ]);
 
@@ -99,6 +100,13 @@ class MetaAdInsightsSyncService
             if ($nextUrl) {
                 $response = $this->metaHttp()->get($nextUrl);
             } else {
+                $response = $this->metaHttp()->get($url, $query);
+            }
+
+            if (!$response->successful() && !$nextUrl && $pages === 1 && str_contains($fields, 'purchase_roas')) {
+                // Some ad accounts reject purchase_roas — retry without it.
+                $fields = str_replace(',purchase_roas', '', $fields);
+                $query['fields'] = $fields;
                 $response = $this->metaHttp()->get($url, $query);
             }
 
@@ -130,9 +138,27 @@ class MetaAdInsightsSyncService
                     $spend = round((float) ($row['spend'] ?? 0), 4);
                     $impressions = (int) ($row['impressions'] ?? 0);
                     $clicks = (int) ($row['clicks'] ?? 0);
-                    $purchases = $this->extractActionCount($row['actions'] ?? [], ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase']);
-                    $purchaseValue = $this->extractActionValue($row['action_values'] ?? [], ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase']);
-                    $metaRoas = $spend > 0 ? round($purchaseValue / $spend, 4) : null;
+                    $purchaseTypes = [
+                        'omni_purchase',
+                        'purchase',
+                        'offsite_conversion.fb_pixel_purchase',
+                        'website_purchase',
+                        'onsite_web_purchase',
+                        'onsite_web_app_purchase',
+                        'web_in_store_purchase',
+                    ];
+                    $purchases = $this->extractBestActionMetric($row['actions'] ?? [], $purchaseTypes, true);
+                    $purchaseValue = $this->extractBestActionMetric($row['action_values'] ?? [], $purchaseTypes, false);
+                    // Prefer Meta's own purchase_roas when present (Ads Manager parity).
+                    $metaRoas = $this->extractPurchaseRoas($row['purchase_roas'] ?? null);
+                    if ($metaRoas === null && $spend > 0 && $purchaseValue > 0) {
+                        $metaRoas = round($purchaseValue / $spend, 4);
+                    } elseif ($metaRoas === null && $spend > 0 && $purchases > 0 && $purchaseValue <= 0) {
+                        // Purchases without value → ROAS unknown (not 0.00x).
+                        $metaRoas = null;
+                    } elseif ($metaRoas === null && $spend > 0) {
+                        $metaRoas = 0.0;
+                    }
                     $metaCpa = $purchases > 0 ? round($spend / $purchases, 4) : null;
 
                     $currency = $hub?->currency ?: $this->defaultCurrency();
@@ -218,57 +244,74 @@ class MetaAdInsightsSyncService
     }
 
     /**
+     * Pick the best matching Meta action metric (prefer omni_*, never lock onto a zero "purchase" row).
+     *
      * @param  list<array<string,mixed>>|mixed  $actions
-     * @param  list<string>  $types
+     * @param  list<string>  $types  Priority order
      */
-    private function extractActionCount($actions, array $types): int
+    private function extractBestActionMetric($actions, array $types, bool $asInt): float|int
     {
         if (!is_array($actions)) {
-            return 0;
+            return $asInt ? 0 : 0.0;
         }
-        $preferred = null;
-        $fallback = 0;
+
+        $byType = [];
         foreach ($actions as $action) {
             if (!is_array($action)) {
                 continue;
             }
             $type = (string) ($action['action_type'] ?? '');
-            $value = (int) ($action['value'] ?? 0);
-            if ($type === 'purchase') {
-                $preferred = $value;
-            } elseif (in_array($type, $types, true)) {
-                $fallback = max($fallback, $value);
+            if ($type === '' || !in_array($type, $types, true)) {
+                continue;
+            }
+            $byType[$type] = (float) ($action['value'] ?? 0);
+        }
+
+        // Prefer first non-zero in priority order, else max (covers purchase=0 + omni>0).
+        foreach ($types as $type) {
+            if (isset($byType[$type]) && $byType[$type] > 0) {
+                return $asInt ? (int) round($byType[$type]) : round($byType[$type], 4);
             }
         }
 
-        return $preferred !== null ? $preferred : $fallback;
+        $max = $byType === [] ? 0.0 : max($byType);
+
+        return $asInt ? (int) round($max) : round($max, 4);
     }
 
     /**
-     * @param  list<array<string,mixed>>|mixed  $actions
-     * @param  list<string>  $types
+     * @param  list<array<string,mixed>>|mixed  $purchaseRoas
      */
-    private function extractActionValue($actions, array $types): float
+    private function extractPurchaseRoas($purchaseRoas): ?float
     {
-        if (!is_array($actions)) {
-            return 0.0;
+        if (!is_array($purchaseRoas) || $purchaseRoas === []) {
+            return null;
         }
-        $preferred = null;
-        $fallback = 0.0;
-        foreach ($actions as $action) {
-            if (!is_array($action)) {
+
+        $priority = [
+            'omni_purchase',
+            'purchase',
+            'offsite_conversion.fb_pixel_purchase',
+            'website_purchase',
+        ];
+        $byType = [];
+        foreach ($purchaseRoas as $row) {
+            if (!is_array($row)) {
                 continue;
             }
-            $type = (string) ($action['action_type'] ?? '');
-            $value = (float) ($action['value'] ?? 0);
-            if ($type === 'purchase') {
-                $preferred = $value;
-            } elseif (in_array($type, $types, true)) {
-                $fallback = max($fallback, $value);
+            $type = (string) ($row['action_type'] ?? '');
+            $byType[$type] = (float) ($row['value'] ?? 0);
+        }
+
+        foreach ($priority as $type) {
+            if (isset($byType[$type]) && $byType[$type] > 0) {
+                return round($byType[$type], 4);
             }
         }
 
-        return $preferred !== null ? $preferred : $fallback;
+        $vals = array_filter($byType, fn ($v) => $v > 0);
+
+        return $vals === [] ? null : round(max($vals), 4);
     }
 
     /** @return array{0:?string,1:?string} */

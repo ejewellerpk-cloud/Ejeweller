@@ -97,7 +97,8 @@ class WinningAdDetectionService
                 $spend = (float) $adRows->sum('spend');
                 $value = (float) $adRows->sum('purchase_value');
 
-                return $spend > 0 ? ($value / $spend) : null;
+                // Ignore zero-value purchases (ROAS unknown, not truly 0x).
+                return ($spend > 0 && $value > 0) ? ($value / $spend) : null;
             })->filter(fn ($v) => $v !== null)->values()->all()
         );
 
@@ -116,7 +117,16 @@ class WinningAdDetectionService
             $storeRevenue = $adRows->sum(fn ($r) => (float) ($r->store_revenue ?? 0));
             $storeOrders = (int) $adRows->sum(fn ($r) => (int) ($r->store_orders ?? 0));
 
-            $metaRoas = $spend > 0 ? round($purchaseValue / $spend, 4) : null;
+            // Prefer summed Meta purchase value; if purchases exist without value, ROAS is unknown (null) not 0.00x.
+            if ($spend > 0 && $purchaseValue > 0) {
+                $metaRoas = round($purchaseValue / $spend, 4);
+            } elseif ($spend > 0 && $purchases > 0 && $purchaseValue <= 0) {
+                $metaRoas = null;
+            } elseif ($spend > 0) {
+                $metaRoas = 0.0;
+            } else {
+                $metaRoas = null;
+            }
             $metaCpa = $purchases > 0 ? round($spend / $purchases, 4) : null;
             $storeRoas = $spend > 0 && $storeRevenue > 0 ? round($storeRevenue / $spend, 4) : null;
             $ctr = $impressions > 0 ? round(($clicks / $impressions) * 100, 6) : null;
@@ -499,6 +509,16 @@ class WinningAdDetectionService
             $reasons[] = sprintf('Loser: %s spend with 0 Meta purchases.', number_format($spend, 0));
 
             return [MarketingAdVerdict::STATUS_LOSER, 0.75, $reasons, MarketingAdVerdict::REC_PAUSE, $scores];
+        }
+
+        // Purchases counted but Meta sent no purchase value → cannot compute ROAS yet.
+        if ($purchases > 0 && $metaRoas === null) {
+            $reasons[] = sprintf(
+                'Average: %d Meta purchase(s) but purchase value missing (Pixel/CAPI value). Meta ROAS unknown — check Ads Manager Purchase conversion value.',
+                $purchases
+            );
+
+            return [MarketingAdVerdict::STATUS_AVERAGE, 0.5, $reasons, MarketingAdVerdict::REC_KEEP, $scores];
         }
 
         if ($metaRoas !== null && $metaRoas < $roasFloor && $purchases > 0) {

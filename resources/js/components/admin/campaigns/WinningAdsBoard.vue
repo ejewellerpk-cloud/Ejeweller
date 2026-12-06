@@ -7,7 +7,8 @@
                 <h2 class="wa-title">Winning ads</h2>
                 <p class="wa-sub">
                     Live Meta Insights → score → suggest. Nothing auto-pauses or scales.
-                    Meta ROAS and Store ROAS stay separate.
+                    <strong>Meta ROAS</strong> = Meta purchase revenue ÷ spend (Ads Manager).
+                    <strong>Store ROAS</strong> = your store UTM revenue ÷ spend (separate).
                 </p>
             </div>
             <div class="wa-toolbar__actions">
@@ -260,7 +261,7 @@ export default {
             this.statusFilter = this.statusFilter === key ? 'all' : key;
         },
         formatRoas(v) {
-            if (v == null || Number.isNaN(Number(v))) return '—';
+            if (v == null || v === '' || Number.isNaN(Number(v))) return '—';
             return Number(v).toFixed(2) + 'x';
         },
         formatSynced(iso) {
