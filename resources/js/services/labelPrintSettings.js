@@ -420,38 +420,37 @@ async function repackPostExPdf(blob, {
     for (let i = 0; i < labels.length; i += n) {
         const page = outDoc.addPage([A4_W, A4_H]);
         const chunk = labels.slice(i, i + n);
-        // Uniform slot height from tallest crop on this page → even CUT gutters.
         const layoutH = Math.max(...chunk.map((l) => l.srcH));
         const layoutW = Math.max(...chunk.map((l) => l.srcW));
         const slots = chunk.length;
         const cutsOnPage = Math.max(0, slots - 1) * cutPt;
 
+        // Scale so N labels + CUT gutters fit; do NOT stretch slots to fill the page.
         let scale;
-        let slotH;
         if (forceExactN) {
-            slotH = (usableH - cutsOnPage) / slots;
-            scale = Math.min(usableW / layoutW, slotH / layoutH) * userScale;
+            const maxByH = (usableH - cutsOnPage) / (slots * layoutH);
+            const maxByW = usableW / layoutW;
+            scale = Math.min(maxByW, maxByH) * userScale;
         } else {
             scale = (usableW / layoutW) * userScale;
             const needH = slots * (layoutH * scale) + cutsOnPage;
             if (needH > usableH) {
                 scale *= usableH / needH;
             }
-            slotH = layoutH * scale;
         }
 
+        // Pack from top: label → CUT → label → … leftover blank stays at page bottom.
+        let cursorTop = A4_H - mt;
         for (let s = 0; s < chunk.length; s++) {
             const label = chunk[s];
             const emb = embeddedByPage[label.pageIndex];
             const { pageW, pageH, srcX, srcY, srcW, srcH } = label;
 
             const destW = srcW * scale;
-            const destH = Math.min(srcH * scale, slotH);
-            const slotTop = A4_H - mt - s * (slotH + cutPt);
+            const destH = srcH * scale;
             const destX = ml;
-            const destY = slotTop - destH;
+            const destY = cursorTop - destH;
 
-            // Map source crop rect → destination: full page scaled, then clip to data.
             const pageDrawX = destX - srcX * scale;
             const pageDrawY = destY - srcY * scale;
 
@@ -469,9 +468,11 @@ async function repackPostExPdf(blob, {
             });
             page.pushOperators(popGraphicsState());
 
+            cursorTop = destY;
             if (s < chunk.length - 1) {
-                const cutY = slotTop - slotH - cutPt / 2;
+                const cutY = cursorTop - cutPt / 2;
                 drawCutGutter(page, font, cutY, ml, A4_W - mr);
+                cursorTop -= cutPt;
             }
         }
     }
