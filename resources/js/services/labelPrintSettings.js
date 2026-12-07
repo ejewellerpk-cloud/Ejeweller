@@ -16,7 +16,8 @@ import { shippingSlipPrintCss } from "./onlineOrderShippingSlip";
 
 /** Keeps left border visible (printers clip ~1–2mm). */
 const SAFE_LEFT_MM = 3;
-const CUT_MM = 5;
+/** Scissors gutter between labels — keep clear of label ink. */
+const CUT_MM = 6;
 const A4_W = 595.28;
 const A4_H = 841.89;
 /** PostEx single-label-on-A4: content sits in the top ~280–300pt (rest is blank). */
@@ -236,30 +237,29 @@ function drawCutGutter(page, font, yCenter, left, right) {
     const fontSize = 7;
     const textW = font.widthOfTextAtSize(text, fontSize);
     const mid = (left + right) / 2;
-    const gap = 10;
+    // Keep mark compact so it stays inside the gutter, clear of labels above/below.
+    const gap = 12;
     const textLeft = mid - textW / 2;
     const textRight = mid + textW / 2;
 
-    // Dashed line left of text
     let x = left;
-    const dash = 4;
+    const dash = 3;
     const gapDash = 3;
     while (x + dash < textLeft - gap) {
         page.drawLine({
             start: { x, y: yCenter },
             end: { x: x + dash, y: yCenter },
-            thickness: 0.6,
+            thickness: 0.5,
             color: gray,
         });
         x += dash + gapDash;
     }
-    // Dashed line right of text
     x = textRight + gap;
     while (x + dash < right) {
         page.drawLine({
             start: { x, y: yCenter },
             end: { x: Math.min(x + dash, right), y: yCenter },
-            thickness: 0.6,
+            thickness: 0.5,
             color: gray,
         });
         x += dash + gapDash;
@@ -267,20 +267,20 @@ function drawCutGutter(page, font, yCenter, left, right) {
 
     page.drawText(text, {
         x: textLeft,
-        y: yCenter - fontSize / 3,
+        y: yCenter - fontSize * 0.35,
         size: fontSize,
         font,
         color: gray,
     });
 
-    // Tiny scissors-like mark left of CUT
-    const sx = textLeft - 8;
-    page.drawCircle({ x: sx - 2, y: yCenter + 2, size: 1.2, borderWidth: 0.5, borderColor: gray });
-    page.drawCircle({ x: sx - 2, y: yCenter - 2, size: 1.2, borderWidth: 0.5, borderColor: gray });
+    // Compact scissors mark (stays within ~±3pt of the cut line)
+    const sx = textLeft - 9;
+    page.drawCircle({ x: sx - 1.5, y: yCenter + 1.5, size: 1, borderWidth: 0.4, borderColor: gray });
+    page.drawCircle({ x: sx - 1.5, y: yCenter - 1.5, size: 1, borderWidth: 0.4, borderColor: gray });
     page.drawLine({
         start: { x: sx, y: yCenter },
-        end: { x: sx + 4, y: yCenter },
-        thickness: 0.5,
+        end: { x: sx + 3.5, y: yCenter },
+        thickness: 0.4,
         color: gray,
     });
 }
@@ -347,38 +347,36 @@ async function repackPostExPdf(blob, {
     const usableH = A4_H - mt - mb;
     const userScale = Math.max(0.1, Math.min(2, (Number(scalePercent) || 100) / 100));
 
-    // Width-fill using the tallest band so nothing overflows; pack up to perPage.
-    const maxBandH = Math.max(...labels.map((l) => l.bandH));
-    const sampleW = labels[0].pageW || A4_W;
-    const widthScale = (usableW / sampleW) * userScale;
-    const labelDrawH = maxBandH * widthScale;
-    const fitAtWidth = Math.max(1, Math.floor((usableH + cutPt) / (labelDrawH + cutPt)));
-    const n = Math.max(1, Math.min(perPage, fitAtWidth));
+    // Equal N-up slots (default 4 at 100%) so labels always pack to the target count.
+    // CUT lives only in the dedicated gutter between slots — never on label ink.
+    const n = Math.max(1, perPage);
 
     for (let i = 0; i < labels.length; i += n) {
         const page = outDoc.addPage([A4_W, A4_H]);
         const chunk = labels.slice(i, i + n);
-        const cutsOnPage = Math.max(0, chunk.length - 1) * cutPt;
-        const chunkMaxBand = Math.max(...chunk.map((l) => l.bandH));
-        let scale = widthScale;
-        const needH = chunk.length * (chunkMaxBand * scale) + cutsOnPage;
-        if (needH > usableH) {
-            scale *= usableH / needH;
-        }
+        // Size slots by how many labels are on THIS page (full page still uses N-slot rhythm
+        // when chunk is full; partial last page uses chunk.length so leftovers stay large).
+        const slots = chunk.length;
+        const cutsOnPage = Math.max(0, slots - 1) * cutPt;
+        const slotH = (usableH - cutsOnPage) / slots;
 
-        let cursorY = A4_H - mt;
         for (let s = 0; s < chunk.length; s++) {
             const label = chunk[s];
             const emb = embeddedByPage[label.pageIndex];
             const { pageW, pageH, bandIndex, bandH } = label;
 
+            // Fit label band inside its slot (width or height — whichever binds).
+            const fit = Math.min(usableW / pageW, slotH / bandH);
+            const scale = fit * userScale;
             const drawW = pageW * scale;
             const drawH = pageH * scale;
-            const clipH = bandH * scale;
+            const clipH = Math.min(bandH * scale, slotH);
+
+            const slotTop = A4_H - mt - s * (slotH + cutPt);
             const x = ml;
-            // Map source top-of-band to cursorY.
-            const y = cursorY - (pageH - bandIndex * bandH) * scale;
-            const clipY = cursorY - clipH;
+            // Top-align in slot; map source top-of-band to slotTop.
+            const y = slotTop - (pageH - bandIndex * bandH) * scale;
+            const clipY = slotTop - clipH;
 
             page.pushOperators(
                 pushGraphicsState(),
@@ -389,11 +387,10 @@ async function repackPostExPdf(blob, {
             page.drawPage(emb, { x, y, width: drawW, height: drawH });
             page.pushOperators(popGraphicsState());
 
-            cursorY -= clipH;
+            // CUT strictly in the gutter between slots (not overlapping either label).
             if (s < chunk.length - 1) {
-                const cutY = cursorY - cutPt / 2;
+                const cutY = slotTop - slotH - cutPt / 2;
                 drawCutGutter(page, font, cutY, ml, A4_W - mr);
-                cursorY -= cutPt;
             }
         }
     }
