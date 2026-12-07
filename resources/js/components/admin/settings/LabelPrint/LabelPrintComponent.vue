@@ -7,8 +7,8 @@
         </div>
         <div class="db-card-body">
             <p class="text-sm text-gray-500 mb-4">
-                100% = 4 labels per page with scissors cut lines (shipping slip + PostEx).
-                Smaller % packs more per page.
+                100% = full-width labels with cut lines. PostEx packs as many as fit (~2–3/page);
+                shipping slips pack up to 4. Smaller % packs more.
             </p>
 
             <form @submit.prevent="save">
@@ -48,7 +48,7 @@
                             class="db-field-control"
                         />
                         <small class="text-xs text-gray-400">
-                            100 = full width · smaller packs more per page
+                            100 = full label width · smaller packs more per page
                         </small>
                     </div>
 

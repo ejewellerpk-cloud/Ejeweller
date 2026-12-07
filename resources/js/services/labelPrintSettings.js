@@ -347,36 +347,38 @@ async function repackPostExPdf(blob, {
     const usableH = A4_H - mt - mb;
     const userScale = Math.max(0.1, Math.min(2, (Number(scalePercent) || 100) / 100));
 
-    // Equal N-up slots (default 4 at 100%) so labels always pack to the target count.
-    // CUT lives only in the dedicated gutter between slots — never on label ink.
-    const n = Math.max(1, perPage);
+    // Width-fill first (keep labels large). Pack as many as fit at that size, capped by perPage.
+    // Forcing equal 4-up slots was shrinking labels ~35% — user wants full size.
+    const maxBandH = Math.max(...labels.map((l) => l.bandH));
+    const sampleW = labels[0].pageW || A4_W;
+    const widthScale = (usableW / sampleW) * userScale;
+    const labelDrawH = maxBandH * widthScale;
+    const fitAtWidth = Math.max(1, Math.floor((usableH + cutPt) / (labelDrawH + cutPt)));
+    const n = Math.max(1, Math.min(perPage, fitAtWidth));
 
     for (let i = 0; i < labels.length; i += n) {
         const page = outDoc.addPage([A4_W, A4_H]);
         const chunk = labels.slice(i, i + n);
-        // Size slots by how many labels are on THIS page (full page still uses N-slot rhythm
-        // when chunk is full; partial last page uses chunk.length so leftovers stay large).
-        const slots = chunk.length;
-        const cutsOnPage = Math.max(0, slots - 1) * cutPt;
-        const slotH = (usableH - cutsOnPage) / slots;
+        const chunkMaxBand = Math.max(...chunk.map((l) => l.bandH));
+        const cutsOnPage = Math.max(0, chunk.length - 1) * cutPt;
+        let scale = widthScale;
+        const needH = chunk.length * (chunkMaxBand * scale) + cutsOnPage;
+        if (needH > usableH) {
+            scale *= usableH / needH;
+        }
 
+        let cursorY = A4_H - mt;
         for (let s = 0; s < chunk.length; s++) {
             const label = chunk[s];
             const emb = embeddedByPage[label.pageIndex];
             const { pageW, pageH, bandIndex, bandH } = label;
 
-            // Fit label band inside its slot (width or height — whichever binds).
-            const fit = Math.min(usableW / pageW, slotH / bandH);
-            const scale = fit * userScale;
             const drawW = pageW * scale;
             const drawH = pageH * scale;
-            const clipH = Math.min(bandH * scale, slotH);
-
-            const slotTop = A4_H - mt - s * (slotH + cutPt);
+            const clipH = bandH * scale;
             const x = ml;
-            // Top-align in slot; map source top-of-band to slotTop.
-            const y = slotTop - (pageH - bandIndex * bandH) * scale;
-            const clipY = slotTop - clipH;
+            const y = cursorY - (pageH - bandIndex * bandH) * scale;
+            const clipY = cursorY - clipH;
 
             page.pushOperators(
                 pushGraphicsState(),
@@ -387,10 +389,12 @@ async function repackPostExPdf(blob, {
             page.drawPage(emb, { x, y, width: drawW, height: drawH });
             page.pushOperators(popGraphicsState());
 
-            // CUT strictly in the gutter between slots (not overlapping either label).
+            cursorY -= clipH;
+            // CUT only in the clear gutter between labels (never on ink).
             if (s < chunk.length - 1) {
-                const cutY = slotTop - slotH - cutPt / 2;
+                const cutY = cursorY - cutPt / 2;
                 drawCutGutter(page, font, cutY, ml, A4_W - mr);
+                cursorY -= cutPt;
             }
         }
     }
