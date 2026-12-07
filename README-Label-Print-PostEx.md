@@ -89,19 +89,24 @@ PostEx often returns **full A4** with the real label only in the **top ~1/3** (r
 
 Agar poora A4 chhote slot mein scale ho: label (sirf top band) **bahut chhota** dikhta hai.
 
-**Fix:** har source page se label **bands** nikaalo, phir band ko slot mein **clip + draw**.
+**Fix:** har source page se **ink/data bounding box** measure karo, sirf woh rectangle crop/clip karo (L/R/T/B page margins hatao), phir slot mein draw.
 
-### 4.2 Band detection (per source page)
+### 4.2 Ink crop (data area only)
 
-Content stream decode (`decodePDFRawStream`) → Y extent (`yMin` / `yMax`):
+Content stream decode (`decodePDFRawStream`) → tight ink box (`xMin/xMax/yMin/yMax`).
 
-| Content pattern | Bands | `bandH` |
-|-----------------|-------|---------|
-| Ink only upper half (`yMin > 45%` page) | 1 | ~content height (≤ 300pt) |
-| Ink near bottom (`yMin < 120`) | 3 | `pageH / 3` |
-| Mid span | 2 | `pageH / 2` |
+Typical single-label PostEx page:
 
-Mixed PDFs (kuch pages 3-up, kuch 1-up) **page-by-page** handle hote hain — global average use nahi hota.
+| | Full A4 | Ink / data (approx) |
+|--|---------|---------------------|
+| Width | 595 pt | ~552 pt (L≈24, R≈19 empty) |
+| Height | 842 pt | ~248 pt (top sticker only) |
+
+| Content pattern | Crops |
+|-----------------|-------|
+| Ink only upper half | **1** crop = padded ink rect |
+| Ink near bottom | **3** equal bands inside ink Y-range (same ink X) |
+| Mid span | **2** bands inside ink Y-range |
 
 `trackingCount` se trailing empty bands truncate.
 
@@ -115,11 +120,11 @@ Constants: A4 `595.28 × 841.89` pt, `CUT_MM = 6`, safe left ≥ 3mm.
 | **&lt; 100** (e.g. **75**) | Force exact N | Equal slots = `perPage` (75% → **4**); scale = fit slot × userScale |
 
 **Uniform slot stride (CUT fix):**  
-Same page pe sab labels ke liye `layoutBandH = max(bandH)`.  
-CUT har gutter ke **exact center** pe: `cutY = slotTop - slotH - cutPt/2`.  
-Pehle mixed `bandH` ki wajah se 2nd CUT neeche shift hoti thi.
+Same page pe `layoutH = max(srcH)`, `layoutW = max(srcW)`.  
+CUT har gutter ke **exact center** pe: `cutY = slotTop - slotH - cutPt/2`.
 
-**Draw:** embed full source page once → `clip` rectangle to band → `drawPage` with transform so band maps into slot (top-left).
+**Draw:** embed full source page → clip to **data rect** → `drawPage` positioned so `(srcX,srcY,srcW,srcH)` maps into the slot (top-left).  
+Is se empty A4 margins label ke saath scale nahi hote.
 
 ### 4.4 Call sites
 
