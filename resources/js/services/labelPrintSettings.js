@@ -56,13 +56,14 @@ export async function fetchLabelPrintResolved(force = false) {
 }
 
 /**
- * Slips / PostEx labels per A4 page. Default 4 (with scissors gutters).
+ * Slips / PostEx labels per A4 page.
+ * 100% → up to 4; 75% → force 4; smaller → more.
  */
 export function slipsPerPage(scalePercent) {
     const scale = Math.max(10, Math.min(200, Number(scalePercent) || 100));
     if (scale > 115) return 3;
-    if (scale > 85) return 4;
-    if (scale > 65) return 5;
+    if (scale >= 75) return 4; // includes admin 75% → exactly 4/page when forced
+    if (scale > 55) return 5;
     return 6;
 }
 
@@ -197,9 +198,10 @@ function detectPageBands(pageH, extent, trackingFallback = 1) {
         return { bands: fb, bandH: pageH / fb };
     }
     const { yMin } = extent;
-    // Only upper portion drawn → one sticker on A4
+    // Only upper portion drawn → one sticker on A4 (tight to content — extra
+    // bottom pad made CUT gutters look uneven when mixed with 3-up bands).
     if (yMin > pageH * 0.45) {
-        const bandH = Math.min(320, Math.max(260, pageH - yMin + 28));
+        const bandH = Math.min(POSTEX_SINGLE_LABEL_H, Math.max(250, pageH - yMin + 10));
         return { bands: 1, bandH };
     }
     // Content near bottom → multi-up
@@ -211,7 +213,7 @@ function detectPageBands(pageH, extent, trackingFallback = 1) {
     }
     return {
         bands: 1,
-        bandH: Math.min(320, Math.max(260, pageH - yMin + 28)),
+        bandH: Math.min(POSTEX_SINGLE_LABEL_H, Math.max(250, pageH - yMin + 10)),
     };
 }
 
@@ -347,27 +349,47 @@ async function repackPostExPdf(blob, {
     const usableH = A4_H - mt - mb;
     const userScale = Math.max(0.1, Math.min(2, (Number(scalePercent) || 100) / 100));
 
-    // Width-fill first (keep labels large). Pack as many as fit at that size, capped by perPage.
-    // Forcing equal 4-up slots was shrinking labels ~35% — user wants full size.
+    // 100% → width-fill (large). Below 100% (e.g. admin 75%) → force exact perPage slots.
+    const forceExactN = Number(scalePercent) < 100;
     const maxBandH = Math.max(...labels.map((l) => l.bandH));
     const sampleW = labels[0].pageW || A4_W;
     const widthScale = (usableW / sampleW) * userScale;
-    const labelDrawH = maxBandH * widthScale;
-    const fitAtWidth = Math.max(1, Math.floor((usableH + cutPt) / (labelDrawH + cutPt)));
-    const n = Math.max(1, Math.min(perPage, fitAtWidth));
+    let n;
+    if (forceExactN) {
+        n = Math.max(1, perPage);
+    } else {
+        const fitAtWidth = Math.max(
+            1,
+            Math.floor((usableH + cutPt) / (maxBandH * widthScale + cutPt))
+        );
+        n = Math.max(1, Math.min(perPage, fitAtWidth));
+    }
 
     for (let i = 0; i < labels.length; i += n) {
         const page = outDoc.addPage([A4_W, A4_H]);
         const chunk = labels.slice(i, i + n);
-        const chunkMaxBand = Math.max(...chunk.map((l) => l.bandH));
-        const cutsOnPage = Math.max(0, chunk.length - 1) * cutPt;
-        let scale = widthScale;
-        const needH = chunk.length * (chunkMaxBand * scale) + cutsOnPage;
-        if (needH > usableH) {
-            scale *= usableH / needH;
+        // Same layout band on this page so every CUT gutter is identical.
+        // (Mixed 1-up/3-up bandH was the root cause of the 2nd CUT sitting too low.)
+        const layoutBandH = Math.max(...chunk.map((l) => l.bandH));
+        const slots = chunk.length;
+        const cutsOnPage = Math.max(0, slots - 1) * cutPt;
+
+        let scale;
+        let slotH;
+        if (forceExactN) {
+            // Equal slots → exactly perPage labels (e.g. 75% → 4).
+            slotH = (usableH - cutsOnPage) / slots;
+            scale = Math.min(usableW / sampleW, slotH / layoutBandH) * userScale;
+        } else {
+            // 100%: width-fill, uniform slotH so every CUT is centered the same.
+            scale = widthScale;
+            const needH = slots * (layoutBandH * scale) + cutsOnPage;
+            if (needH > usableH) {
+                scale *= usableH / needH;
+            }
+            slotH = layoutBandH * scale;
         }
 
-        let cursorY = A4_H - mt;
         for (let s = 0; s < chunk.length; s++) {
             const label = chunk[s];
             const emb = embeddedByPage[label.pageIndex];
@@ -375,10 +397,12 @@ async function repackPostExPdf(blob, {
 
             const drawW = pageW * scale;
             const drawH = pageH * scale;
-            const clipH = bandH * scale;
+            // Clip to this label's real band, but advance by uniform slotH.
+            const clipH = Math.min(bandH * scale, slotH);
+            const slotTop = A4_H - mt - s * (slotH + cutPt);
             const x = ml;
-            const y = cursorY - (pageH - bandIndex * bandH) * scale;
-            const clipY = cursorY - clipH;
+            const y = slotTop - (pageH - bandIndex * bandH) * scale;
+            const clipY = slotTop - clipH;
 
             page.pushOperators(
                 pushGraphicsState(),
@@ -389,12 +413,10 @@ async function repackPostExPdf(blob, {
             page.drawPage(emb, { x, y, width: drawW, height: drawH });
             page.pushOperators(popGraphicsState());
 
-            cursorY -= clipH;
-            // CUT only in the clear gutter between labels (never on ink).
+            // CUT at the exact center of the uniform gutter between slots.
             if (s < chunk.length - 1) {
-                const cutY = cursorY - cutPt / 2;
+                const cutY = slotTop - slotH - cutPt / 2;
                 drawCutGutter(page, font, cutY, ml, A4_W - mr);
-                cursorY -= cutPt;
             }
         }
     }
