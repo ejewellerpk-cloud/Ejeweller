@@ -1,6 +1,8 @@
 import axios from "axios";
 import {
     PDFDocument,
+    PDFName,
+    PDFArray,
     StandardFonts,
     rgb,
     pushGraphicsState,
@@ -8,6 +10,7 @@ import {
     rectangle,
     clip,
     endPath,
+    decodePDFRawStream,
 } from "pdf-lib";
 import { shippingSlipPrintCss } from "./onlineOrderShippingSlip";
 
@@ -133,7 +136,86 @@ function isA4LikePage(page) {
 }
 
 /**
- * PostEx get-invoice: often 3 labels / A4, or 1 label sitting on a full A4 sheet.
+ * Decode a page content stream (Flate) via pdf-lib — works in browser + Node.
+ */
+function decodePageContentText(doc, page) {
+    try {
+        const streamRef = page.node.get(PDFName.of("Contents"));
+        if (!streamRef) return "";
+        const looked = doc.context.lookup(streamRef);
+        const streams =
+            looked instanceof PDFArray
+                ? Array.from({ length: looked.size() }, (_, i) => doc.context.lookup(looked.get(i)))
+                : [looked];
+        let text = "";
+        for (const s of streams) {
+            if (!s) continue;
+            try {
+                const bytes = decodePDFRawStream(s).decode();
+                text += new TextDecoder("latin1").decode(bytes) + "\n";
+            } catch (_) {
+                /* skip undecodable stream */
+            }
+        }
+        return text;
+    } catch (_) {
+        return "";
+    }
+}
+
+/**
+ * Content Y bounds on a PostEx page (PDF coords, origin bottom-left).
+ */
+function pageContentYExtent(doc, page) {
+    const text = decodePageContentText(doc, page);
+    if (!text) return null;
+    const ys = [];
+    for (const m of text.matchAll(/1 0 0 1 ([0-9.-]+) ([0-9.-]+) Tm/g)) {
+        ys.push(Number(m[2]));
+    }
+    for (const m of text.matchAll(/([0-9.-]+) ([0-9.-]+) ([0-9.-]+) ([0-9.-]+) re/g)) {
+        const y = Number(m[2]);
+        const h = Number(m[4]);
+        ys.push(y, y + h);
+    }
+    if (!ys.length) return null;
+    return { yMin: Math.min(...ys), yMax: Math.max(...ys) };
+}
+
+/**
+ * Per-page band layout from real content — NOT from trackingCount/pageCount average.
+ * Mixed PostEx PDFs often have 3-up pages + 1-up pages in the same file; a global
+ * average (e.g. 2) splits labels in half and leaves empty right/bottom space.
+ */
+function detectPageBands(pageH, extent, trackingFallback = 1) {
+    if (!extent) {
+        const fb = Math.max(1, Math.min(3, trackingFallback));
+        if (fb === 1) {
+            return { bands: 1, bandH: Math.min(POSTEX_SINGLE_LABEL_H, pageH) };
+        }
+        return { bands: fb, bandH: pageH / fb };
+    }
+    const { yMin } = extent;
+    // Only upper portion drawn → one sticker on A4
+    if (yMin > pageH * 0.45) {
+        const bandH = Math.min(320, Math.max(260, pageH - yMin + 28));
+        return { bands: 1, bandH };
+    }
+    // Content near bottom → multi-up
+    if (yMin < 120) {
+        return { bands: 3, bandH: pageH / 3 };
+    }
+    if (yMin < pageH * 0.4) {
+        return { bands: 2, bandH: pageH / 2 };
+    }
+    return {
+        bands: 1,
+        bandH: Math.min(320, Math.max(260, pageH - yMin + 28)),
+    };
+}
+
+/**
+ * Fallback when content decode fails: average trackings / pages.
  */
 function guessLabelsPerSourcePage(page, trackingCount, pageCount) {
     if (!isA4LikePage(page)) {
@@ -143,9 +225,8 @@ function guessLabelsPerSourcePage(page, trackingCount, pageCount) {
         const avg = trackingCount / pageCount;
         if (avg >= 2.4) return 3;
         if (avg >= 1.4) return 2;
-        return 1; // one tracking per page (still crop top band — label is not full A4)
+        return 1;
     }
-    // Unknown count: PostEx bulk default is 3-up
     return 3;
 }
 
@@ -225,27 +306,20 @@ async function repackPostExPdf(blob, {
         return blob;
     }
 
-    const bandsPerPage = guessLabelsPerSourcePage(srcPages[0], trackingCount, srcPages.length);
+    const trackingFallback = guessLabelsPerSourcePage(
+        srcPages[0],
+        trackingCount,
+        srcPages.length
+    );
 
-    // Flatten to label descriptors: { pageIndex, bandIndex, bandH, pageW, pageH }
+    // Per-page band detection from content (handles mixed 3-up + 1-up PDFs).
     const labels = [];
     for (let p = 0; p < srcPages.length; p++) {
         const { width: pageW, height: pageH } = srcPages[p].getSize();
-        const bands = bandsPerPage;
-        if (bands === 1 && isA4LikePage(srcPages[p])) {
-            // Single sticker on A4 — only the top label band has content.
-            labels.push({
-                pageIndex: p,
-                bandIndex: 0,
-                bandH: Math.min(POSTEX_SINGLE_LABEL_H, pageH),
-                pageW,
-                pageH,
-            });
-        } else {
-            const bandH = pageH / bands;
-            for (let b = 0; b < bands; b++) {
-                labels.push({ pageIndex: p, bandIndex: b, bandH, pageW, pageH });
-            }
+        const extent = pageContentYExtent(srcDoc, srcPages[p]);
+        const { bands, bandH } = detectPageBands(pageH, extent, trackingFallback);
+        for (let b = 0; b < bands; b++) {
+            labels.push({ pageIndex: p, bandIndex: b, bandH, pageW, pageH });
         }
     }
 
@@ -258,7 +332,6 @@ async function repackPostExPdf(blob, {
 
     const outDoc = await PDFDocument.create();
     const font = await outDoc.embedFont(StandardFonts.Helvetica);
-    // Embed each source page once.
     const embeddedByPage = {};
     for (let p = 0; p < srcPages.length; p++) {
         const [emb] = await outDoc.embedPdf(srcBytes, [p]);
@@ -274,11 +347,11 @@ async function repackPostExPdf(blob, {
     const usableH = A4_H - mt - mb;
     const userScale = Math.max(0.1, Math.min(2, (Number(scalePercent) || 100) / 100));
 
-    // Width-fill first; pack as many as fit (capped by perPage). Forcing equal
-    // 4-up slots on tall PostEx bands was shrinking labels and leaving a blank right column.
-    const sample = labels[0];
-    const widthScale = (usableW / sample.pageW) * userScale;
-    const labelDrawH = sample.bandH * widthScale;
+    // Width-fill using the tallest band so nothing overflows; pack up to perPage.
+    const maxBandH = Math.max(...labels.map((l) => l.bandH));
+    const sampleW = labels[0].pageW || A4_W;
+    const widthScale = (usableW / sampleW) * userScale;
+    const labelDrawH = maxBandH * widthScale;
     const fitAtWidth = Math.max(1, Math.floor((usableH + cutPt) / (labelDrawH + cutPt)));
     const n = Math.max(1, Math.min(perPage, fitAtWidth));
 
@@ -286,9 +359,9 @@ async function repackPostExPdf(blob, {
         const page = outDoc.addPage([A4_W, A4_H]);
         const chunk = labels.slice(i, i + n);
         const cutsOnPage = Math.max(0, chunk.length - 1) * cutPt;
-        // Prefer width-fill; only shrink if this page's labels still won't fit.
+        const chunkMaxBand = Math.max(...chunk.map((l) => l.bandH));
         let scale = widthScale;
-        const needH = chunk.length * (sample.bandH * scale) + cutsOnPage;
+        const needH = chunk.length * (chunkMaxBand * scale) + cutsOnPage;
         if (needH > usableH) {
             scale *= usableH / needH;
         }

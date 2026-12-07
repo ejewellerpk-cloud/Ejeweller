@@ -7,8 +7,8 @@
         </div>
         <div class="db-card-body">
             <p class="text-sm text-gray-500 mb-4">
-                Original size = 100% → 4 labels per page with cut lines (shipping slip + PostEx).
-                PostEx opens in the normal PDF viewer after repacking.
+                100% = near original width with cut lines between labels.
+                Shipping slips pack up to 4/page; PostEx packs as many full-width labels as fit (usually 2–3).
             </p>
 
             <form @submit.prevent="save">
@@ -48,7 +48,7 @@
                             class="db-field-control"
                         />
                         <small class="text-xs text-gray-400">
-                            100 = 4 / page with scissors cut lines · smaller packs more
+                            100 = full width · smaller packs more per page
                         </small>
                     </div>
 
