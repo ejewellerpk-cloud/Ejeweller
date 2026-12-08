@@ -355,7 +355,13 @@ class FbCapiService
             return;
         }
 
-        SendFbCapiEvent::dispatchAfterResponse('Purchase', $eventData, $formattedUserData, $customData, $record->id);
+        // Shared hosting: afterResponse often never runs (FastCGI ends early) → outbox stuck pending.
+        // Sync queue → send inline. Async queue → normal dispatch (worker delivers).
+        if (config('queue.default') === 'sync') {
+            SendFbCapiEvent::dispatchSync('Purchase', $eventData, $formattedUserData, $customData, $record->id);
+        } else {
+            SendFbCapiEvent::dispatch('Purchase', $eventData, $formattedUserData, $customData, $record->id);
+        }
     }
 
     /**

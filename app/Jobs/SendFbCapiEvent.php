@@ -44,10 +44,7 @@ class SendFbCapiEvent implements ShouldQueue
         $token = $settings['site_facebook_capi_token'] ?? null;
         $status = $settings['site_facebook_capi_status'] ?? \App\Enums\Activity::DISABLE;
 
-        if ($status != \App\Enums\Activity::ENABLE || empty($pixelId) || empty($token)) {
-            return;
-        }
-
+        // Load outbox first so skipped/failed attempts are never left as silent "pending".
         $outbox = null;
         if ($this->outboxId) {
             $outbox = MetaCapiEvent::query()->find($this->outboxId);
@@ -74,6 +71,18 @@ class SendFbCapiEvent implements ShouldQueue
                     $this->customData = $payloadStored['custom_data'];
                 }
             }
+        }
+
+        if ($status != \App\Enums\Activity::ENABLE || empty($pixelId) || empty($token)) {
+            if ($outbox) {
+                $reason = $status != \App\Enums\Activity::ENABLE
+                    ? 'CAPI disabled in settings'
+                    : (empty($pixelId) ? 'Missing pixel id' : 'Missing CAPI token');
+                $outbox->status = MetaCapiEvent::STATUS_FAILED;
+                $outbox->last_error = $reason;
+                $outbox->save();
+            }
+            return;
         }
 
         $userData = array_filter(
