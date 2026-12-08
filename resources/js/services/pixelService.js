@@ -59,13 +59,44 @@ function readAdvancedMatching() {
     const fn = (user.first_name || '').trim().toLowerCase();
     const ln = (user.last_name || '').trim().toLowerCase();
     const externalId = user.user_id || user.external_id || '';
+    const ct = (user.city || user.ct || '').trim().toLowerCase();
+    const st = (user.state || user.st || '').trim().toLowerCase();
+    const zp = String(user.zip || user.zp || '').trim();
+    const country = (user.country || '').trim().toLowerCase();
     const match = {};
     if (em) match.em = em;
     if (ph) match.ph = ph;
     if (fn) match.fn = fn;
     if (ln) match.ln = ln;
+    if (ct) match.ct = ct;
+    if (st) match.st = st;
+    if (zp) match.zp = zp;
+    if (country) match.country = country;
     if (externalId) match.external_id = String(externalId);
     return match;
+}
+
+/**
+ * Meta Manual Advanced Matching: fbq('init', pixelId, { em, ph, ... }).
+ * Safe to call again after login / checkout when PII becomes available.
+ * Pixel hashes values with SHA-256 before send.
+ */
+function applyAdvancedMatchingInit() {
+    const id = pixelId();
+    if (!id || typeof window.fbq !== 'function') {
+        return false;
+    }
+    const advanced = readAdvancedMatching();
+    if (!Object.keys(advanced).length) {
+        return false;
+    }
+    try {
+        window.fbq('init', id, advanced);
+        window.__FB_PIXEL_AM_APPLIED__ = true;
+        return true;
+    } catch (e) {
+        return false;
+    }
 }
 
 function toContentIds(items) {
@@ -138,6 +169,7 @@ export const pixelService = {
         const advanced = readAdvancedMatching();
         if (Object.keys(advanced).length) {
             window.fbq('init', id, advanced);
+            window.__FB_PIXEL_AM_APPLIED__ = true;
         } else {
             window.fbq('init', id);
         }
@@ -147,6 +179,10 @@ export const pixelService = {
 
     setUserData: function (userData = {}) {
         window.__PIXEL_USER__ = { ...(window.__PIXEL_USER__ || {}), ...userData };
+        // Re-init with 3rd-arg PII so Events Manager Manual Advanced Matching clears.
+        if (typeof window.fbq === 'function' && pixelId()) {
+            applyAdvancedMatchingInit();
+        }
     },
 
     track: function (eventName, properties = {}, options = {}) {

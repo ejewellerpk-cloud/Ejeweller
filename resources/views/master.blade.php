@@ -243,11 +243,28 @@
         $fbBootStorefront = !request()->is('admin')
             && !request()->is('admin/*')
             && !request()->is('exception');
+        // Manual Advanced Matching seed (logged-in customers only; Pixel hashes before send).
+        $fbPixelUser = null;
+        if ($fbBootStorefront && auth()->check()) {
+            $u = auth()->user();
+            $nameParts = preg_split('/\s+/', trim((string) ($u->name ?? '')), 2) ?: [];
+            $fbPixelUser = array_filter([
+                'email' => $u->email ?? null,
+                'phone' => $u->phone ?? null,
+                'first_name' => $nameParts[0] ?? null,
+                'last_name' => $nameParts[1] ?? null,
+                'user_id' => $u->id ?? null,
+            ], static fn ($v) => $v !== null && $v !== '');
+            if ($fbPixelUser === []) {
+                $fbPixelUser = null;
+            }
+        }
     @endphp
     @if ($fbPixelId !== '' && $fbBootStorefront)
         <script>
             window.FACEBOOK_PIXEL_ID = @json($fbPixelId);
             window.FACEBOOK_PIXEL_CURRENCY = @json($fbPixelCurrency);
+            window.__PIXEL_USER__ = @json($fbPixelUser ?? new \stdClass());
             window.__FB_PIXEL_BOOT_EVENT_ID__ = 'pv_boot_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
             // Persist fbclid ASAP so short ad sessions still attribute (_fbc).
             (function ensureFbcEarly(){
@@ -272,7 +289,27 @@
                     s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s);
                 };
             }(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
-            fbq('init', window.FACEBOOK_PIXEL_ID);
+            // Manual Advanced Matching: 3rd init arg (em/ph/fn/ln/external_id). Pixel SHA-256 hashes.
+            (function initPixelWithAdvancedMatching(){
+                var u = window.__PIXEL_USER__ || {};
+                var am = {};
+                var em = String(u.email || '').trim().toLowerCase();
+                var ph = String(u.phone || '').replace(/\D+/g, '');
+                var fn = String(u.first_name || '').trim().toLowerCase();
+                var ln = String(u.last_name || '').trim().toLowerCase();
+                var eid = u.user_id || u.external_id || '';
+                if (em) am.em = em;
+                if (ph) am.ph = ph;
+                if (fn) am.fn = fn;
+                if (ln) am.ln = ln;
+                if (eid) am.external_id = String(eid);
+                if (Object.keys(am).length) {
+                    fbq('init', window.FACEBOOK_PIXEL_ID, am);
+                    window.__FB_PIXEL_AM_APPLIED__ = true;
+                } else {
+                    fbq('init', window.FACEBOOK_PIXEL_ID);
+                }
+            })();
             window.__FB_PIXEL_BOOTED__ = true;
             fbq('track', 'PageView', {}, {eventID: window.__FB_PIXEL_BOOT_EVENT_ID__});
             window.__FB_PIXEL_PV_SENT__ = true;
@@ -422,9 +459,9 @@
     @php
         $analyticsSite = \Illuminate\Support\Facades\Cache::remember('frontend_analytics_public_key_v1', 600, function () {
             return \App\Analytics\Models\AnalyticsSite::query()
-                ->where('is_active', true)
-                ->orderByDesc('updated_at')
-                ->first(['public_key']);
+            ->where('is_active', true)
+            ->orderByDesc('updated_at')
+            ->first(['public_key']);
         });
         $analyticsPublicKey = $analyticsSite?->public_key;
         $pkOk = is_string($analyticsPublicKey)
@@ -515,23 +552,23 @@
     {{-- Homepage: no boot splash (white header / SSR hero overlay). Hero stays <link rel=preload>. --}}
     <div id="boot-chrome" aria-hidden="true">
         @if (empty($isHomepage))
-            <div class="boot-header-spacer"></div>
+        <div class="boot-header-spacer"></div>
             @if (!empty($productPreloadImage))
                 <div id="boot-lcp-product">
                     <div class="boot-lcp-product-grid">
                         <div class="boot-lcp-product-shell">
                             <img
                                 src="{{ $productPreloadImage }}"
-                                alt=""
+                        alt=""
                                 width="800"
                                 height="800"
-                                fetchpriority="high"
-                                decoding="async"
-                            >
+                        fetchpriority="high"
+                        decoding="async"
+                    >
                         </div>
                         <div class="boot-lcp-product-copy" aria-hidden="true"></div>
-                    </div>
                 </div>
+            </div>
             @endif
         @endif
     </div>

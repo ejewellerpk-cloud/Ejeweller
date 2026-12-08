@@ -605,6 +605,10 @@ export default {
                     phone: ship.phone || undefined,
                     first_name: parts[0] || undefined,
                     last_name: parts.slice(1).join(' ') || undefined,
+                    city: ship.city || undefined,
+                    state: ship.state || undefined,
+                    zip: ship.zip_code || ship.zip || undefined,
+                    country: ship.country_code || ship.country || 'pk',
                 });
             }
 

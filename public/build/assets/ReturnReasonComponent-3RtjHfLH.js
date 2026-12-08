@@ -1,1 +1,0 @@
-import{_ as e}from"./globalState-BBZlF8TH.js";import{C as t,k as n,q as r}from"./vendor-i18n-DmJF8REU.js";import"./vendor-axios-BuNY4Ty6.js";import"./vendor-head-0qN0jnH0.js";const s={name:"ReturnReasonComponent"};function p(a,c,m,_,i,u){const o=t("router-view");return n(),r(o)}const R=e(s,[["render",p]]);export{R as default};
