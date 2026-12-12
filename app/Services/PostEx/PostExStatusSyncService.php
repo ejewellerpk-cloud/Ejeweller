@@ -112,6 +112,7 @@ class PostExStatusSyncService
                         if ($result['shop_changed']) {
                             $stats['updated_shop']++;
                             $stats['delivered']++;
+                            $this->tryMarkPaidFromPostEx($order->fresh() ?? $order, $stats);
                         }
                     } catch (Exception $exception) {
                         $stats['errors']++;
@@ -179,6 +180,7 @@ class PostExStatusSyncService
                             $mapped = $this->mapper->mapToShopStatus($payload['status'], $payload['status_id']);
                             if ($mapped === OrderStatus::DELIVERED) {
                                 $stats['delivered']++;
+                                $this->tryMarkPaidFromPostEx($order->fresh() ?? $order, $stats);
                             }
                         }
                     } catch (Exception $exception) {
@@ -205,22 +207,49 @@ class PostExStatusSyncService
             ->orderBy('id')
             ->chunkById($chunkSize, function ($orders) use (&$stats) {
                 foreach ($orders as $order) {
-                    $stats['payment_checked']++;
-                    $tracking = (string) $order->postex_tracking_number;
-                    try {
-                        $raw = $this->apiClient->paymentStatus($tracking);
-                        if (!$this->isPaymentSettled($raw)) {
-                            continue;
-                        }
-                        $this->orderService->applyExternalPaid($order);
-                        $stats['paid']++;
-                        Log::info('PostEx auto-paid order ' . $order->id . ' (' . $tracking . ')');
-                    } catch (Exception $exception) {
-                        $stats['errors']++;
-                        Log::info('PostEx payment-status failed for order ' . $order->id . ': ' . $exception->getMessage());
+                    if ($this->tryMarkPaidFromPostEx($order, $stats)) {
+                        // counted inside helper
                     }
                 }
             });
+    }
+
+    /**
+     * @param  array{checked?: int, updated_postex?: int, updated_shop?: int, delivered?: int, paid: int, payment_checked: int, errors: int}  $stats
+     */
+    protected function tryMarkPaidFromPostEx(Order $order, array &$stats): bool
+    {
+        $order = $order->fresh() ?? $order;
+        if ((int) $order->payment_status === PaymentStatus::PAID) {
+            return false;
+        }
+        if ((int) $order->status !== OrderStatus::DELIVERED) {
+            return false;
+        }
+
+        $tracking = trim((string) $order->postex_tracking_number);
+        if ($tracking === '') {
+            return false;
+        }
+
+        $stats['payment_checked'] = (int) ($stats['payment_checked'] ?? 0) + 1;
+
+        try {
+            $raw = $this->apiClient->paymentStatus($tracking);
+            if (!$this->isPaymentSettled($raw)) {
+                return false;
+            }
+            $this->orderService->applyExternalPaid($order);
+            $stats['paid'] = (int) ($stats['paid'] ?? 0) + 1;
+            Log::info('PostEx auto-paid order ' . $order->id . ' (' . $tracking . ')');
+
+            return true;
+        } catch (Exception $exception) {
+            $stats['errors'] = (int) ($stats['errors'] ?? 0) + 1;
+            Log::info('PostEx payment-status failed for order ' . $order->id . ': ' . $exception->getMessage());
+
+            return false;
+        }
     }
 
     /**
@@ -236,7 +265,7 @@ class PostExStatusSyncService
             return false;
         }
 
-        foreach (['settled', 'isSettled', 'paymentSettled', 'is_settled', 'Settled'] as $key) {
+        foreach (['settled', 'isSettled', 'paymentSettled', 'is_settled', 'Settled', 'isPaymentSettled'] as $key) {
             if (!array_key_exists($key, $dist)) {
                 continue;
             }
@@ -246,8 +275,11 @@ class PostExStatusSyncService
             }
             if (is_string($value)) {
                 $normalized = strtolower(trim($value));
-                if (in_array($normalized, ['true', 'yes', 'settled', 'paid'], true)) {
+                if (in_array($normalized, ['true', 'yes', 'settled', 'paid', 'payment settled'], true)) {
                     return true;
+                }
+                if ($normalized === 'false' || $normalized === 'no' || $normalized === 'unsettled' || $normalized === 'pending') {
+                    return false;
                 }
             }
             if ($value === false || $value === 0 || $value === '0') {
@@ -255,26 +287,37 @@ class PostExStatusSyncService
             }
         }
 
-        $status = strtolower(trim((string) (
-            $dist['paymentStatus']
-            ?? $dist['settlementStatus']
-            ?? $dist['transactionStatus']
-            ?? $dist['status']
-            ?? ''
-        )));
-        if ($status !== '' && (
-            str_contains($status, 'settled')
-            || $status === 'paid'
-            || str_contains($status, 'payment completed')
-        )) {
-            return true;
+        // Prefer explicit settlement/payment fields — do NOT use parcel transactionStatus (Delivered ≠ Paid).
+        foreach (['settlementStatus', 'SettlementStatus', 'paymentStatus', 'PaymentStatus', 'payment_status'] as $key) {
+            if (!array_key_exists($key, $dist)) {
+                continue;
+            }
+            $status = strtolower(trim((string) $dist[$key]));
+            if ($status === '') {
+                continue;
+            }
+            if (
+                str_contains($status, 'settled')
+                || $status === 'paid'
+                || str_contains($status, 'payment completed')
+                || str_contains($status, 'payment received')
+            ) {
+                return true;
+            }
+            if (
+                str_contains($status, 'unsettled')
+                || str_contains($status, 'pending')
+                || str_contains($status, 'not settled')
+            ) {
+                return false;
+            }
         }
 
         $cpr = $dist['cprNumber']
             ?? $dist['CPRNumber']
             ?? $dist['cpr']
-            ?? $dist['upfrontPaymentCpr']
             ?? $dist['reservePaymentCpr']
+            ?? $dist['upfrontPaymentCpr']
             ?? null;
         $paymentDate = $dist['paymentDate']
             ?? $dist['PaymentDate']
@@ -282,6 +325,7 @@ class PostExStatusSyncService
             ?? $dist['upfrontPaymentDate']
             ?? null;
 
+        // CPR + payment date is PostEx's practical "money transferred" signal.
         return $cpr !== null && $cpr !== '' && $paymentDate !== null && $paymentDate !== '';
     }
 

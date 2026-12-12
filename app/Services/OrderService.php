@@ -804,7 +804,7 @@ class OrderService
 
     protected function dispatchPaidPurchaseEvent(int $orderId): void
     {
-        dispatch(function () use ($orderId) {
+        $send = function () use ($orderId) {
             try {
                 $paidOrder = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
                 if ($paidOrder) {
@@ -816,7 +816,14 @@ class OrderService
             } catch (\Exception $e) {
                 Log::error('FB CAPI external-paid Purchase Error: ' . $e->getMessage());
             }
-        })->afterResponse();
+        };
+
+        // Shared hosting often skips afterResponse; sync queue → run inline.
+        if (config('queue.default') === 'sync') {
+            $send();
+        } else {
+            dispatch($send);
+        }
     }
 
     /**
