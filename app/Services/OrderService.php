@@ -712,11 +712,20 @@ class OrderService
                 }
             }
 
-            SendOrderMail::dispatch(['order_id' => $order->id, 'status' => $status]);
-            SendOrderSms::dispatch(['order_id' => $order->id, 'status' => $status]);
-            SendOrderPush::dispatch(['order_id' => $order->id, 'status' => $status]);
+            // Persist status first — notifications must never block courier sync.
             $order->status = $status;
             $order->save();
+
+            try {
+                SendOrderMail::dispatch(['order_id' => $order->id, 'status' => $status]);
+                SendOrderSms::dispatch(['order_id' => $order->id, 'status' => $status]);
+                SendOrderPush::dispatch(['order_id' => $order->id, 'status' => $status]);
+            } catch (Exception $notifyException) {
+                Log::warning('Order status notify failed after external status apply: ' . $notifyException->getMessage(), [
+                    'order_id' => $order->id,
+                    'status'   => $status,
+                ]);
+            }
 
             return $order->fresh();
         } catch (Exception $exception) {

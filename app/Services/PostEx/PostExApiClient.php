@@ -95,16 +95,23 @@ class PostExApiClient
 
     public function trackBulkOrders(array $trackingNumbers): array
     {
-        $numbers = array_values($trackingNumbers);
+        $numbers = array_values(array_filter(array_map(
+            static fn ($n) => trim((string) $n),
+            $trackingNumbers
+        )));
 
+        if ($numbers === []) {
+            return ['statusCode' => '200', 'statusMessage' => 'SUCCESSFULLY OPERATED', 'dist' => []];
+        }
+
+        // Live API expects TrackingNumbers as a query param (guide JSON body often returns empty/wrong).
         try {
-            return $this->decode($this->post('/order/v1/track-bulk-order', [
-                'trackingNumber' => $numbers,
-            ]));
-        } catch (PostExApiException) {
-            // Live API often expects TrackingNumbers as a query param (guide vs reality).
             return $this->decode($this->get('/order/v1/track-bulk-order', [
                 'TrackingNumbers' => implode(',', $numbers),
+            ]));
+        } catch (PostExApiException) {
+            return $this->decode($this->post('/order/v1/track-bulk-order', [
+                'trackingNumber' => $numbers,
             ]));
         }
     }

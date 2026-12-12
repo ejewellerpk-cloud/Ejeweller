@@ -98,15 +98,9 @@ class PostExStatusSyncService
                 continue;
             }
 
-            if ($trackingNumbers !== []) {
-                $orders = Order::query()
-                    ->whereIn('postex_tracking_number', $trackingNumbers)
-                    ->whereNotIn('status', [
-                        OrderStatus::DELIVERED,
-                        OrderStatus::CANCELED,
-                        OrderStatus::REJECTED,
-                    ])
-                    ->get();
+            $deliveredRows = $this->extractDeliveredRows($response);
+            if ($deliveredRows !== []) {
+                $orders = $this->findOpenOrdersForDeliveredRows($deliveredRows);
 
                 foreach ($orders as $order) {
                     $stats['checked']++;
@@ -123,6 +117,15 @@ class PostExStatusSyncService
                         $stats['errors']++;
                         Log::warning('PostEx delivered apply failed for order ' . $order->id . ': ' . $exception->getMessage());
                     }
+                }
+
+                if ($orders->isEmpty()) {
+                    Log::info('PostEx delivered list had rows but no open shop orders matched', [
+                        'from'      => $from->toDateString(),
+                        'to'        => $to->toDateString(),
+                        'trackings' => array_slice($trackingNumbers, 0, 20),
+                        'refs'      => array_slice(array_column($deliveredRows, 'order_ref'), 0, 20),
+                    ]);
                 }
             }
 
@@ -391,7 +394,7 @@ class PostExStatusSyncService
             if (!is_array($row)) {
                 continue;
             }
-            $tracking = (string) ($row['trackingNumber'] ?? $row['TrackingNumber'] ?? '');
+            $tracking = trim((string) ($row['trackingNumber'] ?? $row['TrackingNumber'] ?? ''));
             $status = (string) (
                 $row['transactionStatus']
                 ?? $row['orderStatus']
@@ -406,7 +409,7 @@ class PostExStatusSyncService
             if ($tracking !== '' && ($status !== '' || $statusId !== null)) {
                 $out[$tracking] = [
                     'status'    => $status !== '' ? $status : (string) $statusId,
-                    'status_id' => $statusId !== null && $statusId !== '' ? (int) $statusId : null,
+                    'status_id' => is_numeric($statusId) ? (int) $statusId : null,
                 ];
             }
         }
@@ -430,11 +433,35 @@ class PostExStatusSyncService
         $status = $dist['transactionStatus']
             ?? $dist['orderStatus']
             ?? $dist['shipmentStatus']
+            ?? $dist['status']
             ?? null;
         $statusId = $dist['transactionStatusId']
             ?? $dist['orderStatusId']
             ?? $dist['statusId']
             ?? null;
+
+        // Some track payloads only expose the latest step in history.
+        if (($status === null || $status === '') && $statusId === null) {
+            $history = $dist['transactionStatusHistory']
+                ?? $dist['trackingHistory']
+                ?? $dist['history']
+                ?? [];
+            if (is_array($history) && $history !== []) {
+                $last = end($history);
+                if (is_array($last)) {
+                    $status = $last['transactionStatus']
+                        ?? $last['transactionStatusMessage']
+                        ?? $last['statusMessage']
+                        ?? $last['status']
+                        ?? null;
+                    $statusId = $last['transactionStatusId']
+                        ?? $last['orderStatusId']
+                        ?? $last['statusId']
+                        ?? $last['transactionStatusMessageCode']
+                        ?? null;
+                }
+            }
+        }
 
         if (($status === null || $status === '') && $statusId === null) {
             return null;
@@ -442,7 +469,7 @@ class PostExStatusSyncService
 
         return [
             'status'    => $status !== null && $status !== '' ? (string) $status : (string) $statusId,
-            'status_id' => $statusId !== null && $statusId !== '' ? (int) $statusId : null,
+            'status_id' => is_numeric($statusId) ? (int) $statusId : null,
         ];
     }
 
@@ -451,11 +478,22 @@ class PostExStatusSyncService
      */
     protected function extractTrackingNumbers(array $response): array
     {
+        return array_values(array_unique(array_filter(array_map(
+            static fn (array $row) => $row['tracking'],
+            $this->extractDeliveredRows($response)
+        ))));
+    }
+
+    /**
+     * @return list<array{tracking: string, order_ref: string}>
+     */
+    protected function extractDeliveredRows(array $response): array
+    {
         $rows = $response['dist'] ?? $response;
         if (!is_array($rows)) {
             return [];
         }
-        if (isset($rows['trackingNumber']) || isset($rows['TrackingNumber'])) {
+        if (isset($rows['trackingNumber']) || isset($rows['TrackingNumber']) || isset($rows['orderRefNumber'])) {
             $rows = [$rows];
         }
 
@@ -465,11 +503,57 @@ class PostExStatusSyncService
                 continue;
             }
             $tn = trim((string) ($row['trackingNumber'] ?? $row['TrackingNumber'] ?? ''));
-            if ($tn !== '') {
-                $out[] = $tn;
+            $ref = trim((string) (
+                $row['orderRefNumber']
+                ?? $row['OrderRefNumber']
+                ?? $row['merchantOrderId']
+                ?? $row['orderRef']
+                ?? ''
+            ));
+            if ($tn === '' && $ref === '') {
+                continue;
             }
+            $out[] = [
+                'tracking'  => $tn,
+                'order_ref' => $ref,
+            ];
         }
 
-        return array_values(array_unique($out));
+        return $out;
+    }
+
+    /**
+     * Match PostEx delivered rows by tracking number and/or merchant orderRefNumber.
+     *
+     * @param  list<array{tracking: string, order_ref: string}>  $rows
+     * @return \Illuminate\Support\Collection<int, Order>
+     */
+    protected function findOpenOrdersForDeliveredRows(array $rows)
+    {
+        $terminal = [OrderStatus::DELIVERED, OrderStatus::CANCELED, OrderStatus::REJECTED];
+        $trackings = array_values(array_unique(array_filter(array_map(
+            static fn (array $r) => $r['tracking'],
+            $rows
+        ))));
+        $refs = array_values(array_unique(array_filter(array_map(
+            static fn (array $r) => $r['order_ref'],
+            $rows
+        ))));
+
+        if ($trackings === [] && $refs === []) {
+            return collect();
+        }
+
+        return Order::query()
+            ->whereNotIn('status', $terminal)
+            ->where(function ($q) use ($trackings, $refs) {
+                if ($trackings !== []) {
+                    $q->orWhereIn('postex_tracking_number', $trackings);
+                }
+                if ($refs !== []) {
+                    $q->orWhereIn('order_serial_no', $refs);
+                }
+            })
+            ->get();
     }
 }

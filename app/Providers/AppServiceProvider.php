@@ -6,7 +6,6 @@ use App\Models\PersonalAccessToken;
 use App\Models\Product;
 use App\MediaLibrary\SafeFileManipulator;
 use App\Observers\ProductMetaCatalogObserver;
-use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
@@ -42,26 +41,6 @@ class AppServiceProvider extends ServiceProvider
             @symlink($storageTarget, $storageLink);
         }
 
-        $this->app->booted(function () {
-            if (!$this->app->runningInConsole()) {
-                return;
-            }
-
-            /** @var Schedule $schedule */
-            $schedule = $this->app->make(Schedule::class);
-            // Auto-mark shop orders Delivered/On the way when PostEx updates (needs cron: schedule:run).
-            $schedule->command('postex:sync-statuses')
-                ->everyFiveMinutes()
-                ->withoutOverlapping(8)
-                ->appendOutputTo(storage_path('logs/postex-sync.log'));
-
-            $schedule->command('campaigns:process-recovery --enqueue')
-                ->everyThirtyMinutes()
-                ->withoutOverlapping(15);
-
-            $schedule->command('meta-catalog:sync-stale')
-                ->everyFifteenMinutes()
-                ->withoutOverlapping(10);
-        });
+        // Schedules live in bootstrap/app.php ->withSchedule() (Laravel 11).
     }
 }

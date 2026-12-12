@@ -5,6 +5,7 @@ use Illuminate\Http\JsonResponse;
 use App\Http\Middleware\Installed;
 use App\Http\Middleware\localization;
 use Illuminate\Foundation\Application;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\QueryException;
 use App\Http\Middleware\ApiKeyMiddleware;
 use Illuminate\Auth\Middleware\Authorize;
@@ -146,4 +147,20 @@ return Application::configure(basePath: dirname(__DIR__))
                 }
             }
         );
-    })->create();
+    })
+    ->withSchedule(function (Schedule $schedule): void {
+        // cPanel: * * * * * php /home/.../public_html/artisan schedule:run
+        $schedule->command('postex:sync-statuses')
+            ->everyMinute()
+            ->withoutOverlapping(12)
+            ->appendOutputTo(storage_path('logs/postex-sync.log'));
+
+        $schedule->command('campaigns:process-recovery --enqueue')
+            ->everyThirtyMinutes()
+            ->withoutOverlapping(15);
+
+        $schedule->command('meta-catalog:sync-stale')
+            ->everyFifteenMinutes()
+            ->withoutOverlapping(10);
+    })
+    ->create();
