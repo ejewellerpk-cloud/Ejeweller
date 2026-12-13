@@ -13,150 +13,147 @@
     </div>
 
     <div id="receipt" class="modal">
-        <div class="invoice-sheet" id="print">
-            <div class="inv-goldbar"></div>
-            <table class="inv-head">
-                <tbody>
-                    <tr>
-                        <td class="inv-head-left">
-                            <div class="inv-head-pad">
-                                <img
-                                    v-if="themeLogo"
-                                    class="inv-logo"
-                                    :src="themeLogo"
-                                    alt=""
-                                    @error="themeLogo = ''"
-                                />
-                                <p class="inv-name">{{ company.company_name }}</p>
-                                <p class="inv-meta-line">{{ company.company_address }}</p>
-                                <p class="inv-meta-line">
-                                    Tel: {{ company.company_calling_code }} {{ company.company_phone }}
-                                </p>
-                            </div>
-                        </td>
-                        <td class="inv-head-right">
-                            <div class="inv-head-pad inv-head-pad-right">
-                                <div class="inv-badge">INVOICE</div>
-                            </div>
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+        <div class="invoice-sheet rounded-none bg-white" id="print">
+            <div class="invoice-sheet__body">
+                <div class="text-center pb-3">
+                    <h3 class="font-bold mb-1 text-base text-heading">{{ company.company_name }}</h3>
+                    <h4 class="text-sm font-normal text-heading">{{ company.company_address }}</h4>
+                    <h5 class="text-sm font-normal text-heading">{{ $t('label.tel') }}: {{ company.company_calling_code }} {{
+                        company.company_phone
+                    }}</h5>
+                </div>
 
-            <div class="inv-body">
-                <table class="inv-meta">
-                    <tbody>
-                        <tr>
-                            <td>
-                                <p class="inv-kicker">ORDER ID</p>
-                                <p class="inv-strong">#{{ order.order_serial_no }}</p>
-                            </td>
-                            <td class="inv-right">
-                                <p class="inv-kicker">DATE / TIME</p>
-                                <p class="inv-strong">{{ order.order_date }} · {{ order.order_time }}</p>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
 
-                <table class="inv-chips">
-                    <tbody>
-                        <tr>
-                            <td>
-                                <div class="inv-tag inv-tag-navy">{{ enums.orderTypeEnumArray[order.order_type] }}</div>
-                            </td>
-                            <td>
-                                <div class="inv-tag inv-tag-gold">{{ paymentTypeLabel }}</div>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="py-2">
+                    <p class="text-xs text-heading">{{ $t('label.order_id') }} #{{ order.order_serial_no }}</p>
+                    <table class="w-full border-collapse">
+                        <tbody>
+                            <tr>
+                                <td class="text-xs text-heading">{{ order.order_date }}</td>
+                                <td class="text-xs text-heading text-right">{{ order.order_time }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
 
-                <table class="inv-items">
-                    <tbody>
+                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+
+                <table class="w-full border-collapse">
+                    <thead>
                         <tr>
-                            <td class="inv-qty">
-                                <div class="inv-th">Qty</div>
-                            </td>
-                            <td>
-                                <div class="inv-th">Item</div>
-                            </td>
-                            <td class="inv-amt">
-                                <div class="inv-th inv-th-right">Price</div>
-                            </td>
+                            <th class="py-1.5 pr-2 font-normal text-xs capitalize text-left text-heading w-8">
+                                {{ $t('label.qty') }}
+                            </th>
+                            <th class="py-1.5 font-normal text-xs capitalize text-left text-heading">
+                                {{ $t('label.product_description') }}
+                            </th>
+                            <th class="py-1.5 pl-2 font-normal text-xs capitalize text-right text-heading whitespace-nowrap">
+                                {{ $t('label.price') }}
+                            </th>
                         </tr>
+                    </thead>
+                    <tbody>
                         <tr v-if="orderProducts.length > 0" v-for="product in orderProducts" :key="product.id || product.product_name">
-                            <td class="inv-qty">
-                                <div class="inv-td">{{ product.quantity }}</div>
+                            <td class="align-top py-1 pr-2 text-xs leading-5 text-heading">{{ product.quantity }}</td>
+                            <td class="align-top py-1 text-xs leading-5 text-heading">
+                                <p>{{ product.product_name }}</p>
+                                <p v-if="product.variation_names">{{ product.variation_names }}</p>
+                                <p v-if="Number(product.discount) > 0">
+                                    {{ $t('label.discount') }}: {{ product.discount_label || product.discount_currency_price }}
+                                </p>
+                                <p v-if="product.product_tax && product.product_tax.length > 0"
+                                    v-for="tax in product.product_tax" :key="tax.tax_name">
+                                    {{ tax.tax_name }} ({{ tax.tax_rate }}%)
+                                </p>
                             </td>
-                            <td>
-                                <div class="inv-td">
-                                    <p class="item-name">{{ product.product_name }}</p>
-                                    <p v-if="product.variation_names" class="item-var">{{ product.variation_names }}</p>
-                                    <p v-if="Number(product.discount) > 0" class="item-disc">
-                                        Discount: {{ product.discount_label || product.discount_currency_price }}
-                                    </p>
-                                </div>
-                            </td>
-                            <td class="inv-amt">
-                                <div class="inv-td inv-td-right">{{ product.subtotal_currency_price }}</div>
+                            <td class="align-top py-1 pl-2 text-xs leading-5 text-heading text-right whitespace-nowrap">
+                                {{ product.subtotal_currency_price }}
                             </td>
                         </tr>
                     </tbody>
                 </table>
 
-                <table class="inv-sums">
+                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+
+                <table class="w-full border-collapse my-2">
                     <tbody>
                         <tr>
-                            <td>Subtotal</td>
-                            <td class="inv-right">{{ order.subtotal_currency_price }}</td>
+                            <td class="text-xs py-0.5 uppercase text-heading">{{ $t('label.subtotal') }}:</td>
+                            <td class="text-xs py-0.5 text-right text-heading">{{ order.subtotal_currency_price }}</td>
                         </tr>
                         <tr>
-                            <td>Tax Fee</td>
-                            <td class="inv-right">{{ order.tax_currency_price }}</td>
+                            <td class="text-xs py-0.5 uppercase text-heading">{{ $t('label.tax_fee') }}:</td>
+                            <td class="text-xs py-0.5 text-right text-heading">{{ order.tax_currency_price }}</td>
                         </tr>
                         <tr v-if="Number(order.discount) > 0 || hasLineDiscount">
-                            <td>Discount</td>
-                            <td class="inv-right">{{ order.discount_currency_price }}</td>
+                            <td class="text-xs py-0.5 uppercase text-heading">{{ $t('label.discount') }}:</td>
+                            <td class="text-xs py-0.5 text-right text-heading">{{ order.discount_currency_price }}</td>
                         </tr>
                         <tr v-if="order.order_type === enums.orderTypeEnum.DELIVERY">
-                            <td>Shipping Charge</td>
-                            <td class="inv-right">{{ order.shipping_charge_currency_price }}</td>
+                            <td class="text-xs py-0.5 uppercase text-heading">{{ $t('label.shipping_charge') }}:</td>
+                            <td class="text-xs py-0.5 text-right text-heading">{{ order.shipping_charge_currency_price }}</td>
+                        </tr>
+                        <tr>
+                            <td class="text-xs py-1 font-bold uppercase text-heading">{{ $t('label.total') }}:</td>
+                            <td class="text-xs py-1 font-bold text-right text-heading">{{ order.total_currency_price }}</td>
                         </tr>
                     </tbody>
                 </table>
 
-                <table class="inv-total">
+                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+
+                <table class="w-full border-collapse text-xs text-heading my-2">
                     <tbody>
                         <tr>
-                            <td><div class="inv-total-pad">TOTAL</div></td>
-                            <td><div class="inv-total-pad inv-right">{{ order.total_currency_price }}</div></td>
+                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.order_type') }}:</td>
+                            <td class="py-1">{{ enums.orderTypeEnumArray[order.order_type] }}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.payment_type') }}:</td>
+                            <td class="py-1">{{ paymentTypeLabel }}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.order_date_time') }}:</td>
+                            <td class="py-1">{{ order.order_datetime }}</td>
                         </tr>
                     </tbody>
                 </table>
 
-                <div class="inv-customer">
-                    <p class="inv-kicker">CUSTOMER</p>
-                    <p class="inv-customer-name">{{ invoiceCustomerName }}</p>
-                    <p v-if="invoiceCustomerPhone">{{ invoiceCustomerPhone }}</p>
-                    <p v-if="invoiceAddressLine">{{ invoiceAddressLine }}</p>
-                    <p v-else-if="order.order_type === enums.orderTypeEnum.PICK_UP">{{ invoiceOutletLine }}</p>
-                </div>
+                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
 
-                <div class="inv-thanks">
-                    <p>Thank You</p>
-                    <p>Please Come Again</p>
-                </div>
+                <table class="w-full border-collapse text-xs text-heading my-2">
+                    <tbody>
+                        <tr>
+                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.customer') }}:</td>
+                            <td class="py-1">{{ invoiceCustomerName }}</td>
+                        </tr>
+                        <tr v-if="invoiceCustomerPhone">
+                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.phone') }}:</td>
+                            <td class="py-1">{{ invoiceCustomerPhone }}</td>
+                        </tr>
+                        <tr v-if="invoiceAddressLine">
+                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.address') }}:</td>
+                            <td class="py-1">{{ invoiceAddressLine }}</td>
+                        </tr>
+                        <tr v-else-if="order.order_type === enums.orderTypeEnum.PICK_UP">
+                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.outlet') }}:</td>
+                            <td class="py-1">{{ invoiceOutletLine }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
             </div>
 
-            <table class="inv-foot">
-                <tbody>
-                    <tr>
-                        <td><div class="inv-foot-pad">Powered by</div></td>
-                        <td><div class="inv-foot-pad inv-right inv-foot-brand">{{ company.company_name }}</div></td>
-                    </tr>
-                </tbody>
-            </table>
+            <div class="text-center pt-3 pb-3">
+                <p class="text-xs leading-4 text-heading">{{ $t('message.thank_you') }}</p>
+                <p class="text-xs leading-4 text-heading">{{ $t('message.please_come_again') }}</p>
+            </div>
+            <div class="invoice-powered">
+                <p>{{ $t('label.powered_by') }}</p>
+                <p>{{ company.company_name }}</p>
+            </div>
         </div>
     </div>
 </template>
@@ -182,7 +179,6 @@ export default {
     data() {
         return {
             jpegDownloading: false,
-            themeLogo: '',
             loading: {
                 isActive: false
             },
@@ -202,11 +198,6 @@ export default {
     },
     mounted() {
         this.$store.dispatch("company/lists").then().catch();
-        this.$store.dispatch("frontendSetting/lists").then((res) => {
-            this.themeLogo = res?.data?.data?.theme_logo || this.$store.getters['frontendSetting/lists']?.theme_logo || '';
-        }).catch(() => {
-            this.themeLogo = this.$store.getters['frontendSetting/lists']?.theme_logo || '';
-        });
     },
     computed: {
         company: function () {
@@ -279,7 +270,7 @@ export default {
             }
             this.jpegDownloading = true;
             const host = document.createElement('div');
-            host.style.cssText = 'position:fixed;top:0;left:0;width:420px;z-index:2147483646;background:#F7F3EA;';
+            host.style.cssText = 'position:fixed;top:0;left:0;width:320px;z-index:2147483646;background:#ffffff;';
             const clone = source.cloneNode(true);
             clone.id = 'print-jpeg-clone';
             host.appendChild(clone);
@@ -288,13 +279,13 @@ export default {
                 await new Promise((r) => setTimeout(r, 80));
                 const html2canvas = (await import('html2canvas')).default;
                 const canvas = await html2canvas(clone, {
-                    backgroundColor: '#F7F3EA',
+                    backgroundColor: '#ffffff',
                     scale: 2,
                     useCORS: true,
                     logging: false,
                     scrollX: 0,
                     scrollY: 0,
-                    windowWidth: 420,
+                    windowWidth: 320,
                     windowHeight: Math.max(clone.scrollHeight, 800),
                 });
                 const link = document.createElement('a');
@@ -315,11 +306,13 @@ export default {
 
 <style>
 .invoice-sheet {
-    width: 420px;
-    max-width: 420px;
+    width: 320px;
+    max-width: 320px;
+    padding: 16px 16px 20px;
     box-sizing: border-box;
-    background: #F7F3EA;
-    color: #1F2937;
+    overflow: visible;
+    color: #111827;
+    background: #ffffff;
     font-family: Arial, Helvetica, sans-serif;
 }
 .invoice-sheet table {
@@ -327,240 +320,38 @@ export default {
     border-collapse: collapse;
     border-spacing: 0;
 }
-.invoice-sheet td {
-    padding: 0;
-    vertical-align: top;
+.invoice-rule {
+    overflow: hidden;
+    white-space: nowrap;
+    margin: 4px 0;
+    font-size: 10px;
+    line-height: 12px;
+    color: #9ca3af;
+    height: 12px;
     border: 0;
 }
-.inv-goldbar {
-    height: 6px;
-    background: #C4A35A;
-}
-.inv-head {
-    background: #1A2744;
-    width: 100%;
-}
-.inv-head-left {
-    width: 70%;
-}
-.inv-head-right {
-    width: 30%;
+.invoice-powered {
     text-align: right;
+    padding: 4px 0 8px;
 }
-.inv-head-pad {
-    padding: 16px;
-}
-.inv-head-pad-right {
-    padding-left: 0;
-}
-.inv-logo {
-    display: block;
-    max-height: 36px;
-    max-width: 140px;
-    margin-bottom: 10px;
-    background: #ffffff;
-    padding: 4px 6px;
-}
-.inv-name {
-    margin: 0 0 6px;
-    font-size: 18px;
-    line-height: 24px;
-    font-weight: 700;
-    color: #F7F3EA;
-}
-.inv-meta-line {
+.invoice-powered p:first-child {
     margin: 0;
-    font-size: 12px;
-    line-height: 18px;
-    color: #D6CBB2;
-}
-.inv-badge {
-    display: inline-block;
-    background: #C4A35A;
-    color: #1A2744;
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 20px;
-    padding: 8px 14px;
-}
-.inv-body {
-    padding: 16px;
-}
-.inv-kicker {
-    margin: 0 0 4px;
     font-size: 11px;
+    line-height: 14px;
+    color: #6b7280;
+}
+.invoice-powered p:last-child {
+    margin: 2px 0 0;
+    font-size: 13px;
     line-height: 16px;
-    font-weight: 700;
-    color: #C4A35A;
-}
-.inv-strong {
-    margin: 0;
-    font-size: 13px;
-    line-height: 20px;
-    font-weight: 700;
-    color: #1A2744;
-}
-.inv-meta {
-    margin-bottom: 12px;
-}
-.inv-right {
-    text-align: right;
-}
-.inv-chips {
-    margin-bottom: 12px;
-}
-.inv-chips td {
-    width: 50%;
-    padding-right: 8px;
-}
-.inv-chips td:last-child {
-    padding-right: 0;
-    padding-left: 8px;
-}
-.inv-tag {
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 20px;
-    padding: 10px 14px;
-}
-.inv-tag-navy {
-    background: #1A2744;
-    color: #F7F3EA;
-}
-.inv-tag-gold {
-    background: #C4A35A;
-    color: #1A2744;
-}
-.inv-items {
-    margin-bottom: 8px;
-}
-.inv-qty {
-    width: 48px;
-}
-.inv-amt {
-    width: 90px;
-}
-.inv-th {
-    background: #1A2744;
-    color: #F7F3EA;
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 20px;
-    padding: 10px 12px;
-}
-.inv-th-right {
-    text-align: right;
-}
-.inv-td {
-    background: #FFFdf8;
-    font-size: 13px;
-    line-height: 20px;
-    padding: 10px 12px;
-    color: #1F2937;
-    border-bottom: 1px solid #E6DCC8;
-}
-.inv-td-right {
-    text-align: right;
-    white-space: nowrap;
-}
-.item-name {
-    margin: 0;
-    font-weight: 700;
-    line-height: 20px;
-}
-.item-var {
-    margin: 4px 0 0;
-    font-size: 12px;
-    line-height: 18px;
-    color: #6B7280;
-}
-.item-disc {
-    margin: 4px 0 0;
-    font-size: 12px;
-    line-height: 18px;
-    font-weight: 700;
-    color: #1A2744;
-}
-.inv-sums {
-    margin: 8px 0;
-}
-.inv-sums td {
-    font-size: 13px;
-    line-height: 20px;
-    padding: 4px 2px;
-    color: #4B5563;
-}
-.inv-sums td.inv-right {
-    color: #1A2744;
-}
-.inv-total {
-    margin-bottom: 12px;
-}
-.inv-total td {
-    width: 50%;
-    background: #C4A35A;
-}
-.inv-total-pad {
-    background: #C4A35A;
-    color: #1A2744;
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 22px;
-    padding: 12px 14px;
-}
-.inv-customer {
-    background: #ffffff;
-    border-left: 4px solid #C4A35A;
-    padding: 12px 14px;
-    margin-bottom: 12px;
-}
-.inv-customer-name {
-    margin: 0 0 4px;
-    font-size: 14px;
-    line-height: 20px;
-    font-weight: 700;
-    color: #1A2744;
-}
-.inv-customer p {
-    margin: 0;
-    font-size: 13px;
-    line-height: 20px;
-    color: #374151;
-}
-.inv-thanks {
-    text-align: center;
-    padding: 6px 0 10px;
-    color: #1A2744;
-}
-.inv-thanks p {
-    margin: 0;
-    font-size: 13px;
-    line-height: 20px;
-    font-style: italic;
-}
-.inv-foot {
-    background: #1A2744;
-    width: 100%;
-}
-.inv-foot td {
-    width: 50%;
-    background: #1A2744;
-}
-.inv-foot-pad {
-    background: #1A2744;
-    color: #D6CBB2;
-    font-size: 13px;
-    line-height: 20px;
-    padding: 12px 16px;
-}
-.inv-foot-brand {
-    color: #C4A35A;
-    font-weight: 700;
+    color: #111827;
 }
 @media print {
     .invoice-sheet {
-        width: 420px;
-        max-width: 420px;
+        width: 302px;
+        max-width: 302px;
+        padding: 8px;
+        background: #ffffff;
     }
 }
 </style>
