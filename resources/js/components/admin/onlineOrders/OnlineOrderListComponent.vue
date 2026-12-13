@@ -262,8 +262,16 @@
                         <div class="min-w-0 flex-1">
                             <div class="flex items-start justify-between gap-2">
                                 <div class="min-w-0">
-                                    <div class="flex items-center gap-1.5 min-w-0">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                                         <p class="font-bold text-heading text-sm truncate">{{ order.order_serial_no }}</p>
+                                        <span
+                                            v-if="isWhatsappOrder(order)"
+                                            class="shrink-0 inline-flex items-center gap-1 rounded-md bg-[#25D366] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+                                            :title="$t('label.whatsapp_manual_hint') || 'This order was created manually from WhatsApp'"
+                                        >
+                                            <i class="fa-brands fa-whatsapp"></i>
+                                            {{ $t('label.whatsapp_manual') || 'WhatsApp manual' }}
+                                        </span>
                                         <span
                                             v-if="hasCustomerNote(order)"
                                             class="shrink-0 inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
@@ -394,6 +402,14 @@
                             <td class="db-table-body-td">
                                 <div class="flex items-center gap-1.5 flex-wrap">
                                     <div class="font-semibold">{{ order.order_serial_no }}</div>
+                                    <span
+                                        v-if="isWhatsappOrder(order)"
+                                        class="inline-flex items-center gap-1 rounded-md bg-[#25D366] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+                                        :title="$t('label.whatsapp_manual_hint') || 'This order was created manually from WhatsApp'"
+                                    >
+                                        <i class="fa-brands fa-whatsapp"></i>
+                                        {{ $t('label.whatsapp_manual') || 'WhatsApp manual' }}
+                                    </span>
                                     <span
                                         v-if="hasCustomerNote(order)"
                                         class="inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
@@ -596,6 +612,7 @@ import appService from "../../../services/appService";
 import orderStatusEnum from "../../../enums/modules/orderStatusEnum";
 import orderTypeEnum from "../../../enums/modules/orderTypeEnum";
 import paymentStatusEnum from "../../../enums/modules/paymentStatusEnum";
+import sourceEnum from "../../../enums/modules/sourceEnum";
 import TableLimitComponent from "../components/TableLimitComponent";
 import ListFilterPanel from "../components/ListFilterPanel";
 import ExportComponent from "../components/buttons/export/ExportComponent";
@@ -889,6 +906,9 @@ export default {
         },
         hasCustomerNote(order) {
             return String(order?.note || '').trim() !== '';
+        },
+        isWhatsappOrder(order) {
+            return Number(order?.source) === sourceEnum.WHATSAPP;
         },
         toggleActionMenu(orderId, event) {
             if (this.openActionMenuId === orderId) {

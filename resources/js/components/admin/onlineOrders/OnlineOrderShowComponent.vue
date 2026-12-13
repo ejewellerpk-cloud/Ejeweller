@@ -10,7 +10,15 @@
                                 #{{ order.order_serial_no }}
                             </span>
                         </p>
-                        <div class="flex items-center gap-2 mt-1.5">
+                        <div class="flex items-center gap-2 mt-1.5 flex-wrap">
+                            <span
+                                v-if="isWhatsappOrder"
+                                class="inline-flex items-center gap-1 text-sm h-5 leading-5 px-2 rounded-3xl bg-[#25D366] text-white"
+                                :title="$t('label.whatsapp_manual_hint') || 'This order was created manually from WhatsApp'"
+                            >
+                                <i class="fa-brands fa-whatsapp"></i>
+                                {{ $t('label.whatsapp_manual') || 'WhatsApp manual' }}
+                            </span>
                             <span
                                 :class="'text-sm capitalize h-5 leading-5 px-2 rounded-3xl text-[#FB4E4E] bg-[#FFDADA]' + statusClass(order.payment_status)">
                                 {{ order.payment_status_label || paymentStatusEnumArray[order.payment_status] }}
@@ -35,6 +43,13 @@
                             {{ $t('label.order_type') }}:
                             <span class="text-heading">
                                 {{ orderTypeEnumArray[order.order_type] }}
+                            </span>
+                        </li>
+                        <li class="text-xs" v-if="isWhatsappOrder">
+                            {{ $t('label.source') }}:
+                            <span class="text-[#25D366] font-medium">
+                                <i class="fa-brands fa-whatsapp"></i>
+                                {{ $t('label.whatsapp_manual') || 'WhatsApp manual' }}
                             </span>
                         </li>
                         <li class="text-xs" v-if="customerDisplayName">
@@ -596,6 +611,7 @@ import addressTypeEnum from "../../../enums/modules/addressTypeEnum";
 import orderStatusEnum from "../../../enums/modules/orderStatusEnum";
 import orderTypeEnum from "../../../enums/modules/orderTypeEnum";
 import paymentTypeEnum from "../../../enums/modules/paymentTypeEnum";
+import sourceEnum from "../../../enums/modules/sourceEnum";
 import alertService from "../../../services/alertService";
 import axios from "axios";
 import activityEnum from "../../../enums/modules/activityEnum";
@@ -721,6 +737,9 @@ export default {
                     [orderTypeEnum.DELIVERY]: this.$t("label.delivery"),
                     [orderTypeEnum.PICK_UP]: this.$t("label.pick_up")
                 }
+        },
+        isWhatsappOrder: function () {
+            return Number(this.order?.source) === sourceEnum.WHATSAPP;
         },
         isPostExAlreadyCancelled: function () {
             const s = String(this.order?.postex_status || "").toLowerCase();
