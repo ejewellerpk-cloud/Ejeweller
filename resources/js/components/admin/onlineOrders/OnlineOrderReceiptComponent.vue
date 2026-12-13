@@ -23,13 +23,7 @@
                     }}</h5>
                 </div>
 
-                <table class="invoice-rule" aria-hidden="true">
-                    <tbody>
-                        <tr>
-                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="invoice-rule" aria-hidden="true"></div>
 
                 <div class="py-2">
                     <p class="text-xs text-heading">{{ $t('label.order_id') }} #{{ order.order_serial_no }}</p>
@@ -43,13 +37,7 @@
                     </table>
                 </div>
 
-                <table class="invoice-rule" aria-hidden="true">
-                    <tbody>
-                        <tr>
-                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="invoice-rule" aria-hidden="true"></div>
 
                 <table class="w-full border-collapse">
                     <thead>
@@ -65,9 +53,14 @@
                             </th>
                         </tr>
                     </thead>
+                </table>
+
+                <div class="invoice-rule" aria-hidden="true"></div>
+
+                <table class="w-full border-collapse">
                     <tbody>
                         <tr v-if="orderProducts.length > 0" v-for="product in orderProducts" :key="product.id || product.product_name">
-                            <td class="align-top py-1 pr-2 text-xs leading-5 text-heading">{{ product.quantity }}</td>
+                            <td class="align-top py-1 pr-2 text-xs leading-5 text-heading w-8">{{ product.quantity }}</td>
                             <td class="align-top py-1 text-xs leading-5 text-heading">
                                 <p>{{ product.product_name }}</p>
                                 <p v-if="product.variation_names">{{ product.variation_names }}</p>
@@ -86,13 +79,7 @@
                     </tbody>
                 </table>
 
-                <table class="invoice-rule" aria-hidden="true">
-                    <tbody>
-                        <tr>
-                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="invoice-rule" aria-hidden="true"></div>
 
                 <table class="w-full border-collapse my-2">
                     <tbody>
@@ -119,38 +106,7 @@
                     </tbody>
                 </table>
 
-                <table class="invoice-rule" aria-hidden="true">
-                    <tbody>
-                        <tr>
-                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
-                        </tr>
-                    </tbody>
-                </table>
-
-                <table class="w-full border-collapse text-xs text-heading my-2">
-                    <tbody>
-                        <tr>
-                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.order_type') }}:</td>
-                            <td class="py-1">{{ enums.orderTypeEnumArray[order.order_type] }}</td>
-                        </tr>
-                        <tr>
-                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.payment_type') }}:</td>
-                            <td class="py-1">{{ paymentTypeLabel }}</td>
-                        </tr>
-                        <tr>
-                            <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.order_date_time') }}:</td>
-                            <td class="py-1">{{ order.order_datetime }}</td>
-                        </tr>
-                    </tbody>
-                </table>
-
-                <table class="invoice-rule" aria-hidden="true">
-                    <tbody>
-                        <tr>
-                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="invoice-rule" aria-hidden="true"></div>
 
                 <table class="w-full border-collapse text-xs text-heading my-2">
                     <tbody>
@@ -173,13 +129,7 @@
                     </tbody>
                 </table>
 
-                <table class="invoice-rule" aria-hidden="true">
-                    <tbody>
-                        <tr>
-                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="invoice-rule" aria-hidden="true"></div>
             </div>
 
             <div class="text-center pt-3 pb-3">
@@ -199,7 +149,6 @@ import print from "vue3-print-nb";
 import appService from "../../../services/appService";
 import orderTypeEnum from "../../../enums/modules/orderTypeEnum";
 import addressTypeEnum from "../../../enums/modules/addressTypeEnum";
-import paymentTypeEnum from "../../../enums/modules/paymentTypeEnum";
 
 export default {
     name: "OnlineOrderReceiptComponent",
@@ -285,19 +234,29 @@ export default {
             const list = Array.isArray(this.orderProducts) ? this.orderProducts : [];
             return list.some((row) => Number(row?.discount) > 0);
         },
-        paymentTypeLabel: function () {
-            const order = this.order || {};
-            if (order.is_cod || Number(order.payment_method) === paymentTypeEnum.CASH_ON_DELIVERY) {
-                return this.$t('label.cash_on_delivery');
-            }
-            return order.payment_method_name
-                || order.swich_payin?.method_label
-                || this.$t('label.payment_type');
-        },
     },
     methods: {
         formatPhone(countryCode, phone) {
             return appService.formatPhone(countryCode, phone);
+        },
+        paintDottedRules(canvas, clone, scale) {
+            const ctx = canvas.getContext('2d');
+            const root = clone.getBoundingClientRect();
+            ctx.save();
+            ctx.strokeStyle = '#9CA3AF';
+            ctx.lineWidth = Math.max(1, scale * 0.75);
+            ctx.setLineDash([2 * scale, 2.5 * scale]);
+            clone.querySelectorAll('.invoice-rule').forEach((el) => {
+                const box = el.getBoundingClientRect();
+                const y = (box.top - root.top + (box.height / 2)) * scale;
+                const x1 = (box.left - root.left) * scale;
+                const x2 = (box.right - root.left) * scale;
+                ctx.beginPath();
+                ctx.moveTo(x1, y);
+                ctx.lineTo(x2, y);
+                ctx.stroke();
+            });
+            ctx.restore();
         },
         async downloadJpeg() {
             const source = document.getElementById('print');
@@ -314,9 +273,10 @@ export default {
             try {
                 await new Promise((r) => setTimeout(r, 80));
                 const html2canvas = (await import('html2canvas')).default;
+                const scale = 2;
                 const canvas = await html2canvas(clone, {
                     backgroundColor: '#ffffff',
-                    scale: 2,
+                    scale,
                     useCORS: true,
                     logging: false,
                     scrollX: 0,
@@ -324,6 +284,7 @@ export default {
                     windowWidth: 320,
                     windowHeight: Math.max(clone.scrollHeight, 800),
                 });
+                this.paintDottedRules(canvas, clone, scale);
                 const link = document.createElement('a');
                 const serial = this.order?.order_serial_no || this.order?.id || 'invoice';
                 link.download = `invoice-${serial}.jpg`;
@@ -356,18 +317,15 @@ export default {
     border-collapse: collapse;
     border-spacing: 0;
 }
-.invoice-sheet table.invoice-rule {
+.invoice-rule {
+    display: block;
     width: 100%;
+    height: 0;
     margin: 8px 0;
-    border-collapse: separate;
-    border-spacing: 3px 0;
-    height: 8px;
-}
-.invoice-sheet td.invoice-dash {
-    width: 6px;
-    height: 2px;
     padding: 0;
-    background: #4b5563;
+    border: 0;
+    border-top: 1px dotted #9ca3af;
+    background: transparent;
     font-size: 0;
     line-height: 0;
 }
@@ -393,6 +351,9 @@ export default {
         max-width: 302px;
         padding: 8px;
         background: #ffffff;
+    }
+    .invoice-rule {
+        border-top: 1px dotted #9ca3af;
     }
 }
 </style>
