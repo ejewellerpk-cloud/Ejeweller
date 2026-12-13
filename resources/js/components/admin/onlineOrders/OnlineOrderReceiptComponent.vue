@@ -14,8 +14,8 @@
 
     <div id="receipt" class="modal">
         <div class="invoice-sheet" id="print">
+            <div class="invoice-head__gold"></div>
             <div class="invoice-head">
-                <div class="invoice-head__gold"></div>
                 <div class="invoice-head__row">
                     <div class="invoice-brand">
                         <img
@@ -31,7 +31,7 @@
                             {{ $t('label.tel') }}: {{ company.company_calling_code }} {{ company.company_phone }}
                         </p>
                     </div>
-                    <div class="invoice-badge">INVOICE</div>
+                    <table class="invoice-badge"><tbody><tr><td>INVOICE</td></tr></tbody></table>
                 </div>
             </div>
 
@@ -47,17 +47,21 @@
                     </div>
                 </div>
 
-                <div class="invoice-chips">
-                    <span class="invoice-chip">{{ enums.orderTypeEnumArray[order.order_type] }}</span>
-                    <span class="invoice-chip invoice-chip--gold">{{ paymentTypeLabel }}</span>
-                </div>
+                <table class="invoice-chips">
+                    <tbody>
+                        <tr>
+                            <td class="invoice-chip">{{ enums.orderTypeEnumArray[order.order_type] }}</td>
+                            <td class="invoice-chip invoice-chip--gold">{{ paymentTypeLabel }}</td>
+                        </tr>
+                    </tbody>
+                </table>
 
                 <table class="invoice-items">
                     <thead>
                         <tr>
-                            <th class="qty">{{ $t('label.qty') }}</th>
-                            <th>{{ $t('label.product_description') }}</th>
-                            <th class="amt">{{ $t('label.price') }}</th>
+                            <th class="qty">Qty</th>
+                            <th>Item</th>
+                            <th class="amt">Price</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -279,29 +283,31 @@ export default {
 
 <style>
 .invoice-sheet {
-    width: 360px;
-    max-width: 360px;
+    width: 400px;
+    max-width: 400px;
     box-sizing: border-box;
-    overflow: hidden;
+    overflow: visible;
     background: #F7F3EA;
     color: #1F2937;
-    font-family: Georgia, "Times New Roman", serif;
+    font-family: Arial, Helvetica, sans-serif;
 }
 .invoice-head {
     background: #1A2744;
     color: #F7F3EA;
-    padding: 16px 16px 14px;
+    padding: 16px;
 }
 .invoice-head__gold {
-    height: 4px;
+    height: 5px;
     background: #C4A35A;
-    margin: -16px -16px 12px;
 }
 .invoice-head__row {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 10px;
+    display: table;
+    width: 100%;
+}
+.invoice-brand {
+    display: table-cell;
+    vertical-align: top;
+    padding-right: 10px;
 }
 .invoice-logo {
     display: block;
@@ -314,74 +320,77 @@ export default {
 }
 .invoice-brand__name {
     margin: 0 0 6px;
-    font-size: 16px;
-    line-height: 20px;
+    font-size: 18px;
+    line-height: 22px;
     font-weight: 700;
-    letter-spacing: 0.3px;
     color: #F7F3EA;
 }
 .invoice-brand__meta {
     margin: 0;
-    font-size: 11px;
-    line-height: 15px;
+    font-size: 12px;
+    line-height: 16px;
     color: #D6CBB2;
-    font-family: Arial, Helvetica, sans-serif;
 }
 .invoice-badge {
-    flex-shrink: 0;
+    display: table;
+    float: right;
+    border-collapse: collapse;
+    background: #C4A35A;
+}
+.invoice-badge td {
     background: #C4A35A;
     color: #1A2744;
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
-    letter-spacing: 1.4px;
-    padding: 6px 8px;
-    line-height: 1;
+    padding: 8px 12px;
+    line-height: 16px;
+    white-space: nowrap;
 }
 .invoice-body {
-    padding: 14px 16px 10px;
+    padding: 16px;
 }
 .invoice-meta {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 10px;
-    font-family: Arial, Helvetica, sans-serif;
+    display: table;
+    width: 100%;
+    margin-bottom: 12px;
+}
+.invoice-meta > div {
+    display: table-cell;
+    vertical-align: top;
 }
 .invoice-meta__right {
     text-align: right;
 }
 .invoice-kicker {
     display: block;
-    font-size: 9px;
-    letter-spacing: 1px;
+    font-size: 11px;
+    line-height: 14px;
     text-transform: uppercase;
     color: #C4A35A;
     font-weight: 700;
-    margin-bottom: 2px;
-    font-family: Arial, Helvetica, sans-serif;
+    margin-bottom: 3px;
 }
 .invoice-meta strong {
     display: block;
-    font-size: 12px;
+    font-size: 13px;
+    line-height: 18px;
     color: #1A2744;
     font-weight: 700;
 }
 .invoice-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 12px;
+    border-collapse: separate;
+    border-spacing: 8px 0;
+    margin: 0 0 14px -8px;
 }
 .invoice-chip {
-    display: inline-block;
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 10px;
-    font-weight: 700;
-    padding: 4px 8px;
     background: #1A2744;
     color: #F7F3EA;
-    letter-spacing: 0.3px;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 8px 12px;
+    line-height: 16px;
+    white-space: nowrap;
+    border: 0;
 }
 .invoice-chip--gold {
     background: #C4A35A;
@@ -390,18 +399,16 @@ export default {
 .invoice-items {
     width: 100%;
     border-collapse: collapse;
-    font-family: Arial, Helvetica, sans-serif;
     margin-bottom: 8px;
 }
 .invoice-items thead th {
     background: #1A2744;
     color: #F7F3EA;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
-    letter-spacing: 0.6px;
-    text-transform: uppercase;
     text-align: left;
-    padding: 7px 6px;
+    padding: 10px 8px;
+    line-height: 16px;
 }
 .invoice-items thead th.amt,
 .invoice-items td.amt {
@@ -410,13 +417,13 @@ export default {
 }
 .invoice-items thead th.qty,
 .invoice-items td.qty {
-    width: 28px;
+    width: 36px;
     text-align: center;
 }
 .invoice-items tbody td {
-    font-size: 11px;
-    line-height: 15px;
-    padding: 8px 6px;
+    font-size: 12px;
+    line-height: 16px;
+    padding: 8px;
     border-bottom: 1px solid #E6DCC8;
     vertical-align: top;
     color: #1F2937;
@@ -428,18 +435,19 @@ export default {
 }
 .item-var {
     margin: 2px 0 0;
-    font-size: 10px;
+    font-size: 11px;
+    line-height: 14px;
     color: #6B7280;
 }
 .invoice-totals {
     width: 100%;
     border-collapse: collapse;
-    font-family: Arial, Helvetica, sans-serif;
     margin: 4px 0 8px;
 }
 .invoice-totals td {
-    font-size: 11px;
-    padding: 3px 2px;
+    font-size: 12px;
+    line-height: 16px;
+    padding: 4px 2px;
     color: #4B5563;
 }
 .invoice-totals td:last-child {
@@ -447,42 +455,41 @@ export default {
     color: #1A2744;
 }
 .invoice-totalbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
     background: #C4A35A;
     color: #1A2744;
-    padding: 9px 10px;
-    font-family: Arial, Helvetica, sans-serif;
+    padding: 10px 12px;
     margin-bottom: 12px;
+    overflow: hidden;
 }
 .invoice-totalbar span {
-    font-size: 11px;
+    float: left;
+    font-size: 12px;
     font-weight: 700;
-    letter-spacing: 1px;
-    text-transform: uppercase;
+    line-height: 20px;
 }
 .invoice-totalbar strong {
-    font-size: 15px;
+    float: right;
+    font-size: 16px;
     font-weight: 700;
+    line-height: 20px;
 }
 .invoice-customer {
     background: #ffffff;
     border-left: 3px solid #C4A35A;
-    padding: 8px 10px;
+    padding: 10px 12px;
     margin-bottom: 12px;
-    font-family: Arial, Helvetica, sans-serif;
 }
 .invoice-customer__name {
     margin: 0 0 4px;
-    font-size: 13px;
+    font-size: 14px;
+    line-height: 18px;
     font-weight: 700;
     color: #1A2744;
 }
 .invoice-customer p {
     margin: 0;
-    font-size: 11px;
-    line-height: 15px;
+    font-size: 12px;
+    line-height: 16px;
     color: #374151;
 }
 .invoice-thanks {
@@ -492,28 +499,30 @@ export default {
 }
 .invoice-thanks p {
     margin: 0;
-    font-size: 11px;
-    line-height: 15px;
+    font-size: 12px;
+    line-height: 16px;
     font-style: italic;
 }
 .invoice-foot {
     background: #1A2744;
     color: #D6CBB2;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 10px 16px 12px;
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 11px;
+    padding: 12px 16px;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 16px;
+}
+.invoice-foot span {
+    float: left;
 }
 .invoice-foot strong {
+    float: right;
     color: #C4A35A;
-    font-size: 12px;
+    font-size: 13px;
 }
 @media print {
     .invoice-sheet {
-        width: 360px;
-        max-width: 360px;
+        width: 400px;
+        max-width: 400px;
     }
 }
 </style>
