@@ -23,11 +23,13 @@
                     }}</h5>
                 </div>
 
-                <div class="invoice-rule" aria-hidden="true"></div>
+                <div class="invoice-rule" aria-hidden="true">
+                    <span v-for="n in 48" :key="'r1-'+n" class="invoice-dot"></span>
+                </div>
 
                 <div class="py-2">
                     <p class="text-xs text-heading">{{ $t('label.order_id') }} #{{ order.order_serial_no }}</p>
-                    <table class="w-full border-collapse">
+                    <table class="w-full">
                         <tbody>
                             <tr>
                                 <td class="text-xs text-heading">{{ order.order_date }}</td>
@@ -37,9 +39,11 @@
                     </table>
                 </div>
 
-                <div class="invoice-rule" aria-hidden="true"></div>
+                <div class="invoice-rule" aria-hidden="true">
+                    <span v-for="n in 48" :key="'r2-'+n" class="invoice-dot"></span>
+                </div>
 
-                <table class="w-full border-collapse">
+                <table class="w-full">
                     <thead>
                         <tr>
                             <th class="py-1.5 pr-2 font-normal text-xs capitalize text-left text-heading w-8">
@@ -53,12 +57,14 @@
                             </th>
                         </tr>
                     </thead>
-                </table>
-
-                <div class="invoice-rule" aria-hidden="true"></div>
-
-                <table class="w-full border-collapse">
                     <tbody>
+                        <tr>
+                            <td colspan="3" class="p-0">
+                                <div class="invoice-rule" aria-hidden="true">
+                                    <span v-for="n in 48" :key="'r3-'+n" class="invoice-dot"></span>
+                                </div>
+                            </td>
+                        </tr>
                         <tr v-if="orderProducts.length > 0" v-for="product in orderProducts" :key="product.id || product.product_name">
                             <td class="align-top py-1 pr-2 text-xs leading-5 text-heading w-8">{{ product.quantity }}</td>
                             <td class="align-top py-1 text-xs leading-5 text-heading">
@@ -79,9 +85,11 @@
                     </tbody>
                 </table>
 
-                <div class="invoice-rule" aria-hidden="true"></div>
+                <div class="invoice-rule" aria-hidden="true">
+                    <span v-for="n in 48" :key="'r4-'+n" class="invoice-dot"></span>
+                </div>
 
-                <table class="w-full border-collapse my-2">
+                <table class="w-full my-1">
                     <tbody>
                         <tr>
                             <td class="text-xs py-0.5 uppercase text-heading">{{ $t('label.subtotal') }}:</td>
@@ -106,9 +114,11 @@
                     </tbody>
                 </table>
 
-                <div class="invoice-rule" aria-hidden="true"></div>
+                <div class="invoice-rule" aria-hidden="true">
+                    <span v-for="n in 48" :key="'r5-'+n" class="invoice-dot"></span>
+                </div>
 
-                <table class="w-full border-collapse text-xs text-heading my-2">
+                <table class="w-full text-xs text-heading my-1">
                     <tbody>
                         <tr>
                             <td class="py-1 pr-2 align-top whitespace-nowrap">{{ $t('label.customer') }}:</td>
@@ -128,8 +138,6 @@
                         </tr>
                     </tbody>
                 </table>
-
-                <div class="invoice-rule" aria-hidden="true"></div>
             </div>
 
             <div class="text-center pt-3 pb-3">
@@ -239,25 +247,6 @@ export default {
         formatPhone(countryCode, phone) {
             return appService.formatPhone(countryCode, phone);
         },
-        paintDottedRules(canvas, clone, scale) {
-            const ctx = canvas.getContext('2d');
-            const root = clone.getBoundingClientRect();
-            ctx.save();
-            ctx.strokeStyle = '#9CA3AF';
-            ctx.lineWidth = Math.max(1, scale * 0.75);
-            ctx.setLineDash([2 * scale, 2.5 * scale]);
-            clone.querySelectorAll('.invoice-rule').forEach((el) => {
-                const box = el.getBoundingClientRect();
-                const y = (box.top - root.top + (box.height / 2)) * scale;
-                const x1 = (box.left - root.left) * scale;
-                const x2 = (box.right - root.left) * scale;
-                ctx.beginPath();
-                ctx.moveTo(x1, y);
-                ctx.lineTo(x2, y);
-                ctx.stroke();
-            });
-            ctx.restore();
-        },
         async downloadJpeg() {
             const source = document.getElementById('print');
             if (!source || this.jpegDownloading) {
@@ -268,23 +257,27 @@ export default {
             host.style.cssText = 'position:fixed;top:0;left:0;width:320px;z-index:2147483646;background:#ffffff;';
             const clone = source.cloneNode(true);
             clone.id = 'print-jpeg-clone';
+            clone.querySelectorAll('*').forEach((el) => {
+                el.style.border = 'none';
+                el.style.boxShadow = 'none';
+                el.style.outline = 'none';
+                el.style.textDecoration = 'none';
+            });
             host.appendChild(clone);
             document.body.appendChild(host);
             try {
                 await new Promise((r) => setTimeout(r, 80));
                 const html2canvas = (await import('html2canvas')).default;
-                const scale = 2;
                 const canvas = await html2canvas(clone, {
                     backgroundColor: '#ffffff',
-                    scale,
+                    scale: 2,
                     useCORS: true,
                     logging: false,
                     scrollX: 0,
-                    scrollY: 0,
+                    scrollY: -window.scrollY,
                     windowWidth: 320,
-                    windowHeight: Math.max(clone.scrollHeight, 800),
+                    windowHeight: clone.scrollHeight + 24,
                 });
-                this.paintDottedRules(canvas, clone, scale);
                 const link = document.createElement('a');
                 const serial = this.order?.order_serial_no || this.order?.id || 'invoice';
                 link.download = `invoice-${serial}.jpg`;
@@ -302,6 +295,13 @@ export default {
 </script>
 
 <style>
+.invoice-sheet,
+.invoice-sheet table,
+.invoice-sheet th,
+.invoice-sheet td {
+    border: none !important;
+    box-shadow: none !important;
+}
 .invoice-sheet {
     width: 320px;
     max-width: 320px;
@@ -320,14 +320,23 @@ export default {
 .invoice-rule {
     display: block;
     width: 100%;
-    height: 0;
-    margin: 8px 0;
+    height: 10px;
+    margin: 4px 0;
     padding: 0;
-    border: 0;
-    border-top: 1px dotted #9ca3af;
-    background: transparent;
+    overflow: hidden;
+    white-space: nowrap;
     font-size: 0;
     line-height: 0;
+    border: 0 !important;
+    background: transparent;
+}
+.invoice-dot {
+    display: inline-block;
+    width: 4px;
+    height: 1px;
+    margin: 4px 2px 0 0;
+    background: #9ca3af;
+    vertical-align: top;
 }
 .invoice-powered {
     text-align: right;
@@ -351,9 +360,6 @@ export default {
         max-width: 302px;
         padding: 8px;
         background: #ffffff;
-    }
-    .invoice-rule {
-        border-top: 1px dotted #9ca3af;
     }
 }
 </style>
