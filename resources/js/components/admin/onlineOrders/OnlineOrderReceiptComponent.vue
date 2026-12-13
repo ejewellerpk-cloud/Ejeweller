@@ -23,7 +23,13 @@
                     }}</h5>
                 </div>
 
-                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+                <table class="invoice-rule" aria-hidden="true">
+                    <tbody>
+                        <tr>
+                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
+                        </tr>
+                    </tbody>
+                </table>
 
                 <div class="py-2">
                     <p class="text-xs text-heading">{{ $t('label.order_id') }} #{{ order.order_serial_no }}</p>
@@ -37,7 +43,13 @@
                     </table>
                 </div>
 
-                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+                <table class="invoice-rule" aria-hidden="true">
+                    <tbody>
+                        <tr>
+                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
+                        </tr>
+                    </tbody>
+                </table>
 
                 <table class="w-full border-collapse">
                     <thead>
@@ -74,7 +86,13 @@
                     </tbody>
                 </table>
 
-                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+                <table class="invoice-rule" aria-hidden="true">
+                    <tbody>
+                        <tr>
+                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
+                        </tr>
+                    </tbody>
+                </table>
 
                 <table class="w-full border-collapse my-2">
                     <tbody>
@@ -101,7 +119,13 @@
                     </tbody>
                 </table>
 
-                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+                <table class="invoice-rule" aria-hidden="true">
+                    <tbody>
+                        <tr>
+                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
+                        </tr>
+                    </tbody>
+                </table>
 
                 <table class="w-full border-collapse text-xs text-heading my-2">
                     <tbody>
@@ -120,7 +144,13 @@
                     </tbody>
                 </table>
 
-                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+                <table class="invoice-rule" aria-hidden="true">
+                    <tbody>
+                        <tr>
+                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
+                        </tr>
+                    </tbody>
+                </table>
 
                 <table class="w-full border-collapse text-xs text-heading my-2">
                     <tbody>
@@ -143,7 +173,13 @@
                     </tbody>
                 </table>
 
-                <div class="invoice-rule" aria-hidden="true">- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>
+                <table class="invoice-rule" aria-hidden="true">
+                    <tbody>
+                        <tr>
+                            <td v-for="n in 36" :key="n" class="invoice-dash"></td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
 
             <div class="text-center pt-3 pb-3">
@@ -320,15 +356,20 @@ export default {
     border-collapse: collapse;
     border-spacing: 0;
 }
-.invoice-rule {
-    overflow: hidden;
-    white-space: nowrap;
-    margin: 4px 0;
-    font-size: 10px;
-    line-height: 12px;
-    color: #9ca3af;
-    height: 12px;
-    border: 0;
+.invoice-sheet table.invoice-rule {
+    width: 100%;
+    margin: 8px 0;
+    border-collapse: separate;
+    border-spacing: 3px 0;
+    height: 8px;
+}
+.invoice-sheet td.invoice-dash {
+    width: 6px;
+    height: 2px;
+    padding: 0;
+    background: #4b5563;
+    font-size: 0;
+    line-height: 0;
 }
 .invoice-powered {
     text-align: right;
