@@ -8,7 +8,7 @@
         <button type="button" :disabled="jpegDownloading" @click="downloadJpeg"
             class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-heading">
             <i class="fa-solid fa-download text-white"></i>
-            <span class="text-sm capitalize text-white">{{ $t('button.download_jpeg') || 'Download JPEG' }}</span>
+            <span class="text-sm capitalize text-white">{{ $t('button.download_jpeg') || 'Download Invoice' }}</span>
         </button>
     </div>
 
