@@ -263,7 +263,48 @@
                                                 <span class="text-sm font-semibold">{{
                                                     product.subtotal_currency_price
                                                 }}</span>
+                                                <span
+                                                    v-if="Number(product.discount) > 0"
+                                                    class="text-xs font-medium text-emerald-600"
+                                                >− {{ product.discount_label || product.discount_currency_price }}</span>
                                             </div>
+                                        </div>
+                                        <div v-if="canEditLineDiscount" class="mt-3 flex flex-wrap items-end gap-2">
+                                            <div>
+                                                <label class="block text-[10px] uppercase text-paragraph mb-1">Discount</label>
+                                                <select
+                                                    class="text-xs h-8 px-2 rounded border border-gray-2 bg-white"
+                                                    :value="lineDiscountDraft(product).type"
+                                                    @change="setLineDiscountDraft(product, 'type', Number($event.target.value))"
+                                                >
+                                                    <option :value="10">Percent %</option>
+                                                    <option :value="5">Fixed amount</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label class="block text-[10px] uppercase text-paragraph mb-1">Value</label>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    class="text-xs h-8 w-24 px-2 rounded border border-gray-2"
+                                                    :value="lineDiscountDraft(product).value"
+                                                    @input="setLineDiscountDraft(product, 'value', $event.target.value)"
+                                                />
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="text-xs h-8 px-3 rounded bg-primary text-white"
+                                                :disabled="discountBusyId === product.id"
+                                                @click="applyLineDiscount(product)"
+                                            >Apply</button>
+                                            <button
+                                                v-if="Number(product.discount) > 0"
+                                                type="button"
+                                                class="text-xs h-8 px-3 rounded border border-gray-2"
+                                                :disabled="discountBusyId === product.id"
+                                                @click="clearLineDiscount(product)"
+                                            >Remove</button>
                                         </div>
                                     </div>
                                 </div>
@@ -586,6 +627,8 @@ export default {
             returnProcessLoading: false,
             postexLoading: false,
             postexEnabled: false,
+            discountBusyId: null,
+            discountDrafts: {},
             payment_status: null,
             delivery_boy: null,
             order_status: null,
@@ -725,6 +768,12 @@ export default {
             }
             return this.formatPhone(this.orderUser?.country_code, this.orderUser?.phone);
         },
+        canEditLineDiscount: function () {
+            const status = Number(this.order?.status);
+            return !!this.order?.id
+                && status !== orderStatusEnum.CANCELED
+                && status !== orderStatusEnum.REJECTED;
+        },
         customerWhatsappUrl: function () {
             if (this.shippingAddress?.phone) {
                 return appService.whatsappUrl(this.shippingAddress.country_code, this.shippingAddress.phone);
@@ -794,6 +843,71 @@ export default {
         },
         whatsappUrl(countryCode, phone) {
             return appService.whatsappUrl(countryCode, phone);
+        },
+        lineDiscountDraft(product) {
+            const id = product?.id;
+            if (id && this.discountDrafts[id]) {
+                return this.discountDrafts[id];
+            }
+            return {
+                type: Number(product?.admin_discount_type) || 10,
+                value: product?.admin_discount_value || '',
+            };
+        },
+        setLineDiscountDraft(product, key, value) {
+            const current = this.lineDiscountDraft(product);
+            this.discountDrafts = {
+                ...this.discountDrafts,
+                [product.id]: {
+                    ...current,
+                    [key]: value,
+                },
+            };
+        },
+        applyLineDiscount(product) {
+            if (!this.order?.id || !product?.id) {
+                return;
+            }
+            const draft = this.lineDiscountDraft(product);
+            this.discountBusyId = product.id;
+            this.loading.isActive = true;
+            this.$store.dispatch('onlineOrder/applyLineDiscount', {
+                orderId: this.order.id,
+                stockId: product.id,
+                discount_type: Number(draft.type) || 10,
+                discount_value: draft.value === '' ? 0 : Number(draft.value),
+            }).then(() => {
+                alertService.successFlip(1, this.$t('label.discount'));
+            }).catch((err) => {
+                alertService.error(err?.response?.data?.message || err?.message || this.$t('message.something_wrong'));
+            }).finally(() => {
+                this.discountBusyId = null;
+                this.loading.isActive = false;
+            });
+        },
+        clearLineDiscount(product) {
+            if (!this.order?.id || !product?.id) {
+                return;
+            }
+            this.discountBusyId = product.id;
+            this.loading.isActive = true;
+            this.$store.dispatch('onlineOrder/applyLineDiscount', {
+                orderId: this.order.id,
+                stockId: product.id,
+                discount_type: 0,
+                discount_value: 0,
+            }).then(() => {
+                this.discountDrafts = {
+                    ...this.discountDrafts,
+                    [product.id]: { type: 10, value: '' },
+                };
+                alertService.successFlip(1, this.$t('label.discount'));
+            }).catch((err) => {
+                alertService.error(err?.response?.data?.message || err?.message || this.$t('message.something_wrong'));
+            }).finally(() => {
+                this.discountBusyId = null;
+                this.loading.isActive = false;
+            });
         },
         printShippingSlip: async function () {
             if (!this.order?.id) {

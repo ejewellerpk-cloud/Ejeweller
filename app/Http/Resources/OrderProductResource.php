@@ -33,6 +33,9 @@ class OrderProductResource extends JsonResource
             'order_quantity'          => abs($this->quantity),
             'discount'                => $this->discount,
             'discount_currency_price' => AppLibrary::currencyAmountFormat($this->discount),
+            'admin_discount_type'     => (int) ($this->resource->getAttribute('admin_discount_type') ?? 0),
+            'admin_discount_value'    => (float) ($this->resource->getAttribute('admin_discount_value') ?? 0),
+            'discount_label'          => $this->adminDiscountLabel(),
             'tax'                     => $this->tax,
             'tax_currency'            => AppLibrary::currencyAmountFormat($this->tax),
             'subtotal'                => AppLibrary::flatAmountFormat($this->subtotal),
@@ -48,6 +51,24 @@ class OrderProductResource extends JsonResource
             'variation_id'            => $this->item_type == ProductVariation::class ? $this->item_id : '',
             'product_tax'             => $this->productTax($this->product_id),
         ];
+    }
+
+    protected function adminDiscountLabel(): string
+    {
+        $amount = (float) $this->discount;
+        if ($amount <= 0) {
+            return '';
+        }
+
+        $money = AppLibrary::currencyAmountFormat($amount);
+        $type  = (int) ($this->admin_discount_type ?? 0);
+        $value = (float) ($this->admin_discount_value ?? 0);
+
+        if ($type === \App\Enums\DiscountType::PERCENTAGE && $value > 0) {
+            return rtrim(rtrim(number_format($value, 2, '.', ''), '0'), '.') . '% (' . $money . ')';
+        }
+
+        return $money;
     }
 
     public function productTax($productId)

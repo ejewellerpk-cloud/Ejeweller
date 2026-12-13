@@ -135,6 +135,26 @@ export const onlineOrder = {
                 });
             });
         },
+        applyLineDiscount: function (context, payload) {
+            return new Promise((resolve, reject) => {
+                axios.post(
+                    `admin/online-order/${payload.orderId}/products/${payload.stockId}/discount`,
+                    {
+                        discount_type: payload.discount_type,
+                        discount_value: payload.discount_value,
+                    }
+                ).then((res) => {
+                    context.commit('show', res.data.data);
+                    context.commit("orderProducts", res.data.data.order_products);
+                    context.commit("orderUser", res.data.data.user);
+                    context.commit("orderAddress", res.data.data.order_address);
+                    context.commit("outletAddress", res.data.data.outlet_address);
+                    resolve(res);
+                }).catch((err) => {
+                    reject(err);
+                });
+            });
+        },
         updateAddress: function (context, payload) {
             return new Promise((resolve, reject) => {
                 axios.put(`admin/online-order/${payload.id}/address`, payload.form).then((res) => {

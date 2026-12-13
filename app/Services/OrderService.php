@@ -38,6 +38,7 @@ use App\Services\PostEx\PostExOrderService;
 use App\Services\PostEx\PostExSettingsService;
 use App\Services\FbCapiService;
 use App\Enums\Activity;
+use App\Enums\DiscountType;
 use Carbon\Carbon;
 
 class OrderService
@@ -531,6 +532,111 @@ class OrderService
                 422
             );
         }
+    }
+
+    /**
+     * Apply a per-line admin discount (percentage or fixed) and refresh order totals.
+     *
+     * @throws Exception
+     */
+    public function applyLineDiscount(Order $order, int $stockId, \App\Http\Requests\OrderLineDiscountRequest $request): Order
+    {
+        $status = (int) $order->status;
+        if (in_array($status, [OrderStatus::CANCELED, OrderStatus::REJECTED], true)) {
+            throw new Exception('Discount cannot be changed on a canceled or rejected order.', 422);
+        }
+
+        $type  = (int) $request->input('discount_type', 0);
+        $value = (float) $request->input('discount_value', 0);
+        if ($type === 0 || $value <= 0) {
+            $type  = 0;
+            $value = 0;
+        }
+
+        $decimals = (int) env('CURRENCY_DECIMAL_POINT', 2);
+
+        DB::transaction(function () use ($order, $stockId, $type, $value, $decimals) {
+            $locked = Order::query()->whereKey($order->id)->lockForUpdate()->first();
+            if (!$locked) {
+                throw new Exception('Order not found.', 422);
+            }
+
+            $previousLineSum = round((float) Stock::query()
+                ->where('model_type', Order::class)
+                ->where('model_id', $locked->id)
+                ->sum('discount'), $decimals);
+
+            $line = Stock::query()
+                ->where('id', $stockId)
+                ->where('model_type', Order::class)
+                ->where('model_id', $locked->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$line) {
+                throw new Exception('Order product not found.', 422);
+            }
+
+            $qty   = abs((int) $line->quantity) ?: 1;
+            $gross = round((float) $line->price * $qty, $decimals);
+            if ($gross < 0) {
+                $gross = 0;
+            }
+
+            $amount = 0.0;
+            if ($type === DiscountType::PERCENTAGE) {
+                if ($value > 100) {
+                    throw new Exception('Percentage discount cannot exceed 100%.', 422);
+                }
+                $amount = round($gross * ($value / 100), $decimals);
+            } elseif ($type === DiscountType::FIXED) {
+                $amount = round(min($value, $gross), $decimals);
+            }
+
+            $line->discount = $amount;
+            if (Schema::hasColumn('stocks', 'admin_discount_type')) {
+                $line->admin_discount_type  = $type > 0 ? $type : null;
+                $line->admin_discount_value = $value;
+            }
+            $line->total = round(max(0, ((float) $line->subtotal) - $amount + (float) $line->tax), $decimals);
+            $line->save();
+
+            $this->recalculateOrderDiscountTotals($locked, $decimals, $previousLineSum);
+        });
+
+        return $order->fresh([
+            'user',
+            'address',
+            'shippingAddress',
+            'outletAddress',
+            'orderProducts.product',
+            'paymentMethod',
+            'returnAndRefund',
+        ]) ?? $order;
+    }
+
+    protected function recalculateOrderDiscountTotals(Order $order, int $decimals, float $previousLineSum): void
+    {
+        $lines = Stock::query()
+            ->where('model_type', Order::class)
+            ->where('model_id', $order->id)
+            ->get();
+
+        $lineDiscountSum = round((float) $lines->sum(fn ($row) => (float) $row->discount), $decimals);
+        $couponPart      = round(max(0, (float) $order->discount - $previousLineSum), $decimals);
+
+        $order->discount = round($couponPart + $lineDiscountSum, $decimals);
+        $order->total    = round(
+            (float) $order->subtotal
+            - (float) $order->discount
+            + (float) $order->tax
+            + (float) $order->shipping_charge,
+            $decimals
+        );
+        if ($order->total < 0) {
+            $order->total = 0;
+        }
+        $order->save();
     }
 
     /**

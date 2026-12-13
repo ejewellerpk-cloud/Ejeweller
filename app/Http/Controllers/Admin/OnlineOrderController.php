@@ -10,6 +10,7 @@ use Maatwebsite\Excel\Facades\Excel;
 use App\Http\Requests\PaginateRequest;
 use App\Http\Requests\OrderStatusRequest;
 use App\Http\Requests\OrderAddressUpdateRequest;
+use App\Http\Requests\OrderLineDiscountRequest;
 use App\Http\Requests\BulkOrderStatusRequest;
 use App\Http\Requests\BulkPaymentStatusRequest;
 use App\Http\Requests\BulkPostExBookRequest;
@@ -41,6 +42,7 @@ class OnlineOrderController extends AdminController implements HasMiddleware
             new Middleware('permission:online-orders', only: ['bulkDestroy']),
             new Middleware('permission:online-orders', only: ['changePaymentStatus']),
             new Middleware('permission:online-orders', only: ['updateAddress']),
+            new Middleware('permission:online-orders', only: ['applyLineDiscount']),
             new Middleware('permission:online-orders', only: ['destroy']),
         ];
     }
@@ -112,6 +114,18 @@ class OnlineOrderController extends AdminController implements HasMiddleware
     ): \Illuminate\Http\Response|OrderDetailsResource|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory {
         try {
             return new OrderDetailsResource($this->orderService->updateAddress($order, $request));
+        } catch (Exception $exception) {
+            return response(['status' => false, 'message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function applyLineDiscount(
+        Order $order,
+        int $stock,
+        OrderLineDiscountRequest $request
+    ): \Illuminate\Http\Response|OrderDetailsResource|\Illuminate\Contracts\Foundation\Application|\Illuminate\Contracts\Routing\ResponseFactory {
+        try {
+            return new OrderDetailsResource($this->orderService->applyLineDiscount($order, $stock, $request));
         } catch (Exception $exception) {
             return response(['status' => false, 'message' => $exception->getMessage()], 422);
         }

@@ -70,6 +70,9 @@
                             <td>
                                 <p class="item-name">{{ product.product_name }}</p>
                                 <p v-if="product.variation_names" class="item-var">{{ product.variation_names }}</p>
+                                <p v-if="Number(product.discount) > 0" class="item-disc">
+                                    Discount: {{ product.discount_label || product.discount_currency_price }}
+                                </p>
                                 <p v-if="product.product_tax && product.product_tax.length > 0"
                                     v-for="tax in product.product_tax" :key="tax.tax_name" class="item-var">
                                     {{ tax.tax_name }} ({{ tax.tax_rate }}%)
@@ -90,7 +93,7 @@
                             <td>{{ $t('label.tax_fee') }}</td>
                             <td>{{ order.tax_currency_price }}</td>
                         </tr>
-                        <tr>
+                        <tr v-if="Number(order.discount) > 0 || hasLineDiscount">
                             <td>{{ $t('label.discount') }}</td>
                             <td>{{ order.discount_currency_price }}</td>
                         </tr>
@@ -220,6 +223,10 @@ export default {
             return [address.address, address.city, address.state, address.country, address.zip_code]
                 .filter(Boolean)
                 .join(', ');
+        },
+        hasLineDiscount: function () {
+            const list = Array.isArray(this.orderProducts) ? this.orderProducts : [];
+            return list.some((row) => Number(row?.discount) > 0);
         },
         paymentTypeLabel: function () {
             const order = this.order || {};
@@ -438,6 +445,13 @@ export default {
     font-size: 11px;
     line-height: 14px;
     color: #6B7280;
+}
+.item-disc {
+    margin: 3px 0 0;
+    font-size: 11px;
+    line-height: 14px;
+    font-weight: 700;
+    color: #1A2744;
 }
 .invoice-totals {
     width: 100%;
