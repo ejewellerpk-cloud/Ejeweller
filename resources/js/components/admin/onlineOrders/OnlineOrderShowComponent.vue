@@ -28,7 +28,7 @@
                         <li class="text-xs">
                             {{ $t('label.payment_type') }}:
                             <span class="text-heading">
-                                {{ order.payment_method_name }}
+                                {{ paymentTypeLabel }}
                             </span>
                         </li>
                         <li class="text-xs">
@@ -36,6 +36,24 @@
                             <span class="text-heading">
                                 {{ orderTypeEnumArray[order.order_type] }}
                             </span>
+                        </li>
+                        <li class="text-xs" v-if="customerDisplayName">
+                            {{ $t('label.customer') }}:
+                            <span class="text-heading">{{ customerDisplayName }}</span>
+                        </li>
+                        <li class="text-xs" v-if="customerPhoneDisplay">
+                            {{ $t('label.phone') }}:
+                            <a
+                                v-if="customerWhatsappUrl"
+                                :href="customerWhatsappUrl"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="font-medium text-[#25D366] hover:underline"
+                                :title="'Open WhatsApp chat'"
+                            >
+                                {{ customerPhoneDisplay }}
+                            </a>
+                            <span v-else class="text-heading">{{ customerPhoneDisplay }}</span>
                         </li>
                     </ul>
                 </div>
@@ -55,6 +73,8 @@
                         <i class="fa-brands fa-whatsapp"></i>
                         <span class="text-sm capitalize text-white">WhatsApp</span>
                     </button>
+                    <OnlineOrderReceiptComponent :order="order" :orderProducts="orderProducts" :orderUser="orderUser"
+                        :orderAddress="orderAddress" />
                     <button
                         type="button"
                         :disabled="slipPrintLoading"
@@ -190,6 +210,8 @@
                         <i class="fa-solid fa-truck"></i>
                         <span class="text-sm capitalize text-white">{{ $t('button.cancel_postex') || 'Cancel PostEx' }}</span>
                     </button>
+                    <OnlineOrderReceiptComponent :order="order" :orderProducts="orderProducts" :orderUser="orderUser"
+                        :orderAddress="orderAddress" />
                     <button
                         type="button"
                         :disabled="slipPrintLoading"
@@ -436,7 +458,16 @@
                             </li>
                             <li class="flex items-center gap-2.5" v-if="entry.address.phone">
                                 <i class="lab lab-line-call-calling lab-font-size-14"></i>
-                                <span class="text-xs" dir="ltr">{{ formatPhone(entry.address.country_code, entry.address.phone) }}</span>
+                                <a
+                                    v-if="whatsappUrl(entry.address.country_code, entry.address.phone)"
+                                    :href="whatsappUrl(entry.address.country_code, entry.address.phone)"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="text-xs font-medium text-[#25D366] hover:underline"
+                                    dir="ltr"
+                                    :title="'Open WhatsApp chat'"
+                                >{{ formatPhone(entry.address.country_code, entry.address.phone) }}</a>
+                                <span v-else class="text-xs" dir="ltr">{{ formatPhone(entry.address.country_code, entry.address.phone) }}</span>
                             </li>
 
                             <li class="flex items-center gap-2.5">
@@ -477,7 +508,16 @@
                             </li>
                             <li v-if="orderUser.phone" class="flex items-center gap-2.5">
                                 <i class="lab lab-line-call-calling lab-font-size-14"></i>
-                                <span class="text-xs" dir="ltr">{{ formatPhone(orderUser.country_code, orderUser.phone) }}</span>
+                                <a
+                                    v-if="whatsappUrl(orderUser.country_code, orderUser.phone)"
+                                    :href="whatsappUrl(orderUser.country_code, orderUser.phone)"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="text-xs font-medium text-[#25D366] hover:underline"
+                                    dir="ltr"
+                                    :title="'Open WhatsApp chat'"
+                                >{{ formatPhone(orderUser.country_code, orderUser.phone) }}</a>
+                                <span v-else class="text-xs" dir="ltr">{{ formatPhone(orderUser.country_code, orderUser.phone) }}</span>
                             </li>
                             <li class="flex items-center gap-2.5">
                                 <i class="lab lab-line-location lab-font-size-14"></i>
@@ -514,6 +554,7 @@ import paymentStatusEnum from "../../../enums/modules/paymentStatusEnum";
 import addressTypeEnum from "../../../enums/modules/addressTypeEnum";
 import orderStatusEnum from "../../../enums/modules/orderStatusEnum";
 import orderTypeEnum from "../../../enums/modules/orderTypeEnum";
+import paymentTypeEnum from "../../../enums/modules/paymentTypeEnum";
 import alertService from "../../../services/alertService";
 import axios from "axios";
 import activityEnum from "../../../enums/modules/activityEnum";
@@ -669,6 +710,36 @@ export default {
                 || this.order?.status === orderStatusEnum.REJECTED;
             return canceled && !!this.order?.postex_tracking_number && !this.isPostExAlreadyCancelled;
         },
+        shippingAddress: function () {
+            const list = Array.isArray(this.orderAddress) ? this.orderAddress : [];
+            return list.find((a) => Number(a.address_type) === Number(addressTypeEnum.SHIPPING))
+                || list[0]
+                || null;
+        },
+        customerDisplayName: function () {
+            return this.shippingAddress?.full_name || this.orderUser?.name || '';
+        },
+        customerPhoneDisplay: function () {
+            if (this.shippingAddress?.phone) {
+                return this.formatPhone(this.shippingAddress.country_code, this.shippingAddress.phone);
+            }
+            return this.formatPhone(this.orderUser?.country_code, this.orderUser?.phone);
+        },
+        customerWhatsappUrl: function () {
+            if (this.shippingAddress?.phone) {
+                return appService.whatsappUrl(this.shippingAddress.country_code, this.shippingAddress.phone);
+            }
+            return appService.whatsappUrl(this.orderUser?.country_code, this.orderUser?.phone);
+        },
+        paymentTypeLabel: function () {
+            const order = this.order || {};
+            if (order.is_cod || Number(order.payment_method) === paymentTypeEnum.CASH_ON_DELIVERY) {
+                return this.$t('label.cash_on_delivery');
+            }
+            return order.payment_method_name
+                || order.swich_payin?.method_label
+                || '';
+        },
     },
     mounted() {
         this.loading.isActive = true;
@@ -720,6 +791,9 @@ export default {
         },
         formatPhone(countryCode, phone) {
             return appService.formatPhone(countryCode, phone);
+        },
+        whatsappUrl(countryCode, phone) {
+            return appService.whatsappUrl(countryCode, phone);
         },
         printShippingSlip: async function () {
             if (!this.order?.id) {

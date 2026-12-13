@@ -227,6 +227,15 @@ export default {
         return `${code}${number}`;
     },
 
+    whatsappUrl: function (countryCode, phone) {
+        const formatted = this.formatPhone(countryCode, phone);
+        const digits = String(formatted || '').replace(/\D/g, '');
+        if (!digits) {
+            return '';
+        }
+        return `https://wa.me/${digits}`;
+    },
+
     textShortener: function (text, number = 30) {
         if (text) {
             if (!(text.length < number)) {

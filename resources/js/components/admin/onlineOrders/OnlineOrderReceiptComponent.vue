@@ -1,12 +1,19 @@
 <template>
-    <button type="button" v-print="printObj"
-        class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-primary">
-        <i class="lab lab-line-printer lab-font-size-16 text-white"></i>
-        <span class="text-sm capitalize text-white"> {{ $t('button.print_invoice') }}</span>
-    </button>
+    <div class="flex flex-wrap items-center gap-3">
+        <button type="button" v-print="printObj"
+            class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-primary">
+            <i class="lab lab-line-printer lab-font-size-16 text-white"></i>
+            <span class="text-sm capitalize text-white"> {{ $t('button.print_invoice') }}</span>
+        </button>
+        <button type="button" :disabled="jpegDownloading" @click="downloadJpeg"
+            class="flex items-center justify-center gap-2 px-4 h-[38px] rounded shadow-db-card bg-heading">
+            <i class="fa-solid fa-download text-white"></i>
+            <span class="text-sm capitalize text-white">{{ $t('button.download_jpeg') || 'Download JPEG' }}</span>
+        </button>
+    </div>
 
     <div id="receipt" class="modal">
-        <div class="modal-dialog max-w-[302px] rounded-none" id="print">
+        <div class="modal-dialog max-w-[302px] rounded-none bg-white" id="print">
             <div class="modal-body">
                 <div class="text-center pb-3.5 border-b border-dashed border-gray-400">
                     <h3 class="font-bold mb-1">{{ company.company_name }}</h3>
@@ -126,7 +133,7 @@
                             </tr>
                             <tr>
                                 <td class="pt-1 pb-1 pr-1">{{ $t('label.payment_type') }}:</td>
-                                <td class="pt-1 pb-1">{{ order.payment_method_name }}</td>
+                                <td class="pt-1 pb-1">{{ paymentTypeLabel }}</td>
                             </tr>
                             <tr>
                                 <td class="pt-1 pb-1 pr-1">{{ $t('label.order_date_time') }}:</td>
@@ -136,54 +143,24 @@
                     </table>
                 </div>
 
-                <div v-for="address in orderAddress">
-                    <div class="text-xs py-1 border-b border-dashed border-gray-400 text-heading"
-                        v-if="address.address_type === enums.addressTypeEnum.SHIPPING">
-                        <table>
-                            <tbody>
-                                <tr>
-                                    <td class="pt-1 pb-1 pr-1">{{ $t('label.customer') }}:</td>
-                                    <td class="pt-1 pb-1">{{ address.full_name }}</td>
-                                </tr>
-                                <tr>
-                                    <td class="pt-1 pb-1 pr-1">{{ $t('label.phone') }}:</td>
-                                    <td class="pt-1 pb-1">{{ formatPhone(address.country_code, address.phone) }}</td>
-                                </tr>
-                                <tr v-if="order.order_type === enums.orderTypeEnum.DELIVERY">
-                                    <td class="pt-1 pb-1 pr-1">{{ $t('label.address') }}:</td>
-                                    <td class="pt-1 pb-1">
-                                        <span v-if="address.address">{{ address.address }},</span>
-                                        <span v-if="address.city">{{ address.city }},</span>
-                                        <span v-if="address.state">{{ address.state }},</span>
-                                        <span v-if="address.country">{{ address.country }},</span>
-                                        <span v-if="address.zip_code">{{ address.zip_code }}</span>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-                <div class="text-xs py-1 border-b border-dashed border-gray-400 text-heading"
-                    v-if="order.order_type === enums.orderTypeEnum.PICK_UP">
+                <div class="text-xs py-1 border-b border-dashed border-gray-400 text-heading">
                     <table>
                         <tbody>
                             <tr>
-                                <td class="pt-1 pb-1 pr-1">{{ $t('label.customer') }}:</td>
-                                <td class="pt-1 pb-1">{{ orderUser.name }}</td>
+                                <td class="pt-1 pb-1 pr-1 align-top">{{ $t('label.customer') }}:</td>
+                                <td class="pt-1 pb-1">{{ invoiceCustomerName }}</td>
                             </tr>
-                            <tr>
-                                <td class="pt-1 pb-1 pr-1">{{ $t('label.phone') }}:</td>
-                                <td class="pt-1 pb-1">{{ formatPhone(orderUser.country_code, orderUser.phone) }}</td>
+                            <tr v-if="invoiceCustomerPhone">
+                                <td class="pt-1 pb-1 pr-1 align-top">{{ $t('label.phone') }}:</td>
+                                <td class="pt-1 pb-1">{{ invoiceCustomerPhone }}</td>
                             </tr>
-                            <tr>
-                                <td class="pt-1 pb-1 pr-1">{{ $t('label.outlet') }}:</td>
-                                <td class="pt-1 pb-1">
-                                    <span v-if="outletAddress.address">{{ outletAddress.address }},</span>
-                                    <span v-if="outletAddress.city">{{ outletAddress.city }},</span>
-                                    <span v-if="outletAddress.state">{{ outletAddress.state }},</span>
-                                    <span v-if="outletAddress.country">{{ outletAddress.country }},</span>
-                                    <span v-if="outletAddress.zip_code">{{ outletAddress.zip_code }}</span>
-                                </td>
+                            <tr v-if="invoiceAddressLine">
+                                <td class="pt-1 pb-1 pr-1 align-top">{{ $t('label.address') }}:</td>
+                                <td class="pt-1 pb-1">{{ invoiceAddressLine }}</td>
+                            </tr>
+                            <tr v-else-if="order.order_type === enums.orderTypeEnum.PICK_UP">
+                                <td class="pt-1 pb-1 pr-1 align-top">{{ $t('label.outlet') }}:</td>
+                                <td class="pt-1 pb-1">{{ invoiceOutletLine }}</td>
                             </tr>
                         </tbody>
                     </table>
@@ -213,6 +190,7 @@ import print from "vue3-print-nb";
 import appService from "../../../services/appService";
 import orderTypeEnum from "../../../enums/modules/orderTypeEnum";
 import addressTypeEnum from "../../../enums/modules/addressTypeEnum";
+import paymentTypeEnum from "../../../enums/modules/paymentTypeEnum";
 
 export default {
     name: "OnlineOrderReceiptComponent",
@@ -227,6 +205,7 @@ export default {
     },
     data() {
         return {
+            jpegDownloading: false,
             loading: {
                 isActive: false
             },
@@ -253,11 +232,95 @@ export default {
         },
         outletAddress: function () {
             return this.$store.getters['onlineOrder/outletAddress'];
-        }
+        },
+        addressList: function () {
+            const raw = this.orderAddress;
+            if (Array.isArray(raw)) {
+                return raw;
+            }
+            if (raw && typeof raw === 'object') {
+                return Object.values(raw).filter((row) => row && typeof row === 'object');
+            }
+            return [];
+        },
+        shippingAddress: function () {
+            return this.addressList.find((a) => Number(a.address_type) === Number(addressTypeEnum.SHIPPING))
+                || this.addressList[0]
+                || null;
+        },
+        invoiceCustomerName: function () {
+            return this.shippingAddress?.full_name || this.orderUser?.name || '';
+        },
+        invoiceCustomerPhone: function () {
+            if (this.shippingAddress) {
+                return this.formatPhone(this.shippingAddress.country_code, this.shippingAddress.phone);
+            }
+            return this.formatPhone(this.orderUser?.country_code, this.orderUser?.phone);
+        },
+        invoiceAddressLine: function () {
+            const address = this.shippingAddress;
+            if (!address) {
+                return '';
+            }
+            return [address.address, address.city, address.state, address.country, address.zip_code]
+                .filter(Boolean)
+                .join(', ');
+        },
+        invoiceOutletLine: function () {
+            const address = this.outletAddress || {};
+            return [address.address, address.city, address.state, address.country, address.zip_code]
+                .filter(Boolean)
+                .join(', ');
+        },
+        paymentTypeLabel: function () {
+            const order = this.order || {};
+            if (order.is_cod || Number(order.payment_method) === paymentTypeEnum.CASH_ON_DELIVERY) {
+                return this.$t('label.cash_on_delivery');
+            }
+            return order.payment_method_name
+                || order.swich_payin?.method_label
+                || this.$t('label.payment_type');
+        },
     },
     methods: {
         formatPhone(countryCode, phone) {
             return appService.formatPhone(countryCode, phone);
+        },
+        async downloadJpeg() {
+            const source = document.getElementById('print');
+            if (!source || this.jpegDownloading) {
+                return;
+            }
+            this.jpegDownloading = true;
+            const receipt = document.getElementById('receipt');
+            const prevReceipt = receipt ? receipt.getAttribute('style') : null;
+            if (receipt) {
+                receipt.style.cssText = 'display:block !important;position:fixed;left:-12000px;top:0;opacity:1;visibility:visible;z-index:-1;';
+            }
+            try {
+                const html2canvas = (await import('html2canvas')).default;
+                const canvas = await html2canvas(source, {
+                    backgroundColor: '#ffffff',
+                    scale: 2,
+                    useCORS: true,
+                });
+                const link = document.createElement('a');
+                const serial = this.order?.order_serial_no || this.order?.id || 'invoice';
+                link.download = `invoice-${serial}.jpg`;
+                link.href = canvas.toDataURL('image/jpeg', 0.92);
+                link.click();
+            } catch (e) {
+                console.error(e);
+            } finally {
+                if (receipt) {
+                    if (prevReceipt === null) {
+                        receipt.removeAttribute('style');
+                    } else {
+                        receipt.setAttribute('style', prevReceipt);
+                    }
+                }
+                this.jpegDownloading = false;
+            }
         },
     },
 }
