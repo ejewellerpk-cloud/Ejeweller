@@ -5134,11 +5134,14 @@ class MarketingCampaignService
     }
 
     /**
-     * Create Meta ads inside an existing ad set from planner creative settings.
+     * Create or update Meta ads inside an existing ad set from planner creative settings.
+     * Pass $reuseAdIds (FIFO queue of existing Meta ad IDs) to replace creatives in-place
+     * instead of spawning duplicate ads on Push live.
      *
      * @param  \Illuminate\Support\Collection|array  $products
      * @param  list<string>  $errors
-     * @return array{first_ad_id:?string,first_creative_id:?string,ads_created:int}
+     * @param  list<string>  $reuseAdIds  Mutated: consumed IDs removed; leftovers should be archived by caller
+     * @return array{first_ad_id:?string,first_creative_id:?string,ads_created:int,ads_updated:int}
      */
     private function createAdsForDraftInMetaAdset(
         MarketingCampaignAdset $draft,
@@ -5155,7 +5158,8 @@ class MarketingCampaignService
         string $creativeFormat,
         array &$errors,
         bool &$billingBlocked,
-        string $adStatus = 'PAUSED'
+        string $adStatus = 'PAUSED',
+        array &$reuseAdIds = []
     ): array {
         $adStatus = strtoupper($adStatus) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
         $creativeFormat = $this->normalizeCreativeFormat($creativeFormat);
@@ -5174,13 +5178,15 @@ class MarketingCampaignService
                 $ctaType,
                 $errors,
                 $billingBlocked,
-                $adStatus
+                $adStatus,
+                $reuseAdIds
             );
         }
 
         $firstAdId = null;
         $firstCreativeId = null;
         $adsCreated = 0;
+        $adsUpdated = 0;
 
         $targeting = is_array($draft->targeting) ? $draft->targeting : [];
         foreach ($products as $product) {
@@ -5218,6 +5224,7 @@ class MarketingCampaignService
                 $creativeLabel = count($videoIds) > 1
                     ? ($product->name . ' · video ' . ($videoIndex + 1))
                     : ($product->name . ' · video');
+                $reuseId = array_shift($reuseAdIds) ?: null;
                 // Meta ad/creative names = product title only (not campaign/ad set name).
                 $createdAd = $this->createMetaLinkAd(
                     $token,
@@ -5238,13 +5245,15 @@ class MarketingCampaignService
                     $billingBlocked,
                     $product->name,
                     $urlTags,
-                    $adStatus
+                    $adStatus,
+                    $reuseId
                 );
                 if ($billingBlocked) {
                     return [
                         'first_ad_id' => $firstAdId,
                         'first_creative_id' => $firstCreativeId,
                         'ads_created' => $adsCreated,
+                        'ads_updated' => $adsUpdated,
                     ];
                 }
                 if (!$createdAd) {
@@ -5252,7 +5261,11 @@ class MarketingCampaignService
                 }
                 $firstAdId = $firstAdId ?: $createdAd['ad_id'];
                 $firstCreativeId = $firstCreativeId ?: $createdAd['creative_id'];
-                $adsCreated++;
+                if (!empty($createdAd['updated'])) {
+                    $adsUpdated++;
+                } else {
+                    $adsCreated++;
+                }
             }
 
             foreach ($mediaIds as $mediaIndex => $mediaId) {
@@ -5270,6 +5283,7 @@ class MarketingCampaignService
                 $creativeLabel = count($mediaIds) > 1
                     ? ($product->name . ' · img ' . ($mediaIndex + 1))
                     : $product->name;
+                $reuseId = array_shift($reuseAdIds) ?: null;
                 // Meta ad/creative names = product title only (not campaign/ad set name).
                 $createdAd = $this->createMetaLinkAd(
                     $token,
@@ -5293,13 +5307,15 @@ class MarketingCampaignService
                     $billingBlocked,
                     $product->name,
                     $urlTags,
-                    $adStatus
+                    $adStatus,
+                    $reuseId
                 );
                 if ($billingBlocked) {
                     return [
                         'first_ad_id' => $firstAdId,
                         'first_creative_id' => $firstCreativeId,
                         'ads_created' => $adsCreated,
+                        'ads_updated' => $adsUpdated,
                     ];
                 }
                 if (!$createdAd) {
@@ -5307,7 +5323,11 @@ class MarketingCampaignService
                 }
                 $firstAdId = $firstAdId ?: $createdAd['ad_id'];
                 $firstCreativeId = $firstCreativeId ?: $createdAd['creative_id'];
-                $adsCreated++;
+                if (!empty($createdAd['updated'])) {
+                    $adsUpdated++;
+                } else {
+                    $adsCreated++;
+                }
             }
         }
 
@@ -5315,12 +5335,100 @@ class MarketingCampaignService
             'first_ad_id' => $firstAdId,
             'first_creative_id' => $firstCreativeId,
             'ads_created' => $adsCreated,
+            'ads_updated' => $adsUpdated,
         ];
     }
 
     /**
+     * Collect present Meta ad IDs in an ad set for in-place creative reuse (FIFO).
+     *
+     * @return array{ok:bool,ids:list<string>,blocked?:bool,message?:string,errors?:list<string>}
+     */
+    private function collectReusableMetaAdIdsInAdset(string $token, string $adSetId): array
+    {
+        $list = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$adSetId}/ads", [
+            'access_token' => $token,
+            'fields' => 'id,status,effective_status,updated_time',
+            'limit' => 50,
+        ]);
+        if (!$list->successful()) {
+            $msg = $this->formatMetaError($list);
+            $out = ['ok' => false, 'ids' => [], 'errors' => [$msg]];
+            if ($this->isMetaRateLimitError($list)) {
+                $out['blocked'] = true;
+                $out['message'] = $msg;
+            }
+
+            return $out;
+        }
+
+        $rows = [];
+        foreach (($list->json('data') ?? []) as $row) {
+            $oldId = preg_replace('/\D+/', '', (string) ($row['id'] ?? '')) ?: '';
+            if ($oldId === '') {
+                continue;
+            }
+            $status = strtoupper((string) ($row['status'] ?? ''));
+            $effective = strtoupper((string) ($row['effective_status'] ?? $status));
+            if (in_array($status, ['DELETED', 'ARCHIVED'], true)
+                || in_array($effective, ['DELETED', 'ARCHIVED'], true)) {
+                continue;
+            }
+            $rows[] = [
+                'id' => $oldId,
+                'updated' => (string) ($row['updated_time'] ?? ''),
+            ];
+        }
+        usort($rows, static fn ($a, $b) => strcmp($a['updated'], $b['updated']));
+
+        return [
+            'ok' => true,
+            'ids' => array_values(array_map(static fn ($r) => $r['id'], $rows)),
+        ];
+    }
+
+    /**
+     * Archive leftover Meta ads that were not reused after an in-place refresh.
+     *
+     * @param  list<string>  $adIds
+     * @return array{archived:int,paused:int,errors:list<string>}
+     */
+    private function archiveLeftoverMetaAds(string $token, array $adIds): array
+    {
+        $out = ['archived' => 0, 'paused' => 0, 'errors' => []];
+        foreach ($adIds as $oldId) {
+            $oldId = preg_replace('/\D+/', '', (string) $oldId) ?: '';
+            if ($oldId === '') {
+                continue;
+            }
+            $pause = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$oldId}", [
+                'access_token' => $token,
+                'status' => 'PAUSED',
+            ]);
+            if ($pause->successful()) {
+                $out['paused']++;
+            } elseif ($this->isMetaRateLimitError($pause)) {
+                $out['errors'][] = $oldId . ': ' . $this->formatMetaError($pause);
+                break;
+            }
+            usleep(250000);
+            $archive = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$oldId}", [
+                'access_token' => $token,
+                'status' => 'ARCHIVED',
+            ]);
+            if ($archive->successful()) {
+                $out['archived']++;
+            } else {
+                $out['errors'][] = $oldId . ': archive — ' . $this->formatMetaError($archive);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Create Meta ads for a pushed ad set using current planner image/format settings.
-     * Default: pauses previous ads, then creates new ones (full creative refresh).
+     * Default: update creatives on the same Meta ad_id (in-place); archive only leftovers.
      * Pass preserveExistingAds=true to only append new ads (PAUSED) without changing old ones.
      * Pass onlyProductIds to create ads just for those products (used by copy-into-adset).
      *
@@ -5397,33 +5505,30 @@ class MarketingCampaignService
             ]);
         }
 
+        $reuseAdIds = [];
         $paused = 0;
         $archived = 0;
         if (! $preserveExistingAds) {
-            $retire = $this->retireExistingMetaAdsInAdset($token, $adSetId);
-            $paused = (int) ($retire['paused'] ?? 0);
-            $archived = (int) ($retire['archived'] ?? 0);
-            // Rate-limit / partial retire left ACTIVE ads → creating more would duplicate in Ads Manager.
-            if (!empty($retire['blocked'])) {
+            $collect = $this->collectReusableMetaAdIdsInAdset($token, $adSetId);
+            if (!empty($collect['blocked'])) {
                 return [
                     'ok' => false,
-                    'message' => $retire['message'] ?? 'Could not retire old Meta ads before refresh (API limit). Wait a minute and try again.',
-                    'errors' => $retire['errors'] ?? [],
-                    'paused_old' => $paused,
-                    'archived_old' => $archived,
+                    'message' => $collect['message'] ?? 'Could not list existing Meta ads (API limit). Wait a minute and try again.',
+                    'errors' => $collect['errors'] ?? [],
+                    'paused_old' => 0,
+                    'archived_old' => 0,
                 ];
             }
-            if (!empty($retire['failed_ids'])) {
+            if (!($collect['ok'] ?? false)) {
                 return [
                     'ok' => false,
-                    'message' => 'Could not pause/archive '
-                        . count($retire['failed_ids'])
-                        . ' existing ad(s) before creating new ones. Wait for Meta rate limits, then retry Push live.',
-                    'errors' => $retire['errors'] ?? [],
-                    'paused_old' => $paused,
-                    'archived_old' => $archived,
+                    'message' => ($collect['errors'][0] ?? 'Could not list existing Meta ads before refresh.'),
+                    'errors' => $collect['errors'] ?? [],
+                    'paused_old' => 0,
+                    'archived_old' => 0,
                 ];
             }
+            $reuseAdIds = $collect['ids'];
         }
 
         $base = rtrim((string) config('app.url'), '/');
@@ -5452,7 +5557,8 @@ class MarketingCampaignService
             $creativeFormat,
             $errors,
             $billingBlocked,
-            $adStatus
+            $adStatus,
+            $reuseAdIds
         );
 
         if ($billingBlocked) {
@@ -5463,12 +5569,26 @@ class MarketingCampaignService
                 'errors' => $errors,
             ];
         }
-        if (($result['ads_created'] ?? 0) < 1) {
+
+        $adsUpdated = (int) ($result['ads_updated'] ?? 0);
+        $adsCreated = (int) ($result['ads_created'] ?? 0);
+        if (($adsUpdated + $adsCreated) < 1) {
             return [
                 'ok' => false,
-                'message' => $errors[0] ?? 'Could not create new creatives on Meta.',
+                'message' => $errors[0] ?? 'Could not update creatives on Meta.',
                 'errors' => $errors,
             ];
+        }
+
+        // Unused previous ads (fewer creatives than before) → archive so Ads Manager stays clean.
+        if (! $preserveExistingAds && $reuseAdIds !== []) {
+            $leftover = $this->archiveLeftoverMetaAds($token, $reuseAdIds);
+            $paused = (int) ($leftover['paused'] ?? 0);
+            $archived = (int) ($leftover['archived'] ?? 0);
+            foreach (($leftover['errors'] ?? []) as $err) {
+                $errors[] = $err;
+            }
+            $reuseAdIds = [];
         }
 
         $adsetActivated = false;
@@ -5476,7 +5596,7 @@ class MarketingCampaignService
             $enable = $this->setAdsetStatus($campaign, $adset->fresh(), 'ACTIVE');
             $adsetActivated = (bool) ($enable['ok'] ?? false);
             if (!$adsetActivated && !empty($enable['message'])) {
-                $errors[] = 'Ads created live but ad set enable failed: ' . $enable['message'];
+                $errors[] = 'Ads updated live but ad set enable failed: ' . $enable['message'];
             }
         }
 
@@ -5496,13 +5616,20 @@ class MarketingCampaignService
 
         $statusLabel = $activate ? 'ACTIVE (live)' : 'PAUSED';
         if ($preserveExistingAds) {
-            $msg = "Added {$result['ads_created']} new ad(s) ({$statusLabel}). Existing ads were left unchanged.";
+            $msg = "Added {$adsCreated} new ad(s) ({$statusLabel}). Existing ads were left unchanged.";
         } else {
-            $msg = "Updated creatives on Meta: {$result['ads_created']} new ad(s) ({$statusLabel})";
+            $parts = [];
+            if ($adsUpdated > 0) {
+                $parts[] = "{$adsUpdated} existing ad(s) updated in-place";
+            }
+            if ($adsCreated > 0) {
+                $parts[] = "{$adsCreated} new ad(s) created";
+            }
+            $msg = 'Meta creatives: ' . implode(', ', $parts) . " ({$statusLabel})";
             if ($archived > 0) {
-                $msg .= ", {$archived} old ad(s) archived";
+                $msg .= ", {$archived} leftover ad(s) archived";
             } elseif ($paused > 0) {
-                $msg .= ", {$paused} old ad(s) paused";
+                $msg .= ", {$paused} leftover ad(s) paused";
             }
             $msg .= '.';
         }
@@ -5512,7 +5639,8 @@ class MarketingCampaignService
 
         return [
             'ok' => true,
-            'ads_created' => $result['ads_created'],
+            'ads_created' => $adsCreated,
+            'ads_updated' => $adsUpdated,
             'paused_old' => $paused,
             'archived_old' => $archived,
             'activated' => $activate,
@@ -5531,7 +5659,8 @@ class MarketingCampaignService
      *
      * @param  \Illuminate\Support\Collection|array  $products
      * @param  list<string>  $errors
-     * @return array{first_ad_id:?string,first_creative_id:?string,ads_created:int}
+     * @param  list<string>  $reuseAdIds
+     * @return array{first_ad_id:?string,first_creative_id:?string,ads_created:int,ads_updated:int}
      */
     private function pushCarouselAdsForDraft(
         MarketingCampaignAdset $draft,
@@ -5547,7 +5676,8 @@ class MarketingCampaignService
         string $ctaType,
         array &$errors,
         bool &$billingBlocked,
-        string $adStatus = 'PAUSED'
+        string $adStatus = 'PAUSED',
+        array &$reuseAdIds = []
     ): array {
         $adStatus = strtoupper($adStatus) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
         $cards = [];
@@ -5617,7 +5747,8 @@ class MarketingCampaignService
                 $fallbackFormat,
                 $errors,
                 $billingBlocked,
-                $adStatus
+                $adStatus,
+                $reuseAdIds
             );
         }
 
@@ -5626,6 +5757,7 @@ class MarketingCampaignService
         $firstAdId = null;
         $firstCreativeId = null;
         $adsCreated = 0;
+        $adsUpdated = 0;
         $primaryProduct = $products instanceof \Illuminate\Support\Collection
             ? $products->first()
             : (is_array($products) ? ($products[0] ?? null) : null);
@@ -5657,6 +5789,7 @@ class MarketingCampaignService
             $label = count($chunks) > 1
                 ? ($productTitle . ' · carousel ' . ($chunkIndex + 1))
                 : ($productTitle . ' · carousel');
+            $reuseId = array_shift($reuseAdIds) ?: null;
             $createdAd = $this->createMetaLinkAd(
                 $token,
                 $accountId,
@@ -5676,7 +5809,8 @@ class MarketingCampaignService
                 $billingBlocked,
                 $productTitle,
                 $urlTags,
-                $adStatus
+                $adStatus,
+                $reuseId
             );
             if ($billingBlocked) {
                 break;
@@ -5686,22 +5820,28 @@ class MarketingCampaignService
             }
             $firstAdId = $firstAdId ?: $createdAd['ad_id'];
             $firstCreativeId = $firstCreativeId ?: $createdAd['creative_id'];
-            $adsCreated++;
+            if (!empty($createdAd['updated'])) {
+                $adsUpdated++;
+            } else {
+                $adsCreated++;
+            }
         }
 
         return [
             'first_ad_id' => $firstAdId,
             'first_creative_id' => $firstCreativeId,
             'ads_created' => $adsCreated,
+            'ads_updated' => $adsUpdated,
         ];
     }
 
     /**
-     * Create a Meta adcreative + ad from object_story_spec attempts.
+     * Create a Meta adcreative, then either attach it to an existing ad (in-place)
+     * or create a new ad. Creative content itself is immutable on Meta — replace via creative_id.
      *
      * @param  list<array<string, mixed>>  $storySpecs
      * @param  list<string>  $errors
-     * @return array{ad_id:string,creative_id:string}|null
+     * @return array{ad_id:string,creative_id:string,updated:bool}|null
      */
     private function createMetaLinkAd(
         string $token,
@@ -5715,7 +5855,8 @@ class MarketingCampaignService
         bool &$billingBlocked,
         string $errorPrefix,
         string $urlTags = '',
-        string $adStatus = 'PAUSED'
+        string $adStatus = 'PAUSED',
+        ?string $reuseAdId = null
     ): ?array {
         unset($pageId);
         $adStatus = strtoupper($adStatus) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
@@ -5756,9 +5897,35 @@ class MarketingCampaignService
             return null;
         }
 
+        $safeName = $this->sanitizeMetaAdText($adName, 100);
+        $reuseAdId = $reuseAdId !== null ? (preg_replace('/\D+/', '', $reuseAdId) ?: null) : null;
+
+        // Keep the same Meta ad_id — swap creative only (learning / social proof preserved).
+        $failedReuseId = null;
+        if ($reuseAdId) {
+            $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$reuseAdId}", [
+                'access_token' => $token,
+                'name' => $safeName,
+                'creative' => json_encode(['creative_id' => $creativeId]),
+                'status' => $adStatus,
+            ]);
+            if ($adRes->successful()) {
+                return ['ad_id' => $reuseAdId, 'creative_id' => $creativeId, 'updated' => true];
+            }
+            // Missing/deleted ad → fall through to create a new one.
+            $errors[] = $errorPrefix . ': reuse ad ' . $reuseAdId . ' — ' . $this->formatMetaError($adRes)
+                . ' (creating new ad instead)';
+            if ($this->isMetaBillingError($adRes)) {
+                $billingBlocked = true;
+
+                return null;
+            }
+            $failedReuseId = $reuseAdId;
+        }
+
         $adRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/ads", [
             'access_token' => $token,
-            'name' => $this->sanitizeMetaAdText($adName, 100),
+            'name' => $safeName,
             'adset_id' => $adSetId,
             'creative' => json_encode(['creative_id' => $creativeId]),
             'status' => $adStatus,
@@ -5778,7 +5945,20 @@ class MarketingCampaignService
             return null;
         }
 
-        return ['ad_id' => $adId, 'creative_id' => $creativeId];
+        // Old ad could not be updated — archive it so Ads Manager does not keep a stale duplicate.
+        if ($failedReuseId) {
+            $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$failedReuseId}", [
+                'access_token' => $token,
+                'status' => 'PAUSED',
+            ]);
+            usleep(200000);
+            $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$failedReuseId}", [
+                'access_token' => $token,
+                'status' => 'ARCHIVED',
+            ]);
+        }
+
+        return ['ad_id' => $adId, 'creative_id' => $creativeId, 'updated' => false];
     }
 
     /**

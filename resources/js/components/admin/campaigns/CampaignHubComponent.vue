@@ -5981,8 +5981,8 @@ export default {
                 variant: 'meta',
                 title: activate ? 'Save & push live on Meta?' : 'Update creatives on Meta?',
                 message: activate
-                    ? 'Old ads in this ad set will be paused/archived first (so Ads Manager does not stack duplicates). New ads will be created ACTIVE from your current copy/images, and this ad set will be enabled.'
-                    : 'Old ads in this ad set will be paused/archived first. New ads will be created PAUSED from your current copy/images.',
+                    ? 'Same Meta ads stay (same ad IDs). Only the creative/copy/images are replaced in-place and set ACTIVE. Extra old ads (if any) are archived. Learning is preserved.'
+                    : 'Same Meta ads stay (same ad IDs). Only the creative/copy/images are replaced in-place and left PAUSED. Extra old ads (if any) are archived.',
                 confirmLabel: activate ? 'Push live' : 'Update paused',
                 cancelLabel: 'Cancel',
             });
