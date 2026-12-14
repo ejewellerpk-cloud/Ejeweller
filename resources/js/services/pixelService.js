@@ -26,20 +26,33 @@ function setCookie(name, value, days = 90) {
 /**
  * Persist fbclid into Meta's _fbc cookie so CAPI can attribute paid clicks.
  * Format: fb.1.{creationTime}.{fbclid}
+ * Also stash in sessionStorage so SPA navigations / cookie stripping still keep fbc for CAPI.
  */
 function ensureFbcFromUrl() {
     try {
         const params = new URLSearchParams(window.location.search || '');
         const fbclid = params.get('fbclid');
-        if (!fbclid) {
-            return getCookie('_fbc');
+        let fbc = getCookie('_fbc') || '';
+
+        if (!fbc) {
+            try {
+                fbc = sessionStorage.getItem('meta_fbc') || '';
+            } catch (e) { /* ignore */ }
         }
-        const existing = getCookie('_fbc');
-        if (existing && existing.indexOf(fbclid) !== -1) {
-            return existing;
+
+        if (fbclid) {
+            if (!fbc || fbc.indexOf(fbclid) === -1) {
+                fbc = `fb.1.${Date.now()}.${fbclid}`;
+            }
         }
-        const fbc = `fb.1.${Date.now()}.${fbclid}`;
-        setCookie('_fbc', fbc);
+
+        if (fbc) {
+            setCookie('_fbc', fbc);
+            try {
+                sessionStorage.setItem('meta_fbc', fbc);
+            } catch (e) { /* ignore */ }
+        }
+
         return fbc;
     } catch (e) {
         return getCookie('_fbc');

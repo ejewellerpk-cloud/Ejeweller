@@ -117,12 +117,14 @@ class ProductCategoryService
     public function store(ProductCategoryRequest $request)
     {
         try {
-            $categorySlug = Str::slug($request->name);
-            $slug = ProductCategory::where('slug', $categorySlug)->first();
-            if ($slug) {
-                $categorySlug = Str::slug($request->name) . $request->parent_id;
-            }
-            $productCategory = ProductCategory::create(Arr::except($request->validated(), 'parent_id') + ['slug' => $categorySlug, 'parent_id' => $request->parent_id == 'NULL' ? NULL : $request->parent_id]);
+            $parentId = $this->normalizeParentId($request->parent_id);
+            $categorySlug = $this->uniqueCategorySlug($request->name, $parentId);
+            $productCategory = ProductCategory::create(
+                Arr::except($request->validated(), 'parent_id') + [
+                    'slug' => $categorySlug,
+                    'parent_id' => $parentId,
+                ]
+            );
             if ($request->image) {
                 $productCategory->addMediaFromRequest('image')->toMediaCollection('product-category');
             }
@@ -141,12 +143,14 @@ class ProductCategoryService
     public function update(ProductCategoryRequest $request, ProductCategory $productCategory): ProductCategory
     {
         try {
-            $categorySlug = Str::slug($request->name);
-            $slug = ProductCategory::where('slug', $categorySlug)->first();
-            if ($slug) {
-                $categorySlug = Str::slug($request->name) . $request->parent_id;
-            }
-            $productCategory->update(Arr::except($request->validated(), 'parent_id') + ['slug' => $categorySlug, 'parent_id' => $request->parent_id == 'NULL' ? NULL : $request->parent_id]);
+            $parentId = $this->normalizeParentId($request->parent_id);
+            $categorySlug = $this->uniqueCategorySlug($request->name, $parentId, (int) $productCategory->id);
+            $productCategory->update(
+                Arr::except($request->validated(), 'parent_id') + [
+                    'slug' => $categorySlug,
+                    'parent_id' => $parentId,
+                ]
+            );
             if ($request->image) {
                 $productCategory->clearMediaCollection('product-category');
                 $productCategory->addMediaFromRequest('image')->toMediaCollection('product-category');
@@ -158,6 +162,49 @@ class ProductCategoryService
             Log::info($exception->getMessage());
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
+    }
+
+    /**
+     * Admin FormData sends the string "NULL" for root categories.
+     */
+    private function normalizeParentId(mixed $parentId): ?int
+    {
+        if ($parentId === null || $parentId === '' || $parentId === 'NULL' || $parentId === 'null') {
+            return null;
+        }
+
+        return (int) $parentId;
+    }
+
+    /**
+     * Build a unique slug. Never append the literal "NULL" string (root FormData sentinel).
+     */
+    private function uniqueCategorySlug(string $name, ?int $parentId, ?int $ignoreId = null): string
+    {
+        $base = Str::slug($name) ?: 'category';
+        $slug = $base;
+
+        $exists = function (string $candidate) use ($ignoreId): bool {
+            $query = ProductCategory::where('slug', $candidate);
+            if ($ignoreId) {
+                $query->where('id', '!=', $ignoreId);
+            }
+
+            return $query->exists();
+        };
+
+        if ($exists($slug)) {
+            $suffix = $parentId !== null ? (string) $parentId : Str::lower(Str::random(4));
+            $slug = $base . '-' . $suffix;
+        }
+
+        $i = 0;
+        while ($exists($slug) && $i < 20) {
+            $i++;
+            $slug = $base . '-' . ($parentId !== null ? $parentId . '-' : '') . Str::lower(Str::random(4));
+        }
+
+        return $slug;
     }
 
     /**

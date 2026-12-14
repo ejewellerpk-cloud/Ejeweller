@@ -7,7 +7,7 @@
             <h2 class="text-2xl sm:text-4xl font-bold mb-6 sm:mb-8">{{ $t('label.browse_by_categories')}}</h2>
             <Swiper dir="ltr" v-bind="rowTouch" :speed="rowSpeed" :loop="categories.length > 6" :navigation="true" :modules="modules" class="navigate-swiper homepage-touch-swiper" :breakpoints="breakpoints">
                 <SwiperSlide v-for="(category, index) in categories" :key="category.id" class="mobile:!w-24 h-auto">
-                    <router-link :to="{name: 'frontend.product', query:{ category: category.slug}}"
+                    <router-link :to="{name: 'frontend.product', query:{ category: categorySlug(category) }}"
                                  class="category-card w-full h-full flex flex-col items-center gap-2 sm:gap-3 group">
                         <div class="category-card__media w-full aspect-square rounded-2xl overflow-hidden bg-[#fafafa] border border-gray-100 transition-shadow duration-200 group-hover:shadow-[0_4px_15px_rgba(0,0,0,0.05)] group-hover:border-primary/20">
                             <img v-if="category.thumb && !category.thumb.includes('default/category')" class="w-full h-full object-cover block" :src="category.thumb" :alt="category.name" width="252" height="252" :loading="index < 2 ? 'eager' : 'lazy'" decoding="async" fetchpriority="low"
@@ -72,6 +72,13 @@ export default {
     computed: {
         categories: function () {
             return this.$store.getters["frontendProductCategory/lists"];
+        },
+    },
+    methods: {
+        // Guard against legacy corrupted slugs like "women-ringsNULL".
+        categorySlug(category) {
+            const raw = String(category?.slug || '').trim();
+            return raw.replace(/NULL$/i, '').replace(/-+$/g, '') || raw;
         },
     },
     mounted() {

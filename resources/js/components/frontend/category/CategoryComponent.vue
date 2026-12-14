@@ -9,7 +9,7 @@
                 <div class="category-page-grid grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-5">
                     <div v-for="category in categories" :key="category.id" class="category-page-grid__cell relative h-full z-0 hover:z-20 focus-within:z-20">
                         <router-link
-                            :to="{ name: 'frontend.product', query: { category: category.slug } }"
+                            :to="{ name: 'frontend.product', query: { category: String(category.slug || '').replace(/NULL$/i, '').replace(/-+$/g, '') || category.slug } }"
                             class="category-card w-full h-full flex flex-col items-center gap-2 sm:gap-3 group relative isolate">
                             <div class="category-card__media w-full aspect-square rounded-2xl overflow-hidden bg-[#fafafa] border border-gray-100 transition-all duration-300 group-hover:shadow-[0_8px_24px_rgba(0,0,0,0.08)] group-hover:border-primary/20 group-hover:-translate-y-0.5">
                                 <img
