@@ -146,10 +146,13 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             'targeting.headline' => ['nullable', 'string', 'max:120'],
             'targeting.link_description' => ['nullable', 'string', 'max:120'],
             'targeting.placements_manual' => ['nullable', 'boolean'],
+            'targeting.bid_strategy' => ['nullable', 'string', 'max:40'],
+            'targeting.cost_per_result_goal' => ['nullable', 'numeric', 'min:0'],
             'targeting.auto_note' => ['nullable', 'string', 'max:500'],
             // Top-level alias — more reliable than nested assoc keys alone
             'creative_media_ids' => ['nullable', 'array'],
             'creative_video_ids' => ['nullable', 'array'],
+            'sync_meta_delivery' => ['nullable', 'boolean'],
         ]);
 
         // Always take creative picks from raw input (validated nested maps are unreliable).
@@ -965,6 +968,36 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
             return response([
                 'status' => (bool) ($result['ok'] ?? false),
                 'message' => $result['message'] ?? null,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function approveAllPauseRecommendations(Request $request)
+    {
+        try {
+            $result = $this->winningAds->approveOpenPauseRecommendations();
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
+            ], ($result['ok'] ?? false) ? 200 : 422);
+        } catch (Exception $e) {
+            return response(['status' => false, 'message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function syncAdsetDelivery(MarketingCampaign $campaign, MarketingCampaignAdset $adset)
+    {
+        try {
+            $result = $this->campaigns->syncAdsetDeliveryToMeta($campaign, $adset);
+
+            return response([
+                'status' => (bool) ($result['ok'] ?? false),
+                'message' => $result['message'] ?? null,
+                'data' => $result,
             ], ($result['ok'] ?? false) ? 200 : 422);
         } catch (Exception $e) {
             return response(['status' => false, 'message' => $e->getMessage()], 422);

@@ -6,9 +6,10 @@
                 <p class="wa-kicker">Detection · admin approve only</p>
                 <h2 class="wa-title">Winning ads</h2>
                 <p class="wa-sub">
-                    Live Meta Insights → score → suggest (admin Approve only).
+                    Live Meta Insights → score → suggest (admin Approve).
                     Matches Ads Manager: <strong>Purchases</strong> + <strong>Meta CPA</strong> (cost/purchase).
                     <strong>Meta ROAS</strong> needs purchase <em>value</em> from Pixel/CAPI — if Meta shows value Rs0, ROAS stays —.
+                    Use <strong>Pause all weak ads</strong> to apply every open pause suggestion in one click.
                 </p>
             </div>
             <div class="wa-toolbar__actions">
@@ -30,6 +31,16 @@
                         <option value="30d">Last 30 days</option>
                     </select>
                 </label>
+                <button
+                    v-if="pauseRecCount > 0"
+                    type="button"
+                    class="ch-btn ch-btn--primary"
+                    :disabled="refreshing"
+                    @click="$emit('approve-pauses')"
+                >
+                    <i class="fa-solid fa-ban" aria-hidden="true"></i>
+                    <span>Pause all weak ads ({{ pauseRecCount }})</span>
+                </button>
                 <button
                     type="button"
                     class="ch-btn ch-btn--meta"
@@ -215,7 +226,7 @@ export default {
         refreshing: { type: Boolean, default: false },
         formatMoney: { type: Function, required: true },
     },
-    emits: ['refresh', 'approve', 'dismiss', 'change-window'],
+    emits: ['refresh', 'approve', 'dismiss', 'approve-pauses', 'change-window'],
     data() {
         return {
             localWindow: this.window,
@@ -228,6 +239,9 @@ export default {
         },
     },
     computed: {
+        pauseRecCount() {
+            return (this.board.recommendations || []).filter((r) => r.recommendation === 'pause').length;
+        },
         summary() {
             return this.board.summary || {};
         },

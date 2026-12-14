@@ -398,6 +398,59 @@ class WinningAdDetectionService
     }
 
     /**
+     * Approve every open “pause” recommendation (weak / loser ads) in one click.
+     *
+     * @return array{ok:bool,message:string,approved:int,failed:int,errors:list<string>}
+     */
+    public function approveOpenPauseRecommendations(): array
+    {
+        $ids = MarketingAdVerdict::query()
+            ->where('recommendation', MarketingAdVerdict::REC_PAUSE)
+            ->where('recommendation_status', 'open')
+            ->orderBy('id')
+            ->pluck('id');
+
+        if ($ids->isEmpty()) {
+            return [
+                'ok' => true,
+                'message' => 'No open pause recommendations.',
+                'approved' => 0,
+                'failed' => 0,
+                'errors' => [],
+            ];
+        }
+
+        $approved = 0;
+        $failed = 0;
+        $errors = [];
+        foreach ($ids as $id) {
+            $result = $this->approveRecommendation((int) $id);
+            if ($result['ok'] ?? false) {
+                $approved++;
+            } else {
+                $failed++;
+                $errors[] = '#' . $id . ': ' . ($result['message'] ?? 'failed');
+            }
+        }
+
+        $ok = $approved > 0 && $failed === 0;
+        $message = $approved . ' ad(s) paused on Meta';
+        if ($failed > 0) {
+            $message .= ', ' . $failed . ' failed';
+            $ok = $approved > 0;
+        }
+        $message .= '.';
+
+        return [
+            'ok' => $ok || ($approved === 0 && $failed === 0),
+            'message' => $message,
+            'approved' => $approved,
+            'failed' => $failed,
+            'errors' => array_slice($errors, 0, 8),
+        ];
+    }
+
+    /**
      * @return array{ok:bool,message?:string}
      */
     private function pushMetaAdsetBudget(string $externalAdsetId, float $dailyBudgetMajor): array

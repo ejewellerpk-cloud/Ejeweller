@@ -327,7 +327,7 @@
                                 Only this ad set is open — edit audience, budget, creatives &amp; ads without the rest of the campaign.
                             </template>
                             <template v-else>
-                                Default is 1 product = 1 ad set. Merge products, tweak audience &amp; budget, then push drafts as PAUSED.
+                            Default is 1 product = 1 ad set. Merge products, tweak audience &amp; budget, then push drafts as PAUSED.
                             </template>
                         </p>
                         <div class="ch-planner__stats">
@@ -382,7 +382,7 @@
                                 Other ad sets are hidden. Use All ad sets to manage the full campaign plan.
                             </template>
                             <template v-else>
-                                Pushed sets stay editable here for products/status; new drafts need Push again.
+                            Pushed sets stay editable here for products/status; new drafts need Push again.
                             </template>
                         </p>
                     </aside>
@@ -403,7 +403,7 @@
                                         Focused on 1 ad set · {{ plannerDrafts.length }} draft · {{ plannerPushed.length }} on Meta
                                     </template>
                                     <template v-else>
-                                        {{ plannerDrafts.length }} ready to push · {{ plannerPushed.length }} already on Meta
+                                    {{ plannerDrafts.length }} ready to push · {{ plannerPushed.length }} already on Meta
                                     </template>
                                 </p>
                             </div>
@@ -454,6 +454,7 @@
                                             · Budget {{ formatMoney(a.daily_budget) }}/day
                                             · Margin {{ formatMoney(a.margin) }}
                                             · Max CPA {{ formatMoney(a.max_cpa) }}
+                                            · {{ bidSummary(a) }}
                                             · {{ placementSummary(a) }}
                                             · CTA {{ ctaSummary(a) }}
                                             · {{ formatSummary(a) }}
@@ -592,6 +593,27 @@
                                             <input v-model.number="plannerEditForm.daily_budget" type="number" min="300" step="50" />
                                         </div>
                                         <div class="ch-field">
+                                            <label>Bid strategy</label>
+                                            <select v-model="plannerEditForm.bid_strategy">
+                                                <option value="cost_cap">Cost per result goal</option>
+                                                <option value="lowest_cost">Lowest cost (no cap)</option>
+                                            </select>
+                                        </div>
+                                        <div class="ch-field">
+                                            <label>Cost per result (PKR)</label>
+                                            <input
+                                                v-model.number="plannerEditForm.cost_per_result_goal"
+                                                type="number"
+                                                min="0"
+                                                step="50"
+                                                :disabled="plannerEditForm.bid_strategy !== 'cost_cap'"
+                                                :placeholder="a.max_cpa ? String(Math.round(a.max_cpa)) : 'e.g. 550'"
+                                            />
+                                            <p class="ch-panel__hint">
+                                                Ads Manager “Cost per result goal”. Empty → uses Max CPA {{ formatMoney(a.max_cpa) }}.
+                                            </p>
+                                        </div>
+                                        <div class="ch-field">
                                             <label>Age min</label>
                                             <input v-model.number="plannerEditForm.age_min" type="number" min="13" max="65" />
                                         </div>
@@ -685,8 +707,22 @@
                                                     :checked="plannerEditForm.placement_automatic"
                                                     @change="setPlacementAutomatic($event.target.checked)"
                                                 />
-                                                Automatic (Advantage+ — Meta chooses)
+                                                Automatic (Advantage+ — Meta chooses · may include Audience Network)
                                             </label>
+                                            <div
+                                                v-if="!plannerEditForm.placement_automatic"
+                                                class="ch-placement-presets"
+                                            >
+                                                <button
+                                                    v-for="preset in placementPresets"
+                                                    :key="preset.id"
+                                                    type="button"
+                                                    class="ch-btn ch-btn--soft ch-btn--sm"
+                                                    @click="applyPlacementPreset(preset.id)"
+                                                >
+                                                    {{ preset.label }}
+                                                </button>
+                                            </div>
                                             <div
                                                 class="ch-placement-grid"
                                                 :class="{ 'is-disabled': plannerEditForm.placement_automatic }"
@@ -695,6 +731,7 @@
                                                     v-for="opt in placementOptions"
                                                     :key="opt.key"
                                                     class="ch-placement-chip"
+                                                    :class="{ 'is-avoid': opt.avoid }"
                                                 >
                                                     <input
                                                         type="checkbox"
@@ -707,14 +744,32 @@
                                                 </label>
                                             </div>
                                             <p class="ch-panel__hint">
-                                                Images → FB/IG Feed. Reels/video on product → Feed + Reels. You can override anytime.
+                                                Recommended: FB + IG only. Avoid Audience Network (low-quality / Eyecon-style apps).
                                             </p>
                                         </div>
                                     </div>
                                     <p class="ch-panel__hint">{{ a.budget_reason || a.targeting?.auto_note || '' }}</p>
-                                    <button type="button" class="ch-btn ch-btn--primary ch-btn--sm" @click="savePlannerEdit(a)">
-                                        Save targeting &amp; budget
-                                    </button>
+                                    <div class="ch-plan-edit__actions">
+                                        <button type="button" class="ch-btn ch-btn--primary ch-btn--sm" @click="savePlannerEdit(a)">
+                                            Save targeting &amp; budget
+                                        </button>
+                                        <button
+                                            v-if="a.external_adset_id"
+                                            type="button"
+                                            class="ch-btn ch-btn--meta ch-btn--sm"
+                                            @click="savePlannerEdit(a, { syncMeta: true })"
+                                        >
+                                            Save &amp; apply to Meta
+                                        </button>
+                                        <button
+                                            v-if="a.external_adset_id"
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
+                                            @click="syncAdsetDelivery(a)"
+                                        >
+                                            Apply delivery to Meta
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <div class="ch-plan-products">
@@ -884,13 +939,13 @@
                                             >
                                                 Update on Meta (Paused)
                                             </button>
-                                            <button
-                                                type="button"
-                                                class="ch-btn ch-btn--primary ch-btn--sm"
+                                        <button
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
                                                 @click="refreshCreativesOnMeta(a, true)"
-                                            >
+                                        >
                                                 Save &amp; Push Live
-                                            </button>
+                                        </button>
                                         </div>
                                         <p class="ch-panel__hint">
                                             Edit copy/images here, then push. Live creates ACTIVE ads and enables the ad set; Paused keeps them Off until you Enable.
@@ -1180,8 +1235,8 @@
                                     v-for="c in pagedCampaigns"
                                     :key="'cg-' + c.id + '-' + liveSyncTick"
                                     class="ch-campaign-tr"
-                                    :class="{ 'is-linked': !!c.external_campaign_id }"
-                                >
+                        :class="{ 'is-linked': !!c.external_campaign_id }"
+                    >
                                     <td class="ch-td-check" @click.stop>
                                         <input
                                             type="checkbox"
@@ -1194,14 +1249,14 @@
                                         <button type="button" class="ch-campaign-namebtn" @click="openBrowseAdsets(c)">
                                             <span class="ch-campaign-namebtn__name">{{ c.name }}</span>
                                             <span class="ch-campaign-namebtn__meta">
-                                                <span class="ch-channel" :class="'ch-channel--' + c.channel">{{ channelLabel(c.channel) }}</span>
+                                    <span class="ch-channel" :class="'ch-channel--' + c.channel">{{ channelLabel(c.channel) }}</span>
                                                 <template v-if="c.external_campaign_id"> · {{ c.external_campaign_id }}</template>
                                                 <template v-else> · Not on Meta</template>
                                             </span>
                                         </button>
                                     </td>
                                     <td>
-                                        <span class="ch-status" :class="statusClass(c.status)">{{ campaignStatusLabel(c) }}</span>
+                                    <span class="ch-status" :class="statusClass(c.status)">{{ campaignStatusLabel(c) }}</span>
                                     </td>
                                     <td v-if="campaignCols.objective" class="hidden md:table-cell text-xs text-slate-600">
                                         {{ c.objective || '—' }}
@@ -1274,9 +1329,9 @@
                                                         @click="openInAdsManager(c)"
                                                     >Ads Manager</button>
                                                     <button type="button" class="is-danger" @click="destroy(c)">Delete</button>
-                                                </div>
+                                </div>
                                             </details>
-                                        </div>
+                            </div>
                                     </td>
                                 </tr>
                                 <tr v-if="!pagedCampaigns.length">
@@ -1300,8 +1355,8 @@
                             :disabled="campaignPage >= campaignPageCount"
                             @click="campaignPage = Math.min(campaignPageCount, campaignPage + 1)"
                         >Next</button>
-                    </div>
-                </div>
+                            </div>
+                        </div>
 
                 <!-- Level 2: Ad sets -->
                 <div v-else-if="browseLevel === 'adsets' && browseCampaign" class="ch-browse-table-wrap">
@@ -1335,8 +1390,8 @@
                             >
                                 Pause campaign
                             </button>
+                            </div>
                         </div>
-                    </div>
 
                     <div v-if="browseAdsetsList.length" class="ch-browse-rows">
                         <button
@@ -1355,47 +1410,47 @@
                                 />
                                 <span v-if="!adsetThumbList(a).length" class="ch-thumb-stack__empty">
                                     <i class="fa-regular fa-image"></i>
-                                </span>
-                            </div>
+                            </span>
+                        </div>
                             <div class="ch-browse-row__main min-w-0">
                                 <strong class="truncate">{{ a.name || a.product_name || ('Ad set #' + a.id) }}</strong>
                                 <span :class="a.external_adset_id ? adsetLiveClass(a) : 'is-draft'">
                                     {{ a.external_adset_id ? adsetLiveLabel(a) : 'Draft' }}
-                                    · {{ formatMoney(a.daily_budget) }}/day
-                                    · {{ visibleMetaAds(a.meta_ads).length }} ad(s)
+                                            · {{ formatMoney(a.daily_budget) }}/day
+                                            · {{ visibleMetaAds(a.meta_ads).length }} ad(s)
                                     · {{ visibleMetaAds(a.meta_ads).filter((ad) => metaAdIsActive(ad)).length }} live
-                                </span>
-                            </div>
+                                        </span>
+                                    </div>
                             <div class="ch-browse-row__side" @click.stop>
-                                <button
-                                    type="button"
+                                        <button
+                                            type="button"
                                     class="ch-btn ch-btn--meta ch-btn--sm"
                                     @click="openAdsetEditor(browseCampaign, a)"
-                                >
+                                        >
                                     Edit
-                                </button>
-                                <button
+                                        </button>
+                                        <button
                                     v-if="a.external_adset_id && !adsetIsConfiguredActive(a)"
-                                    type="button"
-                                    class="ch-btn ch-btn--primary ch-btn--sm"
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
                                     @click="setAdsetStatus(browseCampaign, a, 'ACTIVE')"
-                                >
-                                    Enable
-                                </button>
-                                <button
+                                        >
+                                            Enable
+                                        </button>
+                                        <button
                                     v-else-if="a.external_adset_id"
-                                    type="button"
-                                    class="ch-btn ch-btn--soft ch-btn--sm"
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
                                     @click="setAdsetStatus(browseCampaign, a, 'PAUSED')"
-                                >
-                                    Pause
-                                </button>
+                                        >
+                                            Pause
+                                        </button>
                                 <span class="ch-browse-row__chevron" aria-hidden="true">
                                     <i class="fa-solid fa-chevron-right"></i>
                                 </span>
-                            </div>
+                                    </div>
                         </button>
-                    </div>
+                                </div>
                     <div v-else class="ch-empty ch-empty--compact">
                         <p>No ad sets yet. Use Plan / Push Ads to create them.</p>
                         <button
@@ -1422,8 +1477,8 @@
                                 />
                                 <span v-if="!adsetThumbList(browseAdset).length" class="ch-thumb-stack__empty">
                                     <i class="fa-regular fa-image"></i>
-                                </span>
-                            </div>
+                                            </span>
+                                        </div>
                             <div class="min-w-0">
                                 <p class="ch-browse-toolbar__label">Ad set</p>
                                 <strong class="ch-browse-toolbar__name">{{ browseAdset.name || browseAdset.product_name || ('Ad set #' + browseAdset.id) }}</strong>
@@ -1436,18 +1491,18 @@
                             </div>
                         </div>
                         <div class="ch-browse-toolbar__actions">
-                            <button
+                                        <button
                                 v-if="browseAdset.external_adset_id && !adsetIsConfiguredActive(browseAdset)"
-                                type="button"
-                                class="ch-btn ch-btn--primary ch-btn--sm"
+                                            type="button"
+                                            class="ch-btn ch-btn--primary ch-btn--sm"
                                 @click="setAdsetStatus(browseCampaign, browseAdset, 'ACTIVE')"
-                            >
+                                        >
                                 Enable ad set
-                            </button>
-                            <button
+                                        </button>
+                                        <button
                                 v-else-if="browseAdset.external_adset_id"
-                                type="button"
-                                class="ch-btn ch-btn--soft ch-btn--sm"
+                                            type="button"
+                                            class="ch-btn ch-btn--soft ch-btn--sm"
                                 @click="setAdsetStatus(browseCampaign, browseAdset, 'PAUSED')"
                             >
                                 Pause ad set
@@ -1458,9 +1513,9 @@
                                 @click="openAdsetEditor(browseCampaign, browseAdset)"
                             >
                                 Edit ad set
-                            </button>
-                        </div>
-                    </div>
+                                        </button>
+                                    </div>
+                                </div>
 
                     <div v-if="browseAdsList.length" class="ch-browse-rows">
                         <div
@@ -1484,7 +1539,7 @@
                                     {{ metaAdLiveLabel(ad) }}
                                     <template v-if="ad.id"> · #{{ shortMetaId(ad.id) }}</template>
                                 </span>
-                            </div>
+                        </div>
                             <div class="ch-browse-row__side">
                                 <button
                                     type="button"
@@ -1851,6 +1906,7 @@
                     @refresh="refreshWinningAds"
                     @approve="approveWinningRecommendation"
                     @dismiss="dismissWinningRecommendation"
+                    @approve-pauses="approveAllPauseRecommendations"
                     @change-window="onWinningWindowChange"
                 />
             </section>
@@ -2714,8 +2770,14 @@ const PLACEMENT_OPTIONS = [
     { key: 'instagram_reels', label: 'Instagram Reels' },
     { key: 'instagram_explore', label: 'Instagram Explore' },
     { key: 'messenger', label: 'Messenger' },
-    { key: 'audience_network', label: 'Audience Network' },
+    { key: 'audience_network', label: 'Audience Network (avoid)', avoid: true },
     { key: 'whatsapp', label: 'WhatsApp' },
+];
+
+const PLACEMENT_PRESETS = [
+    { id: 'fb_ig', label: 'FB + IG only', keys: ['facebook_feed', 'facebook_story', 'facebook_reels', 'instagram_feed', 'instagram_story', 'instagram_reels', 'instagram_explore'] },
+    { id: 'feed', label: 'Feed only', keys: ['facebook_feed', 'instagram_feed'] },
+    { id: 'feed_reels', label: 'Feed + Reels', keys: ['facebook_feed', 'facebook_reels', 'instagram_feed', 'instagram_reels'] },
 ];
 
 const PLACEMENT_SHORT = {
@@ -2942,6 +3004,8 @@ export default {
                 name: '',
                 landing_path: '',
                 daily_budget: 300,
+                bid_strategy: 'cost_cap',
+                cost_per_result_goal: null,
                 age_min: 18,
                 age_max: 65,
                 gender: 'all',
@@ -2958,6 +3022,7 @@ export default {
             },
             objectiveOptions: OBJECTIVE_OPTIONS,
             placementOptions: PLACEMENT_OPTIONS,
+            placementPresets: PLACEMENT_PRESETS,
             ctaOptions: CTA_OPTIONS,
             adCopyTemplates: AD_COPY_TEMPLATES,
             pushProgress: {
@@ -3994,6 +4059,29 @@ export default {
                 alertService.error(e.response?.data?.message || e.message);
             } finally {
                 this.loading.isActive = false;
+            }
+        },
+        async approveAllPauseRecommendations() {
+            const n = (this.winningBoard?.recommendations || []).filter((r) => r.recommendation === 'pause').length;
+            if (!n) {
+                alertService.error('No open pause suggestions.');
+                return;
+            }
+            if (!window.confirm(`Pause ${n} weak ad(s) on Meta now?`)) return;
+            this.winningRefreshing = true;
+            try {
+                const res = await axios.post('admin/campaigns/winning-ads/recommendations/approve-pauses');
+                if (res.data?.status) {
+                    alertService.success(res.data?.message || 'Paused weak ads');
+                    await this.loadWinningAds(true);
+                    await this.loadCampaigns(true);
+                } else {
+                    alertService.error(res.data?.message || 'Bulk pause failed');
+                }
+            } catch (e) {
+                alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                this.winningRefreshing = false;
             }
         },
         async dismissWinningRecommendation(rec) {
@@ -5403,10 +5491,19 @@ export default {
             const cta = String(t.call_to_action || 'ORDER_NOW').toUpperCase();
             const tplId = String(t.copy_template_id || 'cod_order').toLowerCase();
             const tpl = AD_COPY_TEMPLATES.find((x) => x.id === tplId) || AD_COPY_TEMPLATES[0];
+            const bidRaw = String(t.bid_strategy || 'cost_cap').toLowerCase().replace(/[-\s]/g, '_');
+            const bidStrategy = ['lowest_cost', 'lowest_cost_without_cap', 'highest_volume'].includes(bidRaw)
+                ? 'lowest_cost'
+                : 'cost_cap';
+            const costGoal = t.cost_per_result_goal != null && Number(t.cost_per_result_goal) > 0
+                ? Number(t.cost_per_result_goal)
+                : (Number(a.max_cpa) > 0 ? Math.round(Number(a.max_cpa)) : null);
             this.plannerEditForm = {
                 name: a.name || '',
                 landing_path: this.adsetLandingPath(a),
                 daily_budget: Math.max(300, Number(a.daily_budget) || 300),
+                bid_strategy: bidStrategy,
+                cost_per_result_goal: costGoal,
                 age_min: Number(t.age_min) || 18,
                 age_max: Number(t.preferred_age_max || t.age_max) || 65,
                 gender: genders[0] ? String(genders[0]) : 'all',
@@ -5430,6 +5527,42 @@ export default {
                     : (tpl.link_description || ''),
             };
             this.plannerEditId = a.id;
+        },
+        applyPlacementPreset(presetId) {
+            const preset = PLACEMENT_PRESETS.find((p) => p.id === presetId);
+            if (!preset) return;
+            this.plannerEditForm.placement_automatic = false;
+            this.plannerEditForm.placements = [...preset.keys];
+            this.plannerEditForm.placements_manual = true;
+        },
+        bidSummary(a) {
+            const t = a?.targeting || {};
+            const raw = String(t.bid_strategy || 'cost_cap').toLowerCase();
+            if (raw.includes('lowest')) return 'Bid: Lowest cost';
+            const goal = Number(t.cost_per_result_goal || a?.max_cpa || 0);
+            if (goal > 0) return `Cost/result ${this.formatMoney(goal)}`;
+            return 'Bid: Cost cap';
+        },
+        async syncAdsetDelivery(a) {
+            if (!this.plannerCampaign?.id || !a?.id || !a.external_adset_id) return;
+            this.loading.isActive = true;
+            try {
+                const res = await axios.post(
+                    `admin/campaigns/${this.plannerCampaign.id}/adsets/${a.id}/sync-delivery`
+                );
+                const d = res.data?.data || res.data || {};
+                if (res.data?.status === false || d.ok === false) {
+                    alertService.error(res.data?.message || d.message || 'Meta delivery sync failed');
+                    return;
+                }
+                alertService.success(res.data?.message || d.message || 'Delivery applied on Meta');
+                await this.loadCampaigns();
+                this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
+            } catch (e) {
+                alertService.error(e.response?.data?.message || e.message);
+            } finally {
+                this.loading.isActive = false;
+            }
         },
         applyCopyTemplateToForm() {
             const tpl = this.selectedCopyTemplate;
@@ -5463,8 +5596,8 @@ export default {
             const override = String(adset?.targeting?.landing_path || '').trim();
             if (override && !this.isHomepageLandingPath(override)) {
                 return override.startsWith('/') || /^https?:\/\//i.test(override)
-                    ? override
-                    : `/${override}`;
+                ? override
+                : `/${override}`;
             }
             const products = adset?.products || [];
             if (products.length === 1) {
@@ -5870,6 +6003,7 @@ export default {
         async savePlannerEdit(a, options = {}) {
             const keepOpen = !!options.keepOpen;
             const silent = !!options.silent;
+            const syncMeta = !!options.syncMeta;
             const preferredMax = Math.min(65, Math.max(this.plannerEditForm.age_min || 18, this.plannerEditForm.age_max || 65));
             let placements;
             if (this.plannerEditForm.placement_automatic) {
@@ -5880,6 +6014,15 @@ export default {
                     alertService.error('Pick at least one placement, or use Automatic.');
                     return;
                 }
+                if (placements.includes('audience_network')) {
+                    const ok = window.confirm(
+                        'Audience Network often wastes spend on low-quality apps (e.g. Eyecon).\nKeep it only if you intentionally want AN.\n\nOK = keep AN · Cancel = remove AN'
+                    );
+                    if (!ok) {
+                        placements = placements.filter((k) => k !== 'audience_network');
+                        this.plannerEditForm.placements = [...placements];
+                    }
+                }
             }
             let landingPath = String(this.plannerEditForm.landing_path || '').trim()
                 || this.adsetLandingPath(a);
@@ -5889,6 +6032,13 @@ export default {
                     ...a,
                     targeting: { ...(a.targeting || {}), landing_path: '' },
                 });
+            }
+            const bidStrategy = this.plannerEditForm.bid_strategy === 'lowest_cost' ? 'lowest_cost' : 'cost_cap';
+            let costGoal = Number(this.plannerEditForm.cost_per_result_goal);
+            if (!Number.isFinite(costGoal) || costGoal <= 0) {
+                costGoal = bidStrategy === 'cost_cap' && Number(a.max_cpa) > 0
+                    ? Math.round(Number(a.max_cpa))
+                    : null;
             }
             const targeting = {
                 ...(a.targeting || {}),
@@ -5901,6 +6051,8 @@ export default {
                 placements_manual: this.plannerEditForm.placement_automatic
                     ? false
                     : !!this.plannerEditForm.placements_manual,
+                bid_strategy: bidStrategy,
+                cost_per_result_goal: costGoal,
                 call_to_action: this.plannerEditForm.call_to_action || 'ORDER_NOW',
                 creative_format: this.normalizeFormat(this.plannerEditForm.creative_format),
                 copy_template_id: this.plannerEditForm.copy_template_id || 'cod_order',
@@ -5926,6 +6078,8 @@ export default {
             try {
                 const payload = a.external_adset_id
                     ? {
+                        daily_budget: Math.max(300, Number(this.plannerEditForm.daily_budget) || 300),
+                        sync_meta_delivery: syncMeta,
                         targeting: {
                             creative_media_ids: targeting.creative_media_ids,
                             creative_video_ids: targeting.creative_video_ids,
@@ -5933,11 +6087,19 @@ export default {
                             call_to_action: targeting.call_to_action,
                             placements: targeting.placements,
                             placements_manual: targeting.placements_manual,
+                            bid_strategy: targeting.bid_strategy,
+                            cost_per_result_goal: targeting.cost_per_result_goal,
                             landing_path: targeting.landing_path,
                             copy_template_id: targeting.copy_template_id,
                             primary_text: targeting.primary_text,
                             headline: targeting.headline,
                             link_description: targeting.link_description,
+                            age_min: targeting.age_min,
+                            age_max: targeting.age_max,
+                            preferred_age_max: targeting.preferred_age_max,
+                            geo_locations: targeting.geo_locations,
+                            targeting_automation: targeting.targeting_automation,
+                            ...(targeting.genders ? { genders: targeting.genders } : {}),
                         },
                         creative_media_ids: targeting.creative_media_ids || {},
                         creative_video_ids: targeting.creative_video_ids || {},
@@ -5958,14 +6120,14 @@ export default {
                 await this.loadCampaigns();
                 this.plannerCampaign = (this.campaigns || []).find((x) => x.id === this.plannerCampaign.id);
                 if (!keepOpen) {
-                    this.plannerEditId = null;
+                this.plannerEditId = null;
                 }
                 if (!silent) {
-                    alertService.success(
+                alertService.success(
                         a.external_adset_id
                             ? 'Saved locally — use Update (Paused) or Save & Push Live to apply on Meta.'
-                            : (d.message || 'Ad set updated')
-                    );
+                        : (d.message || 'Ad set updated')
+                );
                 }
                 return true;
             } catch (e) {
@@ -7319,10 +7481,27 @@ export default {
 .ch-placement-auto input {
     margin: 0;
 }
+.ch-placement-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0 0 0.55rem;
+}
+.ch-plan-edit__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.65rem;
+}
 .ch-placement-grid {
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
+}
+.ch-placement-chip.is-avoid {
+    border-color: #fca5a5;
+    color: #991b1b;
+    background: #fef2f2;
 }
 .ch-placement-grid.is-disabled {
     opacity: 0.45;

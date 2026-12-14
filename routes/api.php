@@ -989,6 +989,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/sync-ad-insights', [MarketingCampaignController::class, 'syncAdInsights']);
         Route::post('/winning-ads/refresh', [MarketingCampaignController::class, 'refreshWinningAds']);
         Route::get('/winning-ads', [MarketingCampaignController::class, 'winningAds']);
+        Route::post('/winning-ads/recommendations/approve-pauses', [MarketingCampaignController::class, 'approveAllPauseRecommendations']);
         Route::post('/winning-ads/recommendations/{recommendation}/approve', [MarketingCampaignController::class, 'approveWinningAdRecommendation']);
         Route::post('/winning-ads/recommendations/{recommendation}/dismiss', [MarketingCampaignController::class, 'dismissWinningAdRecommendation']);
         Route::get('/meta/status', [MarketingCampaignController::class, 'metaStatus']);
@@ -1022,6 +1023,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/{campaign}/adsets/{adset}/copy', [MarketingCampaignController::class, 'copyAdset']);
         Route::post('/{campaign}/adsets/{adset}/move', [MarketingCampaignController::class, 'moveAdset']);
         Route::post('/{campaign}/adsets/{adset}/refresh-creatives', [MarketingCampaignController::class, 'refreshAdsetCreatives']);
+        Route::post('/{campaign}/adsets/{adset}/sync-delivery', [MarketingCampaignController::class, 'syncAdsetDelivery']);
         Route::match(['put', 'patch', 'post'], '/{campaign}/adsets/{adset}', [MarketingCampaignController::class, 'updateAdset']);
         Route::post('/{campaign}/adsets/{adset}/products', [MarketingCampaignController::class, 'addAdsetProduct']);
         Route::delete('/{campaign}/adsets/{adset}/products/{product}', [MarketingCampaignController::class, 'removeAdsetProduct']);

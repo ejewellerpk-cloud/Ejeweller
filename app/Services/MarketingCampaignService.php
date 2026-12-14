@@ -477,8 +477,12 @@ class MarketingCampaignService
             'preferred_age_max' => $preferredAgeMax,
             'targeting_automation' => ['advantage_audience' => 1],
             // Image → Feed only; video/reel products → Feed + Reels (editable in planner).
+            // Never default Audience Network — low-quality / Eyecon-style inventory.
             'placements' => $this->defaultPlacementsForProducts($products),
             'placements_manual' => false,
+            // Cost per result goal (COST_CAP) — mirrors Ads Manager “Cost per result goal”.
+            'bid_strategy' => 'cost_cap',
+            'cost_per_result_goal' => null,
             'call_to_action' => 'ORDER_NOW',
             // multi = many pics → many ads; one = 1 pic → 1 ad; carousel = many pics → 1 ad
             'creative_format' => 'multi',
@@ -488,7 +492,8 @@ class MarketingCampaignService
             'headline' => '',
             'link_description' => '',
             'auto_note' => 'Advantage+ audience — Meta requires max age 65; preferred lean '
-                . $ageMin . '–' . $preferredAgeMax . ' is stored as a suggestion only.',
+                . $ageMin . '–' . $preferredAgeMax . ' is stored as a suggestion only. '
+                . 'Placements default FB/IG only (no Audience Network). Bid: Cost per result.',
         ];
         if ($genders) {
             $targeting['genders'] = $genders;
@@ -944,7 +949,7 @@ class MarketingCampaignService
         $pushed = $adset->isPushed();
         $force = !empty($data['force_pushed_edit']);
 
-        // After Meta push: allow creative/placement/CTA edits without full re-plan.
+        // After Meta push: allow creative/placement/bid/budget edits without full re-plan.
         if ($pushed && !$force) {
             $incoming = is_array($data['targeting'] ?? null) ? $data['targeting'] : [];
             if (isset($data['creative_media_ids']) && is_array($data['creative_media_ids'])) {
@@ -960,11 +965,19 @@ class MarketingCampaignService
                 'call_to_action',
                 'placements',
                 'placements_manual',
+                'bid_strategy',
+                'cost_per_result_goal',
                 'landing_path',
                 'copy_template_id',
                 'primary_text',
                 'headline',
                 'link_description',
+                'age_min',
+                'age_max',
+                'preferred_age_max',
+                'genders',
+                'geo_locations',
+                'targeting_automation',
             ];
             $patch = [];
             foreach ($allowed as $key) {
@@ -972,31 +985,61 @@ class MarketingCampaignService
                     $patch[$key] = $incoming[$key];
                 }
             }
-            if ($patch === []) {
+            $budgetChanged = false;
+            if (isset($data['daily_budget'])) {
+                $adset->daily_budget = max($this->metaMinDailyBudgetMajor(), (float) $data['daily_budget']);
+                $budgetChanged = true;
+            }
+            if ($patch === [] && !$budgetChanged) {
                 return [
                     'ok' => false,
-                    'message' => 'Already on Meta — you can still change images / format / placements here, then use Update creatives. Or copy to a new draft.',
+                    'message' => 'Already on Meta — you can still change images / format / placements / cost goal here, then Apply to Meta.',
                 ];
             }
             // array_replace keeps string/numeric product-id keys; array_merge reindexes them.
-            $adset->targeting = $this->normalizeTargetingForStorage(
-                array_replace($adset->targeting ?? [], $patch)
-            );
+            if ($patch !== []) {
+                $adset->targeting = $this->normalizeTargetingForStorage(
+                    array_replace($adset->targeting ?? [], $patch)
+                );
+            }
             $adset->save();
             $fresh = $adset->fresh(['products.media', 'products.videos', 'product']);
 
+            $syncMeta = !empty($data['sync_meta_delivery']);
+            $deliveryKeys = ['placements', 'placements_manual', 'bid_strategy', 'cost_per_result_goal', 'age_min', 'geo_locations', 'genders'];
+            $needsDeliverySync = $budgetChanged || count(array_intersect(array_keys($patch), $deliveryKeys)) > 0;
+            $metaSync = null;
+            if ($syncMeta && $needsDeliverySync) {
+                $metaSync = $this->syncAdsetDeliveryToMeta($campaign, $fresh);
+                $fresh = $adset->fresh(['products.media', 'products.videos', 'product']);
+            }
+
+            $message = 'Saved locally.';
+            if ($metaSync) {
+                $message = ($metaSync['ok'] ?? false)
+                    ? ($metaSync['message'] ?? 'Applied on Meta.')
+                    : ('Hub saved, but Meta sync failed: ' . ($metaSync['message'] ?? 'unknown'));
+            } elseif ($needsDeliverySync) {
+                $message = 'Delivery settings saved. Click “Apply delivery to Meta” to push placements / cost goal / budget.';
+            } else {
+                $message = 'Creatives updated locally. Use “Update creatives on Meta” to push new images.';
+            }
+
             return [
-                'ok' => true,
-                'message' => 'Creatives updated locally. Use “Update creatives on Meta” to push new images.',
+                'ok' => (bool) (!$metaSync || ($metaSync['ok'] ?? false)),
+                'message' => $message,
                 'adset' => [
                     'id' => $fresh->id,
                     'name' => $fresh->name,
                     'targeting' => $fresh->targeting ?: new \stdClass(),
                     'daily_budget' => (float) $fresh->daily_budget,
+                    'max_cpa' => (float) $fresh->max_cpa,
                     'is_draft' => (bool) ($fresh->is_draft ?? empty($fresh->external_adset_id)),
                     'external_adset_id' => $fresh->external_adset_id,
                 ],
-                'needs_meta_creative_refresh' => true,
+                'needs_meta_creative_refresh' => !$needsDeliverySync,
+                'needs_meta_delivery_sync' => $needsDeliverySync && !$syncMeta,
+                'meta_delivery' => $metaSync,
             ];
         }
 
@@ -3405,21 +3448,34 @@ class MarketingCampaignService
                     : $this->autoTargetingForProducts($products->all())
             );
 
+            $bidControls = $this->resolveAdsetBidControls($draft);
+            // Persist resolved goal onto targeting so planner shows what Meta got.
+            if ($bidControls['cost_per_result_goal'] !== null) {
+                $storedTargeting['bid_strategy'] = $bidControls['hub_strategy'];
+                $storedTargeting['cost_per_result_goal'] = $bidControls['cost_per_result_goal'];
+                $draft->targeting = $this->normalizeTargetingForStorage($storedTargeting);
+                $draft->save();
+            }
+
             $adSetRes = null;
             $attemptErrors = [];
             $budgetRetries = 0;
             while ($budgetRetries < 3) {
                 $budgetMinor = (int) round($budgetMajor * 100);
-                $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, [
+                $baseAttempt = [
                     'access_token' => $token,
                     'name' => $this->sanitizeMetaAdText((string) $draft->name, 100),
                     'campaign_id' => $metaCampaignId,
                     'daily_budget' => $budgetMinor,
                     'billing_event' => 'IMPRESSIONS',
-                    'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
+                    'bid_strategy' => $bidControls['bid_strategy'],
                     'status' => 'PAUSED',
                     'targeting' => json_encode($targeting),
-                ], $pixelId);
+                ];
+                if ($bidControls['bid_strategy'] === 'COST_CAP' && !empty($bidControls['bid_amount'])) {
+                    $baseAttempt['bid_amount'] = (int) $bidControls['bid_amount'];
+                }
+                $attempts = $this->metaAdSetAttemptsForObjective($metaObjective, $baseAttempt, $pixelId);
 
                 $adSetRes = null;
                 $attemptErrors = [];
@@ -3430,6 +3486,16 @@ class MarketingCampaignService
                         $fallback = $attempt;
                         unset($fallback['ad_set_goal']);
                         $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $fallback);
+                    }
+                    // COST_CAP not accepted for this objective/account → retry same attempt as lowest cost.
+                    if (
+                        !$adSetRes->successful()
+                        && ($attempt['bid_strategy'] ?? '') === 'COST_CAP'
+                    ) {
+                        $lowest = $attempt;
+                        $lowest['bid_strategy'] = 'LOWEST_COST_WITHOUT_CAP';
+                        unset($lowest['bid_amount']);
+                        $adSetRes = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$accountId}/adsets", $lowest);
                     }
                     if ($adSetRes->successful()) {
                         break;
@@ -3642,6 +3708,12 @@ class MarketingCampaignService
             $targeting['placements_manual'] = (bool) $targeting['placements_manual'];
         }
 
+        if (array_key_exists('bid_strategy', $targeting) || array_key_exists('cost_per_result_goal', $targeting)) {
+            $bid = $this->normalizeBidControlsFromTargeting($targeting);
+            $targeting['bid_strategy'] = $bid['hub_strategy'];
+            $targeting['cost_per_result_goal'] = $bid['cost_per_result_goal'];
+        }
+
         $targeting['call_to_action'] = $this->normalizeCallToActionType(
             $targeting['call_to_action'] ?? 'ORDER_NOW'
         );
@@ -3686,6 +3758,9 @@ class MarketingCampaignService
             $out['placements'],
             $out['placements_manual'],
             $out['creative_media_ids'],
+            $out['creative_video_ids'],
+            $out['bid_strategy'],
+            $out['cost_per_result_goal'],
             $out['call_to_action'],
             $out['creative_format'],
             $out['copy_template_id'],
@@ -3696,6 +3771,154 @@ class MarketingCampaignService
         );
 
         return $out;
+    }
+
+    /**
+     * Hub bid UI → Meta bid_strategy + bid_amount (minor units).
+     *
+     * @param  array<string, mixed>  $targeting
+     * @return array{hub_strategy:string,bid_strategy:string,bid_amount:?int,cost_per_result_goal:?float}
+     */
+    public function normalizeBidControlsFromTargeting(array $targeting, ?float $fallbackGoal = null): array
+    {
+        $raw = strtolower(trim((string) ($targeting['bid_strategy'] ?? 'cost_cap')));
+        $raw = str_replace(['-', ' '], '_', $raw);
+        $goal = (float) ($targeting['cost_per_result_goal'] ?? 0);
+        if ($goal <= 0 && $fallbackGoal !== null && $fallbackGoal > 0) {
+            $goal = (float) $fallbackGoal;
+        }
+        $goal = $goal > 0 ? round($goal, 2) : null;
+
+        if (in_array($raw, ['lowest_cost', 'lowest_cost_without_cap', 'highest_volume', 'automatic'], true)) {
+            return [
+                'hub_strategy' => 'lowest_cost',
+                'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
+                'bid_amount' => null,
+                'cost_per_result_goal' => $goal,
+            ];
+        }
+
+        // Default professional control for PK jewellery: Cost per result goal (COST_CAP).
+        if ($goal !== null && $goal > 0) {
+            return [
+                'hub_strategy' => 'cost_cap',
+                'bid_strategy' => 'COST_CAP',
+                'bid_amount' => (int) round($goal * 100),
+                'cost_per_result_goal' => $goal,
+            ];
+        }
+
+        return [
+            'hub_strategy' => 'cost_cap',
+            'bid_strategy' => 'LOWEST_COST_WITHOUT_CAP',
+            'bid_amount' => null,
+            'cost_per_result_goal' => null,
+        ];
+    }
+
+    /**
+     * @return array{hub_strategy:string,bid_strategy:string,bid_amount:?int,cost_per_result_goal:?float}
+     */
+    public function resolveAdsetBidControls(MarketingCampaignAdset $adset): array
+    {
+        $targeting = is_array($adset->targeting) ? $adset->targeting : [];
+
+        return $this->normalizeBidControlsFromTargeting(
+            $targeting,
+            (float) ($adset->max_cpa ?? 0) ?: null
+        );
+    }
+
+    /**
+     * Push placements + bid strategy + budget from Hub onto a live Meta ad set.
+     *
+     * @return array{ok:bool,message:string,meta?:array}
+     */
+    public function syncAdsetDeliveryToMeta(MarketingCampaign $campaign, MarketingCampaignAdset $adset): array
+    {
+        if ((int) $adset->marketing_campaign_id !== (int) $campaign->id) {
+            return ['ok' => false, 'message' => 'Ad set mismatch.'];
+        }
+        if (!$adset->external_adset_id) {
+            return ['ok' => false, 'message' => 'Ad set is not on Meta yet — Push Ads first.'];
+        }
+
+        [$token, $accountId] = $this->metaCredentials();
+        if (!$token || !$accountId) {
+            return ['ok' => false, 'message' => 'Meta credentials missing.'];
+        }
+
+        $targeting = $this->normalizeTargetingForMeta(
+            is_array($adset->targeting) ? $adset->targeting : []
+        );
+        $bid = $this->resolveAdsetBidControls($adset);
+        $budgetMajor = max($this->metaMinDailyBudgetMajor(), (float) ($adset->daily_budget ?: 0));
+        $payload = [
+            'access_token' => $token,
+            'targeting' => json_encode($targeting),
+            'daily_budget' => (int) round($budgetMajor * 100),
+            'bid_strategy' => $bid['bid_strategy'],
+            'billing_event' => 'IMPRESSIONS',
+        ];
+        if ($bid['bid_strategy'] === 'COST_CAP' && !empty($bid['bid_amount'])) {
+            $payload['bid_amount'] = (int) $bid['bid_amount'];
+        }
+
+        $res = $this->metaHttp()->asForm()->post(
+            "https://graph.facebook.com/v21.0/{$adset->external_adset_id}",
+            $payload
+        );
+
+        // Some accounts reject COST_CAP mid-flight — fall back to lowest cost so placements still apply.
+        if (!$res->successful() && ($payload['bid_strategy'] ?? '') === 'COST_CAP') {
+            $fallback = $payload;
+            $fallback['bid_strategy'] = 'LOWEST_COST_WITHOUT_CAP';
+            unset($fallback['bid_amount']);
+            $res = $this->metaHttp()->asForm()->post(
+                "https://graph.facebook.com/v21.0/{$adset->external_adset_id}",
+                $fallback
+            );
+            if ($res->successful()) {
+                $adset->update([
+                    'daily_budget' => $budgetMajor,
+                    'last_error' => null,
+                    'last_synced_at' => now(),
+                ]);
+
+                return [
+                    'ok' => true,
+                    'message' => 'Placements & budget applied on Meta. Cost cap rejected by Meta — left on Lowest cost.',
+                    'meta' => ['bid_strategy' => 'LOWEST_COST_WITHOUT_CAP', 'fallback' => true],
+                ];
+            }
+        }
+
+        if (!$res->successful()) {
+            $msg = $this->formatMetaError($res);
+            $adset->update(['last_error' => $msg]);
+
+            return ['ok' => false, 'message' => $msg];
+        }
+
+        $adset->update([
+            'daily_budget' => $budgetMajor,
+            'last_error' => null,
+            'last_synced_at' => now(),
+        ]);
+
+        $goalNote = ($bid['bid_strategy'] === 'COST_CAP' && $bid['cost_per_result_goal'])
+            ? (' · Cost/result Rs' . number_format((float) $bid['cost_per_result_goal'], 0))
+            : ' · Lowest cost';
+
+        return [
+            'ok' => true,
+            'message' => 'Delivery controls applied on Meta (placements + bid' . $goalNote . ').',
+            'meta' => [
+                'bid_strategy' => $bid['bid_strategy'],
+                'cost_per_result_goal' => $bid['cost_per_result_goal'],
+                'daily_budget' => $budgetMajor,
+            ],
+        ];
     }
 
     /**
