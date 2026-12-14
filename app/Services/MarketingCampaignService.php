@@ -4603,6 +4603,123 @@ class MarketingCampaignService
     }
 
     /**
+     * Pause then archive every ad in a Meta ad set so Push live / refresh does not stack duplicates.
+     * Retries briefly on rate-limit responses.
+     *
+     * @return array{
+     *   paused:int,
+     *   archived:int,
+     *   failed_ids:list<string>,
+     *   errors:list<string>,
+     *   blocked?:bool,
+     *   message?:string
+     * }
+     */
+    private function retireExistingMetaAdsInAdset(string $token, string $adSetId): array
+    {
+        $out = [
+            'paused' => 0,
+            'archived' => 0,
+            'failed_ids' => [],
+            'errors' => [],
+        ];
+
+        $list = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$adSetId}/ads", [
+            'access_token' => $token,
+            'fields' => 'id,status,effective_status',
+            'limit' => 50,
+        ]);
+        if (!$list->successful()) {
+            $msg = $this->formatMetaError($list);
+            $out['errors'][] = $msg;
+            if ($this->isMetaRateLimitError($list)) {
+                $out['blocked'] = true;
+                $out['message'] = $msg;
+            }
+
+            return $out;
+        }
+
+        foreach (($list->json('data') ?? []) as $row) {
+            $oldId = trim((string) ($row['id'] ?? ''));
+            if ($oldId === '') {
+                continue;
+            }
+
+            $status = strtoupper((string) ($row['status'] ?? ''));
+            $effective = strtoupper((string) ($row['effective_status'] ?? $status));
+            if (in_array($status, ['DELETED', 'ARCHIVED'], true)
+                || in_array($effective, ['DELETED', 'ARCHIVED'], true)) {
+                continue;
+            }
+
+            $pausedOk = false;
+            for ($attempt = 0; $attempt < 3; $attempt++) {
+                if ($attempt > 0) {
+                    usleep(800000 * $attempt);
+                }
+                $pause = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$oldId}", [
+                    'access_token' => $token,
+                    'status' => 'PAUSED',
+                ]);
+                if ($pause->successful()) {
+                    $pausedOk = true;
+                    $out['paused']++;
+                    break;
+                }
+                $err = $this->formatMetaError($pause);
+                if ($this->isMetaRateLimitError($pause)) {
+                    $out['blocked'] = true;
+                    $out['message'] = $err;
+                    $out['failed_ids'][] = $oldId;
+                    $out['errors'][] = "{$oldId}: {$err}";
+
+                    return $out;
+                }
+                if ($attempt === 2) {
+                    $out['failed_ids'][] = $oldId;
+                    $out['errors'][] = "{$oldId}: {$err}";
+                }
+            }
+            if (!$pausedOk) {
+                continue;
+            }
+
+            usleep(350000);
+            $archive = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$oldId}", [
+                'access_token' => $token,
+                'status' => 'ARCHIVED',
+            ]);
+            if ($archive->successful()) {
+                $out['archived']++;
+            } else {
+                // Pause succeeded — Ads Manager Off is enough; archive is best-effort.
+                $out['errors'][] = $oldId . ': archive — ' . $this->formatMetaError($archive);
+            }
+        }
+
+        return $out;
+    }
+
+    private function isMetaRateLimitError($response): bool
+    {
+        $error = $response->json('error') ?? [];
+        if (!is_array($error)) {
+            return false;
+        }
+        $code = (int) ($error['code'] ?? 0);
+        $sub = (int) ($error['error_subcode'] ?? 0);
+        $msg = strtolower((string) ($error['message'] ?? ''));
+
+        return $code === 17
+            || $code === 32
+            || $code === 613
+            || $sub === 2446079
+            || str_contains($msg, 'too many calls')
+            || str_contains($msg, 'request limit');
+    }
+
+    /**
      * Live ads inside a Meta ad set.
      * Returns null when the Meta request fails (keep previous snapshot).
      * Returns [] when the request succeeds but no present ads remain (clear snapshot).
@@ -5269,26 +5386,31 @@ class MarketingCampaignService
         }
 
         $paused = 0;
+        $archived = 0;
         if (! $preserveExistingAds) {
-            $list = $this->metaHttp()->get("https://graph.facebook.com/v21.0/{$adSetId}/ads", [
-                'access_token' => $token,
-                'fields' => 'id,status,effective_status',
-                'limit' => 50,
-            ]);
-            if ($list->successful()) {
-                foreach (($list->json('data') ?? []) as $row) {
-                    $oldId = (string) ($row['id'] ?? '');
-                    if ($oldId === '') {
-                        continue;
-                    }
-                    $pause = $this->metaHttp()->asForm()->post("https://graph.facebook.com/v21.0/{$oldId}", [
-                        'access_token' => $token,
-                        'status' => 'PAUSED',
-                    ]);
-                    if ($pause->successful()) {
-                        $paused++;
-                    }
-                }
+            $retire = $this->retireExistingMetaAdsInAdset($token, $adSetId);
+            $paused = (int) ($retire['paused'] ?? 0);
+            $archived = (int) ($retire['archived'] ?? 0);
+            // Rate-limit / partial retire left ACTIVE ads → creating more would duplicate in Ads Manager.
+            if (!empty($retire['blocked'])) {
+                return [
+                    'ok' => false,
+                    'message' => $retire['message'] ?? 'Could not retire old Meta ads before refresh (API limit). Wait a minute and try again.',
+                    'errors' => $retire['errors'] ?? [],
+                    'paused_old' => $paused,
+                    'archived_old' => $archived,
+                ];
+            }
+            if (!empty($retire['failed_ids'])) {
+                return [
+                    'ok' => false,
+                    'message' => 'Could not pause/archive '
+                        . count($retire['failed_ids'])
+                        . ' existing ad(s) before creating new ones. Wait for Meta rate limits, then retry Push live.',
+                    'errors' => $retire['errors'] ?? [],
+                    'paused_old' => $paused,
+                    'archived_old' => $archived,
+                ];
             }
         }
 
@@ -5364,8 +5486,13 @@ class MarketingCampaignService
         if ($preserveExistingAds) {
             $msg = "Added {$result['ads_created']} new ad(s) ({$statusLabel}). Existing ads were left unchanged.";
         } else {
-            $msg = "Updated creatives on Meta: {$result['ads_created']} new ad(s) ({$statusLabel})"
-                . ($paused ? ", {$paused} old ad(s) paused" : '') . '.';
+            $msg = "Updated creatives on Meta: {$result['ads_created']} new ad(s) ({$statusLabel})";
+            if ($archived > 0) {
+                $msg .= ", {$archived} old ad(s) archived";
+            } elseif ($paused > 0) {
+                $msg .= ", {$paused} old ad(s) paused";
+            }
+            $msg .= '.';
         }
         if ($activate && !$adsetActivated) {
             $msg .= ' Turn the ad set/campaign On in Hub if delivery stays off.';
@@ -5375,6 +5502,7 @@ class MarketingCampaignService
             'ok' => true,
             'ads_created' => $result['ads_created'],
             'paused_old' => $paused,
+            'archived_old' => $archived,
             'activated' => $activate,
             'adset_activated' => $adsetActivated,
             'message' => $msg,
