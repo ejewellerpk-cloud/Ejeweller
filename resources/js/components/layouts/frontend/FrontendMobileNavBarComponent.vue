@@ -94,7 +94,7 @@
             </a>
         </router-link>
 
-        <!-- Never on PDP — covers Add to cart / Buy now (Meta ad landings). -->
+        <!-- Never on PDP or checkout — covers Buy now / place-order. -->
         <div v-if="showPwaInstallBanner" ref="pwaStickyFooter"
             class="lg:hidden border-none bg-white p-4 fixed bottom-0 left-0 w-full z-[60] rounded-tl-3xl rounded-tr-3xl shadow-paper"
             style="padding-bottom: max(1rem, env(safe-area-inset-bottom));">
@@ -156,8 +156,14 @@ export default {
             const path = this.$route?.path || this.currentRoute || '';
             return name === 'frontend.product.details' || /^\/product\/[^/]+/.test(path);
         },
+        /** Checkout flow — don’t block form / place-order with install prompt. */
+        isCheckoutPage: function () {
+            const name = this.$route?.name || '';
+            const path = this.$route?.path || this.currentRoute || '';
+            return name.startsWith('frontend.checkout') || path.startsWith('/checkout');
+        },
         showPwaInstallBanner: function () {
-            return !this.isPwaViewed && !this.isProductDetailsPage;
+            return !this.isPwaViewed && !this.isProductDetailsPage && !this.isCheckoutPage;
         },
         setting: function () {
             return this.$store.getters['frontendSetting/lists'];

@@ -179,7 +179,7 @@
                             </router-link>
                         </li>
                     </ul>
-                    <!-- Skip on product details — Meta ad landings need Buy Now unblocked. -->
+                    <!-- Skip on product details + checkout — don’t block Buy Now / place order. -->
                     <div ref="pwaModal" v-if="showPwaInstallModal" class="modal active ff-modal">
                         <div class="modal-dialog max-w-[360px] p-6 text-center relative">
                             <button class="modal-close absolute top-4 right-4" @click.prevent="closePwaModal">
@@ -589,8 +589,14 @@ export default {
             const path = this.$route?.path || this.currentRoute || '';
             return name === 'frontend.product.details' || /^\/product\/[^/]+/.test(path);
         },
+        /** Checkout flow — don’t block form / place-order with install prompt. */
+        isCheckoutPage: function () {
+            const name = this.$route?.name || '';
+            const path = this.$route?.path || this.currentRoute || '';
+            return name.startsWith('frontend.checkout') || path.startsWith('/checkout');
+        },
         showPwaInstallModal: function () {
-            return !this.isPwaViewed && !this.isProductDetailsPage;
+            return !this.isPwaViewed && !this.isProductDetailsPage && !this.isCheckoutPage;
         },
         defaultMenu: function () {
             return this.$store.getters.authDefaultMenu;
