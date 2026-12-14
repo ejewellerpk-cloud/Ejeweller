@@ -22,31 +22,42 @@ export function hasActiveDiscount(product) {
     return discountPercentage(product) > 0;
 }
 
+/**
+ * Display % off (0–100). Product APIs store percent in `discount` / `discount_percentage`.
+ * Variation APIs put the *rupee* amount in `discount` and the percent in `discount_percentage`
+ * — never treat a rupee amount (>100) as a percent (that produced fake “250% OFF” badges).
+ */
 export function discountPercentage(product) {
     if (!product || !product.is_offer) {
         return 0;
     }
 
-    const fromField = parseFloat(product.discount);
-    if (!isNaN(fromField) && fromField > 0) {
-        return Math.round(fromField);
-    }
+    const clampPct = (n) => {
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return Math.min(100, Math.round(n));
+    };
 
     const fromPercent = parseFloat(product.discount_percentage);
     if (!isNaN(fromPercent) && fromPercent > 0) {
-        return Math.round(fromPercent);
+        return clampPct(fromPercent);
+    }
+
+    // Product-level `discount` is a percent (≤100). Variation `discount` is often a PKR amount.
+    const fromField = parseFloat(product.discount);
+    if (!isNaN(fromField) && fromField > 0 && fromField <= 100) {
+        return clampPct(fromField);
     }
 
     const oldVal = parseAmount(product.old_price);
     const newVal = parseAmount(product.price);
     if (oldVal > newVal && oldVal > 0) {
-        return Math.round(((oldVal - newVal) / oldVal) * 100);
+        return clampPct(((oldVal - newVal) / oldVal) * 100);
     }
 
-    const originalFormatted = parseAmount(product.currency_price);
-    const saleFormatted = parseAmount(product.discounted_price);
+    const originalFormatted = parseAmount(product.old_currency_price || product.currency_price);
+    const saleFormatted = parseAmount(product.discounted_price || product.currency_price);
     if (originalFormatted > saleFormatted && originalFormatted > 0) {
-        return Math.round(((originalFormatted - saleFormatted) / originalFormatted) * 100);
+        return clampPct(((originalFormatted - saleFormatted) / originalFormatted) * 100);
     }
 
     return 0;

@@ -750,7 +750,7 @@
         </div>
     </div>
 
-    <div class="pdp-mobile-sticky-bar fixed left-3 right-3 z-20 p-2.5 bg-white rounded-2xl border border-gray-100 shadow-[0_4px_20px_rgba(0,0,0,0.08)] sm:hidden flex flex-col gap-2">
+    <div class="pdp-mobile-sticky-bar fixed left-3 right-3 z-[55] p-2.5 bg-white rounded-2xl border border-gray-100 shadow-[0_4px_20px_rgba(0,0,0,0.08)] sm:hidden flex flex-col gap-2">
         <div class="text-center">
             <span class="text-[9px] font-bold text-text uppercase tracking-widest">{{ $t('label.total_price') }}</span>
             <span class="ml-1.5 text-sm font-extrabold text-heading">
@@ -1137,14 +1137,16 @@ export default {
         variationPriceProduct: function () {
             if (this.selectedVariation && this.selectedVariation.sku) {
                 const v = this.selectedVariation;
+                // Variation `discount` is PKR amount — pass percent only so badges stay correct.
+                const pct = parseFloat(v.discount_percentage);
                 return {
                     is_offer: !!v.is_offer,
                     price: v.price,
                     old_price: v.old_price,
                     currency_price: v.currency_price,
                     old_currency_price: v.old_currency_price,
-                    discount_percentage: v.discount_percentage,
-                    discount: v.discount,
+                    discount_percentage: !isNaN(pct) && pct > 0 ? pct : undefined,
+                    discount: !isNaN(pct) && pct > 0 ? pct : undefined,
                 };
             }
             return this.product;
