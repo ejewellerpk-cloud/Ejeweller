@@ -712,7 +712,7 @@ class MarketingCampaignController extends AdminController implements HasMiddlewa
         string $metaAdId
     ) {
         $data = $request->validate([
-            'status' => ['required', 'string', 'in:ACTIVE,PAUSED,active,paused'],
+            'status' => ['required', 'string', 'in:ACTIVE,PAUSED,ARCHIVED,DELETED,active,paused,archived,deleted'],
         ]);
 
         try {

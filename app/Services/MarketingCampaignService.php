@@ -4816,7 +4816,12 @@ class MarketingCampaignService
             return ['ok' => false, 'message' => 'Invalid Meta ad id.'];
         }
 
-        $next = strtoupper($status) === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
+        $requested = strtoupper(trim($status));
+        $next = match ($requested) {
+            'ACTIVE' => 'ACTIVE',
+            'ARCHIVED', 'DELETED' => $requested,
+            default => 'PAUSED',
+        };
         [$token, $accountId] = $this->metaCredentials();
         if (!$token) {
             return ['ok' => false, 'message' => 'Meta credentials missing.'];
@@ -4878,9 +4883,16 @@ class MarketingCampaignService
         }
         $adset->update($patch);
 
+        $statusMsg = match ($next) {
+            'ACTIVE' => 'Ad enabled on Meta.',
+            'ARCHIVED' => 'Ad archived on Meta.',
+            'DELETED' => 'Ad deleted on Meta.',
+            default => 'Ad paused on Meta.',
+        };
+
         return [
             'ok' => true,
-            'message' => $next === 'ACTIVE' ? 'Ad enabled on Meta.' : 'Ad paused on Meta.',
+            'message' => $statusMsg,
             'ad' => [
                 'id' => $metaAdId,
                 'status' => $next,
