@@ -2835,6 +2835,22 @@ const AD_COPY_TEMPLATES = [
         link_description: '{{price}} · Order now',
     },
     {
+        id: 'pair_deal_en',
+        label: 'Pair deal · EN (2 pairs)',
+        blurb: 'Gold+Silver / 2-pair climber offer — English. Point ads at the Duo product.',
+        primary_text: 'Gold + Silver star ear climbers — 2 pairs for {{price}}\n\nSingle pair was {{old_price}} for two. This duo deal saves you money.\nNo extra piercing · climbs the ear · COD across Pakistan.\n\nTap Order Now — confirm on the product page.',
+        headline: '2 pairs · {{price}}',
+        link_description: 'Gold + Silver duo · COD',
+    },
+    {
+        id: 'pair_deal_ur',
+        label: 'Pair deal · Roman Urdu',
+        blurb: '2-pair climber offer — Roman Urdu for PK feed/Reels.',
+        primary_text: 'Gold + Silver star ear climbers — 2 pairs sirf {{price}}\n\nAlag alag lo to zyada; is duo deal mein dono pairs ek price pe.\nExtra piercing nahi · ear pe climb karta hai · poore Pakistan COD.\n\nOrder Now dabao — page pe confirm karo.',
+        headline: '2 pairs · {{price}}',
+        link_description: 'Duo deal · COD Pakistan',
+    },
+    {
         id: 'custom',
         label: 'Custom copy',
         blurb: 'Write your own primary text, headline, and description.',

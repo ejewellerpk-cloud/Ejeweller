@@ -236,6 +236,34 @@
 
                     <h2 class="pdp-title text-2xl sm:text-xl lg:text-2xl font-bold capitalize text-heading mb-3 sm:mb-1.5 leading-snug">{{ product.name }}</h2>
 
+                    <router-link
+                        v-if="showClimberPairDealUpsell"
+                        :to="{ name: 'frontend.product.details', params: { slug: climberDuoSlug } }"
+                        class="mb-3 sm:mb-2.5 block rounded-xl border border-amber-200/80 bg-gradient-to-r from-amber-50 to-rose-50 px-3.5 py-3 sm:px-3 sm:py-2.5 no-underline hover:border-amber-300 transition-colors"
+                    >
+                        <p class="text-[11px] sm:text-[10px] font-black uppercase tracking-wide text-amber-800/80 mb-0.5">Pair deal</p>
+                        <p class="text-sm sm:text-xs font-bold text-heading leading-snug mb-0.5">
+                            Gold + Silver · 2 pairs for <span class="text-primary">Rs1,299</span>
+                        </p>
+                        <p class="text-[11px] sm:text-[10px] text-slate-600 leading-snug">
+                            Save vs 2 singles (Rs1,500) · COD Pakistan
+                            <span class="text-primary font-semibold"> · See deal →</span>
+                        </p>
+                    </router-link>
+
+                    <div
+                        v-else-if="isClimberDuoProduct"
+                        class="mb-3 sm:mb-2.5 rounded-xl border border-primary/20 bg-primary/[0.04] px-3.5 py-3 sm:px-3 sm:py-2.5"
+                    >
+                        <p class="text-[11px] sm:text-[10px] font-black uppercase tracking-wide text-primary mb-0.5">Best value</p>
+                        <p class="text-sm sm:text-xs font-bold text-heading leading-snug">
+                            2 pairs included · was Rs1,500 · now Rs1,299
+                        </p>
+                        <p class="text-[11px] sm:text-[10px] text-slate-600 leading-snug mt-0.5">
+                            Gold + Silver set · cash on delivery nationwide
+                        </p>
+                    </div>
+
                     <!-- Variations first: shoppers pick size/color before reading shipping/reviews -->
                     <div v-if="showVariationBlock" class="pdp-variation-block mb-4 sm:mb-3 rounded-xl border border-primary/15 bg-primary/[0.03] p-3 sm:p-3.5">
                         <div class="flex items-center justify-between gap-2 mb-2.5">
@@ -1043,6 +1071,22 @@ export default {
         },
         product: function () {
             return this.$store.getters["frontendProduct/show"];
+        },
+        climberSingleSlug: function () {
+            return 'new-trending-high-end-earrings-unique-niche-fashion-statement-design';
+        },
+        climberDuoSlug: function () {
+            return 'gold-silver-star-ear-climbers-duo-2-pairs-deal';
+        },
+        showClimberPairDealUpsell: function () {
+            const slug = this.product?.slug || this.$route?.params?.slug || '';
+            const id = Number(this.product?.id || 0);
+            return id === 41 || slug === this.climberSingleSlug;
+        },
+        isClimberDuoProduct: function () {
+            const slug = this.product?.slug || this.$route?.params?.slug || '';
+            const id = Number(this.product?.id || 0);
+            return id === 44 || slug === this.climberDuoSlug;
         },
         images: function () {
             return this.$store.getters["frontendProduct/showImages"];

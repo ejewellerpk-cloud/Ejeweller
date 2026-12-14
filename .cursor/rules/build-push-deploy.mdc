@@ -1,5 +1,5 @@
 ---
-description: After every npm build for finished work, auto commit/push shopperzz; Analytics gets dist.zip only (no push)
+description: After shopperzz build, auto commit/push AND deploy via cPanel browser terminal; Analytics gets dist.zip only
 alwaysApply: true
 ---
 
@@ -11,7 +11,15 @@ Whenever you finish work that touches frontend (Vue/React/JS/CSS), Analytics app
    - Shop storefront/admin: `d:\Data\Ecommerce\React Shoperz\shopperzz` → includes `public/build`
    - Analytics dashboard: `d:\Data\Ecommerce\React Shoperz\Analytics` → includes `dist`
 2. **Shopperzz only:** Do not wait for the user to say "push" — commit relevant changes (including build output) and `git push origin main` in the same turn (unless they explicitly say not to push).
-3. **Analytics — NEVER git commit/push** for deploy. After `npm run build`, only create/refresh:
+3. **Shopperzz deploy (required after every successful push):** Do **not** only paste the deploy command for the user. Run it yourself in the **connected cPanel Terminal** browser tab:
+   - URL: `https://ejeweller.pk:2083/evo/user/terminal` (open/select that tab if needed)
+   - Command:
+     ```bash
+     cd public_html && git pull origin main && php artisan optimize:clear
+     ```
+   - If migrations / permission cache are needed for the change, append them (e.g. `php artisan migrate --force`, `php artisan permission:cache-reset`).
+   - Confirm pull succeeded in the terminal output before ending the turn.
+4. **Analytics — NEVER git commit/push** for deploy. After `npm run build`, only create/refresh:
    - `d:\Data\Ecommerce\React Shoperz\Analytics\dist\dist.zip`
    - Prefer: `powershell -File "d:\Data\Ecommerce\React Shoperz\Analytics\scripts\make-dist-zip.ps1"`
    - Zip must match a **manual Windows zip**:
@@ -20,14 +28,8 @@ Whenever you finish work that touches frontend (Vue/React/JS/CSS), Analytics app
      - Exclude every `*.zip` (including `dist.zip`, `dist1.zip`, …)
      - **Do NOT set custom Unix ExternalAttributes** — that caused **403 Forbidden** on cPanel for `/assets/*.js|css`. Manual zips work because they leave default attrs.
      - Use staging dir + `tar -a -cf` (same as the script). Avoid .NET ZipFile permission hacking.
-4. PHP-only shopperzz backend changes still push; skip frontend build only when no JS/CSS/Vue/React files changed.
-5. **Always** end the response with the server deploy command(s) / what to upload.
-
-Default deploy after a successful **shopperzz** push:
-
-```bash
-cd public_html && git pull origin main && php artisan optimize:clear
-```
+5. PHP-only shopperzz backend changes still push + cPanel deploy; skip frontend build only when no JS/CSS/Vue/React files changed.
+6. Brief confirm in the reply that deploy ran (or that the cPanel terminal tab was missing / needed login).
 
 Default deploy after **Analytics** build (no git pull — upload zip):
 
@@ -39,7 +41,3 @@ cd ~/analytics   # adjust path
 find . -type d -exec chmod 755 {} \;
 find . -type f -exec chmod 644 {} \;
 ```
-
-If migrations or permission cache are also required for a shopperzz change, append them (e.g. `php artisan migrate --force`, `php artisan permission:cache-reset`).
-
-Do not skip the deploy note after a successful shopperzz push or Analytics zip.
