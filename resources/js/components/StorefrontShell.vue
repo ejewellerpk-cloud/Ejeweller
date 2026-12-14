@@ -300,6 +300,13 @@ body.image-preview-open .whatsapp-btn {
 .pdp-mobile-sticky-bar {
     bottom: var(--mobile-cart-fab-clearance, calc(var(--mobile-bottom-nav-height, 5rem) + 1rem));
 }
+
+/* Cart / profile drawers sit at z-50 — never let PDP sticky steal Checkout taps. */
+body.cart-canvas-open .pdp-mobile-sticky-bar,
+body.cart-canvas-open .pdp-whatsapp-fab {
+    display: none !important;
+    pointer-events: none !important;
+}
 </style>
 
 <style scoped>

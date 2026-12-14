@@ -1,13 +1,13 @@
 /**
  * Social proof copy from real API values only.
- * "In X Bastek & Y bought in last 24 hours"
+ * "In X baskets & Y bought in last 24 hours"
  */
 export function socialProofText(inBaskets, boughtLast24) {
     const baskets = parseInt(inBaskets, 10) || 0;
     const bought = parseInt(boughtLast24, 10) || 0;
     const parts = [];
     if (baskets > 0) {
-        parts.push(`In ${baskets} Bastek`);
+        parts.push(`In ${baskets} baskets`);
     }
     if (bought > 0) {
         parts.push(`${bought} bought in last 24 hours`);

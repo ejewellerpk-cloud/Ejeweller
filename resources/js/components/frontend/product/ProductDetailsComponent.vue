@@ -750,7 +750,8 @@
         </div>
     </div>
 
-    <div class="pdp-mobile-sticky-bar fixed left-3 right-3 z-[55] p-2.5 bg-white rounded-2xl border border-gray-100 shadow-[0_4px_20px_rgba(0,0,0,0.08)] sm:hidden flex flex-col gap-2">
+    <!-- z-30: below cart drawer (z-50). Hide when cart open so Checkout stays tappable. -->
+    <div class="pdp-mobile-sticky-bar fixed left-3 right-3 z-30 p-2.5 bg-white rounded-2xl border border-gray-100 shadow-[0_4px_20px_rgba(0,0,0,0.08)] sm:hidden flex flex-col gap-2">
         <div class="text-center">
             <span class="text-[9px] font-bold text-text uppercase tracking-widest">{{ $t('label.total_price') }}</span>
             <span class="ml-1.5 text-sm font-extrabold text-heading">
@@ -1428,6 +1429,8 @@ export default {
                 );
                 const block = this.$el?.querySelector?.('.pdp-variation-block');
                 if (block?.scrollIntoView) {
+                    // Keep options above sticky CTA + bottom nav so first-time mobile taps work.
+                    block.style.scrollMarginBottom = '11rem';
                     block.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 }
                 return false;
@@ -1443,7 +1446,7 @@ export default {
             const bought = parseInt(boughtLast24, 10) || 0;
             const parts = [];
             if (baskets > 0) {
-                parts.push(`In ${baskets} Bastek`);
+                parts.push(`In ${baskets} baskets`);
             }
             if (bought > 0) {
                 parts.push(`${bought} bought in last 24 hours`);
@@ -2732,11 +2735,7 @@ export default {
                         this.temp.totalPrice = this.initProduct.price;
                         this.temp.maximum_purchase_quantity = this.initProduct.maximum_purchase_quantity;
                     }).catch((err) => {
-                        if (err && err.message === "stockOut") {
-                            alertService.error(this.$t('message.out_of_stock') || "This product is out of stock!");
-                        } else {
-                            alertService.error(this.$t('message.maximum_quantity') || "Maximum purchase quantity reached!");
-                        }
+                        this.showCartActionError(err);
                         this.showVariationComponent = true;
                         this.selectedVariation = null;
                         this.temp.stock = this.initProduct.stock;
@@ -2761,17 +2760,29 @@ export default {
                     this.temp.totalPrice = this.initProduct.price;
                     this.temp.maximum_purchase_quantity = this.initProduct.maximum_purchase_quantity;
                 }).catch((err) => {
-                    if (err && err.message === "stockOut") {
-                        alertService.error(this.$t('message.out_of_stock') || "This product is out of stock!");
-                    } else {
-                        alertService.error(this.$t('message.maximum_quantity') || "Maximum purchase quantity reached!");
-                    }
+                    this.showCartActionError(err);
                     this.enableAddToCardButton = false;
                     this.selectedVariation = null;
                     this.temp.stock = this.initProduct.stock;
                     this.temp.quantity = this.initProduct.quantity;
                 });
             }
+        },
+        showCartActionError(err) {
+            const code = err && err.message;
+            if (code === 'stockOut') {
+                alertService.error(this.$t('message.out_of_stock') || 'This product is out of stock!');
+                return;
+            }
+            if (code === 'maximum_quantity') {
+                alertService.error(this.$t('message.maximum_quantity') || 'Maximum purchase quantity reached!');
+                return;
+            }
+            alertService.error(
+                this.$t('message.something_wrong')
+                || this.$t('message.try_again')
+                || 'Could not add to cart. Please try again.'
+            );
         },
         buyNow: function () {
             if (!this.validatePurchaseBeforeAction()) {
@@ -2807,11 +2818,7 @@ export default {
                         this.temp.maximum_purchase_quantity = this.initProduct.maximum_purchase_quantity;
                         router.push({ name: "frontend.checkout.checkout" });
                     }).catch((err) => {
-                        if (err && err.message === "stockOut") {
-                            alertService.error(this.$t('message.out_of_stock') || "This product is out of stock!");
-                        } else {
-                            alertService.error(this.$t('message.maximum_quantity') || "Maximum purchase quantity reached!");
-                        }
+                        this.showCartActionError(err);
                         this.showVariationComponent = true;
                         this.selectedVariation = null;
                         this.temp.stock = this.initProduct.stock;
@@ -2837,11 +2844,7 @@ export default {
                     this.temp.maximum_purchase_quantity = this.initProduct.maximum_purchase_quantity;
                     router.push({ name: "frontend.checkout.checkout" });
                 }).catch((err) => {
-                    if (err && err.message === "stockOut") {
-                        alertService.error(this.$t('message.out_of_stock') || "This product is out of stock!");
-                    } else {
-                        alertService.error(this.$t('message.maximum_quantity') || "Maximum purchase quantity reached!");
-                    }
+                    this.showCartActionError(err);
                     this.enableAddToCardButton = false;
                     this.selectedVariation = null;
                     this.temp.stock = this.initProduct.stock;
