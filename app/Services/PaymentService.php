@@ -91,6 +91,7 @@ class PaymentService
                     Log::error('Payment push notification error: ' . $e->getMessage());
                 }
 
+                // Mail/SMS can stay deferred; Purchase CAPI must run reliably (not afterResponse).
                 dispatch(function () use ($orderId) {
                     try {
                         SendOrderMail::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
@@ -100,8 +101,10 @@ class PaymentService
                     } catch (\Exception $e) {
                         Log::error('Payment notification dispatch error: ' . $e->getMessage());
                     }
+                })->afterResponse();
 
-                    // Authoritative website Purchase only after first successful online payment.
+                // Authoritative website Purchase only after first successful online payment.
+                app(FbCapiService::class)->runPurchaseReliably(function () use ($orderId) {
                     try {
                         $paidOrder = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
                         if ($paidOrder) {
@@ -113,7 +116,7 @@ class PaymentService
                     } catch (\Exception $e) {
                         Log::error('FB CAPI paid Purchase Error: ' . $e->getMessage());
                     }
-                })->afterResponse();
+                });
             }
 
             return $this->transaction;

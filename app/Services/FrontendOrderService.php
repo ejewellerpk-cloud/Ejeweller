@@ -430,8 +430,9 @@ class FrontendOrderService
             // Purchase CAPI:
             // - COD: fire at order create (business conversion = order placed)
             // - Online/Swich unpaid: wait until PaymentService marks PAID (do NOT fire here)
+            // Must NOT use afterResponse — FastCGI skips it → Pixel Purchase with no CAPI mirror.
             if ($isCod) {
-                dispatch(function () use ($orderId, $clickIds) {
+                app(\App\Services\FbCapiService::class)->runPurchaseReliably(function () use ($orderId, $clickIds) {
                     try {
                         $order = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
                         if ($order) {
@@ -440,7 +441,7 @@ class FrontendOrderService
                     } catch (\Exception $e) {
                         Log::error('FB CAPI Dispatch Error: ' . $e->getMessage());
                     }
-                })->afterResponse();
+                });
 
                 $this->dispatchOrderNotificationsAfterResponse($orderId, OrderStatus::PENDING, true);
                 $this->order->is_cod = true;

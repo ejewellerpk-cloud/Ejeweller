@@ -105,7 +105,8 @@ Phone: Pakistan-friendly → `92…` digits before hash.
 ## 7. Queue / hosting
 
 - Job: `App\Jobs\SendFbCapiEvent` (`ShouldQueue`)
-- Typical cPanel: `QUEUE_CONNECTION=sync` → runs after response / inline
+- Typical cPanel: `QUEUE_CONNECTION=sync` → **inline** via `dispatchCapiJob` / `runPurchaseReliably`
+- **Do not** use `dispatch()->afterResponse()` for CAPI — FastCGI often never runs terminating callbacks, which causes Pixel Purchase with no CAPI mirror (Meta “event coverage” diagnostic)
 - If Redis/database queue: workers must run or events stall as `pending`
 - Check failed: `meta_capi_events.status=failed`, `last_error` (no tokens/PII in logs)
 - HTTP timeout 12s / connect 5s

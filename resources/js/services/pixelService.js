@@ -206,12 +206,19 @@ export const pixelService = {
             window.fbq('track', eventName, payload, { eventID: eventId });
         }
 
-        this.sendCapiEvent(eventName, payload, eventId);
+        // Purchase CAPI is server-outbox only (same event_id). Mirroring here is ignored and
+        // can confuse coverage diagnostics if a stray payload ever got accepted.
+        if (String(eventName).toLowerCase() !== 'purchase' && options.capi !== false) {
+            this.sendCapiEvent(eventName, payload, eventId);
+        }
         return eventId;
     },
 
     sendCapiEvent: function (eventName, customData, eventId) {
         if (!pixelId()) {
+            return;
+        }
+        if (String(eventName).toLowerCase() === 'purchase') {
             return;
         }
         const clickIds = readClickIds();

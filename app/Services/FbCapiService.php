@@ -154,8 +154,41 @@ class FbCapiService
             'event_id' => $eventId,
         ];
 
-        // After-response keeps Graph API off the request critical path on sync queues (cPanel).
-        SendFbCapiEvent::dispatchAfterResponse($eventName, $eventData, $formattedUserData, $customData, null);
+        // Never use dispatchAfterResponse — FastCGI/cPanel often never runs terminating callbacks,
+        // which leaves Pixel events without a matching CAPI mirror (Meta "event coverage" diagnostic).
+        $this->dispatchCapiJob($eventName, $eventData, $formattedUserData, $customData, null);
+    }
+
+    /**
+     * Queue/send a CAPI job in a way that actually runs on shared hosting.
+     * sync driver → inline; async → normal queue dispatch (not afterResponse).
+     */
+    public function dispatchCapiJob(
+        string $eventName,
+        array $eventData,
+        array $formattedUserData,
+        $customData,
+        ?int $outboxId = null
+    ): void {
+        if (config('queue.default') === 'sync') {
+            SendFbCapiEvent::dispatchSync($eventName, $eventData, $formattedUserData, $customData, $outboxId);
+            return;
+        }
+
+        SendFbCapiEvent::dispatch($eventName, $eventData, $formattedUserData, $customData, $outboxId);
+    }
+
+    /**
+     * Run Purchase outbox work without afterResponse (FastCGI-safe).
+     */
+    public function runPurchaseReliably(callable $callback): void
+    {
+        if (config('queue.default') === 'sync') {
+            $callback();
+            return;
+        }
+
+        dispatch($callback);
     }
 
     /**
@@ -302,7 +335,9 @@ class FbCapiService
 
         $formattedUserData = $this->buildUserData($userData);
         $eventData = [
-            'event_source_url' => url('/'),
+            // Prefer live request URL / referer so CAPI aligns with the browser Purchase page.
+            'event_source_url' => Request::header('Referer')
+                ?: (Request::fullUrl() ?: url('/checkout')),
             'action_source' => $actionSource ?: 'website',
             'event_id' => $eventId,
         ];
@@ -355,13 +390,7 @@ class FbCapiService
             return;
         }
 
-        // Shared hosting: afterResponse often never runs (FastCGI ends early) → outbox stuck pending.
-        // Sync queue → send inline. Async queue → normal dispatch (worker delivers).
-        if (config('queue.default') === 'sync') {
-            SendFbCapiEvent::dispatchSync('Purchase', $eventData, $formattedUserData, $customData, $record->id);
-        } else {
-            SendFbCapiEvent::dispatch('Purchase', $eventData, $formattedUserData, $customData, $record->id);
-        }
+        $this->dispatchCapiJob('Purchase', $eventData, $formattedUserData, $customData, $record->id);
     }
 
     /**

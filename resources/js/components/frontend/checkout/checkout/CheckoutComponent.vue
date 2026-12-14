@@ -716,19 +716,14 @@ export default {
             });
 
             // Fire Purchase immediately on paid (don't wait for success page — users often leave).
+            // Only fire when we have a real order payload with order_serial_no so event_id matches
+            // server CAPI (`purchase_{serial}`). Never invent serial from numeric id.
             this.$store.dispatch('frontendOrder/show', id).then((res) => {
                 try {
                     pixelService.trackPurchase(res.data.data);
                 } catch (e) { /* ignore */ }
             }).catch(() => {
-                try {
-                    pixelService.trackPurchase({
-                        id,
-                        order_serial_no: id,
-                        total: this.pendingOrderTotal || this.total,
-                        products: this.products,
-                    });
-                } catch (e) { /* ignore */ }
+                // Server Purchase outbox still covers this; skip mismatched browser event_id.
             }).finally(() => {
                 this.$router.push({
                     name: 'frontend.account.orderDetails',

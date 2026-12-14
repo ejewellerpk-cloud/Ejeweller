@@ -256,7 +256,7 @@ class OrderService
             });
 
             $orderId = (int) $this->order->id;
-            dispatch(function () use ($orderId) {
+            app(FbCapiService::class)->runPurchaseReliably(function () use ($orderId) {
                 try {
                     $order = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
                     if ($order) {
@@ -265,7 +265,7 @@ class OrderService
                 } catch (\Exception $e) {
                     Log::error('FB CAPI POS Purchase Error: ' . $e->getMessage());
                 }
-            })->afterResponse();
+            });
 
             return $this->order;
         } catch (Exception $exception) {
@@ -391,7 +391,7 @@ class OrderService
             });
 
             $orderId = (int) $this->order->id;
-            dispatch(function () use ($orderId) {
+            app(FbCapiService::class)->runPurchaseReliably(function () use ($orderId) {
                 try {
                     $order = Order::with(['user', 'orderProducts', 'shippingAddress'])->find($orderId);
                     if ($order) {
@@ -400,7 +400,7 @@ class OrderService
                 } catch (\Exception $e) {
                     Log::error('FB CAPI WhatsApp Purchase Error: ' . $e->getMessage());
                 }
-            })->afterResponse();
+            });
 
             return $this->order;
         } catch (Exception $exception) {
@@ -924,12 +924,7 @@ class OrderService
             }
         };
 
-        // Shared hosting often skips afterResponse; sync queue → run inline.
-        if (config('queue.default') === 'sync') {
-            $send();
-        } else {
-            dispatch($send);
-        }
+        app(FbCapiService::class)->runPurchaseReliably($send);
     }
 
     /**
