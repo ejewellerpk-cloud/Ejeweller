@@ -786,7 +786,7 @@
         @click.prevent="orderOnWhatsApp"
         type="button"
         class="pdp-whatsapp-fab sm:hidden fixed right-3 top-1/2 -translate-y-1/2 z-30 w-14 h-14 rounded-full bg-[#25D366] hover:bg-[#1ebd5a] text-white flex items-center justify-center active:scale-95 transition-transform duration-200 shadow-[0_4px_18px_rgba(37,211,102,0.45)]"
-        :aria-label="$t('label.whatsapp')"
+        :aria-label="$t('label.whatsapp') || 'WhatsApp'"
     >
         <i class="fa-brands fa-whatsapp text-3xl leading-none"></i>
     </button>
