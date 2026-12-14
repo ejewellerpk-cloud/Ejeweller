@@ -179,7 +179,8 @@
                             </router-link>
                         </li>
                     </ul>
-                    <div ref="pwaModal" v-if="!isPwaViewed" class="modal active ff-modal">
+                    <!-- Skip on product details — Meta ad landings need Buy Now unblocked. -->
+                    <div ref="pwaModal" v-if="showPwaInstallModal" class="modal active ff-modal">
                         <div class="modal-dialog max-w-[360px] p-6 text-center relative">
                             <button class="modal-close absolute top-4 right-4" @click.prevent="closePwaModal">
                                 <i class="fa-regular fa-circle-xmark"></i>
@@ -582,6 +583,14 @@ export default {
         },
         isPwaViewed: function () {
             return localStorage.getItem('pwa_viewed') ? true : false;
+        },
+        isProductDetailsPage: function () {
+            const name = this.$route?.name || '';
+            const path = this.$route?.path || this.currentRoute || '';
+            return name === 'frontend.product.details' || /^\/product\/[^/]+/.test(path);
+        },
+        showPwaInstallModal: function () {
+            return !this.isPwaViewed && !this.isProductDetailsPage;
         },
         defaultMenu: function () {
             return this.$store.getters.authDefaultMenu;

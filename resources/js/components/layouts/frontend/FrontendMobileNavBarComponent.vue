@@ -94,7 +94,8 @@
             </a>
         </router-link>
 
-        <div v-if="!isPwaViewed" ref="pwaStickyFooter"
+        <!-- Never on PDP — covers Add to cart / Buy now (Meta ad landings). -->
+        <div v-if="showPwaInstallBanner" ref="pwaStickyFooter"
             class="lg:hidden border-none bg-white p-4 fixed bottom-0 left-0 w-full z-[60] rounded-tl-3xl rounded-tr-3xl shadow-paper"
             style="padding-bottom: max(1rem, env(safe-area-inset-bottom));">
             <div class="flex items-start gap-3 mb-3">
@@ -148,6 +149,15 @@ export default {
         },
         isPwaViewed: function () {
             return localStorage.getItem('pwa_viewed') ? true : false;
+        },
+        /** Product landing (/product/:slug) — keep Buy Now / Add to cart free of PWA overlay. */
+        isProductDetailsPage: function () {
+            const name = this.$route?.name || '';
+            const path = this.$route?.path || this.currentRoute || '';
+            return name === 'frontend.product.details' || /^\/product\/[^/]+/.test(path);
+        },
+        showPwaInstallBanner: function () {
+            return !this.isPwaViewed && !this.isProductDetailsPage;
         },
         setting: function () {
             return this.$store.getters['frontendSetting/lists'];
@@ -229,7 +239,10 @@ export default {
     watch: {
         $route(to, from) {
             this.currentRoute = to.path;
-            this.syncNavHeight();
+            this.$nextTick(() => this.syncNavHeight());
+        },
+        showPwaInstallBanner() {
+            this.$nextTick(() => this.syncNavHeight());
         },
     }
 }
