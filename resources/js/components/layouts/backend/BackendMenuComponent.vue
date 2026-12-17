@@ -7,14 +7,41 @@
             <button type="button" @click="closeSidebar" class="fa-solid fa-xmark xmark-btn close-db-menu"></button>
         </div>
 
+        <div class="db-sidebar-search">
+            <i class="fa-solid fa-magnifying-glass db-sidebar-search-icon" aria-hidden="true"></i>
+            <input
+                ref="menuSearchInput"
+                v-model="menuSearch"
+                type="search"
+                class="db-sidebar-search-input"
+                placeholder="Search pages…"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Search sidebar pages"
+            />
+            <button
+                v-if="menuSearch"
+                type="button"
+                class="db-sidebar-search-clear"
+                title="Clear"
+                @click="clearMenuSearch"
+            >
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
         <nav class="db-sidebar-nav">
+            <p v-if="isSearching && !filteredMenus.length && !showMediaInSearch" class="db-sidebar-search-empty">
+                No pages found
+            </p>
+
             <ul class="db-sidebar-nav-list">
-                <template v-for="(menu, menuIndex) in menus" :key="menuKey(menu, menuIndex)">
+                <template v-for="(menu, menuIndex) in filteredMenus" :key="menuKey(menu, menuIndex)">
                     <!-- Expandable section (title or parent with children) -->
                     <li
                         v-if="hasChildren(menu)"
                         class="db-sidebar-nav-group"
-                        :class="{ 'is-open': isGroupOpen(menuKey(menu, menuIndex)), 'has-active': groupHasActiveRoute(menu) }"
+                        :class="{ 'is-open': isGroupOpen(menuKey(menu, menuIndex)) || isSearching, 'has-active': groupHasActiveRoute(menu) }"
                     >
                         <button
                             type="button"
@@ -30,9 +57,9 @@
                             <i class="fa-solid fa-chevron-right db-sidebar-nav-group-chevron"></i>
                         </button>
 
-                        <ul class="db-sidebar-nav-dropdown" :class="{ 'is-open': isGroupOpen(menuKey(menu, menuIndex)) }">
+                        <ul class="db-sidebar-nav-dropdown" :class="{ 'is-open': isGroupOpen(menuKey(menu, menuIndex)) || isSearching }">
                             <li
-                                v-if="!isSectionTitle(menu) && menu.url && menu.url !== '#'"
+                                v-if="!isSectionTitle(menu) && menu.url && menu.url !== '#' && (!isSearching || menuMatchesQuery(menu))"
                                 class="db-sidebar-nav-item"
                             >
                                 <router-link
@@ -52,7 +79,7 @@
                                 </router-link>
                             </li>
                             <li
-                                v-for="(child, childIndex) in menu.children"
+                                v-for="(child, childIndex) in visibleChildren(menu)"
                                 :key="menuKey(child, childIndex)"
                                 class="db-sidebar-nav-item"
                             >
@@ -100,7 +127,7 @@
             </ul>
 
             <!-- Static Media Menu -->
-            <ul class="db-sidebar-nav-list db-sidebar-nav-list--footer">
+            <ul v-if="showMediaInSearch" class="db-sidebar-nav-list db-sidebar-nav-list--footer">
                 <li class="db-sidebar-nav-item">
                     <router-link
                         :to="{ name: 'admin.media' }"
@@ -210,6 +237,7 @@ export default {
     data() {
         return {
             openGroups: {},
+            menuSearch: '',
         };
     },
     computed: {
@@ -218,6 +246,38 @@ export default {
         },
         menus() {
             return this.$store.getters.authMenu || [];
+        },
+        searchQuery() {
+            return String(this.menuSearch || '').trim().toLowerCase();
+        },
+        isSearching() {
+            return this.searchQuery.length > 0;
+        },
+        filteredMenus() {
+            const menus = this.menus || [];
+            if (!this.isSearching) {
+                return menus;
+            }
+            return menus
+                .map((menu) => {
+                    if (!this.hasChildren(menu)) {
+                        return this.menuMatchesQuery(menu) ? menu : null;
+                    }
+                    const children = this.visibleChildren(menu);
+                    const parentHit = this.menuMatchesQuery(menu);
+                    if (!parentHit && children.length < 1) {
+                        return null;
+                    }
+                    return { ...menu, children };
+                })
+                .filter(Boolean);
+        },
+        showMediaInSearch() {
+            if (!this.isSearching) {
+                return true;
+            }
+            const haystack = 'media manager';
+            return haystack.includes(this.searchQuery) || this.searchQuery.includes('media');
         },
         pendingOnlineOrders() {
             return Number(this.$store.getters['onlineOrder/pendingCount'] || 0);
@@ -246,6 +306,11 @@ export default {
         },
         '$route.fullPath'() {
             this.$nextTick(() => this.expandActiveGroups());
+        },
+        menuSearch() {
+            if (!this.isSearching) {
+                this.$nextTick(() => this.expandActiveGroups());
+            }
         },
     },
     mounted() {
@@ -293,6 +358,32 @@ export default {
             if (changed) {
                 this.openGroups = next;
             }
+        },
+        menuMatchesQuery(item) {
+            if (!this.isSearching) {
+                return true;
+            }
+            const q = this.searchQuery;
+            const title = String(this.menuTitle(item) || '').toLowerCase();
+            const lang = String(item?.language || '').toLowerCase().replace(/_/g, ' ');
+            const url = String(item?.url || '').toLowerCase().replace(/-/g, ' ');
+            const name = String(item?.name || '').toLowerCase();
+            return title.includes(q) || lang.includes(q) || url.includes(q) || name.includes(q);
+        },
+        visibleChildren(menu) {
+            const children = menu?.children || [];
+            if (!this.isSearching) {
+                return children;
+            }
+            // Parent match → show all children; otherwise only matching children.
+            if (this.menuMatchesQuery(menu)) {
+                return children;
+            }
+            return children.filter((child) => this.menuMatchesQuery(child));
+        },
+        clearMenuSearch() {
+            this.menuSearch = '';
+            this.$nextTick(() => this.$refs.menuSearchInput?.focus?.());
         },
         prefetchNav(location) {
             prefetchAdminRoute(this.$router, location);
@@ -442,6 +533,75 @@ export default {
 </script>
 
 <style scoped>
+.db-sidebar-search {
+    position: relative;
+    flex: 0 0 auto;
+    margin: 0.35rem 0.85rem 0.65rem;
+}
+
+.db-sidebar-search-icon {
+    position: absolute;
+    left: 0.75rem;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 0.75rem;
+    color: #94a3b8;
+    pointer-events: none;
+}
+
+.db-sidebar-search-input {
+    width: 100%;
+    height: 2.25rem;
+    padding: 0 2rem 0 2.1rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 0.65rem;
+    background: #f8fafc;
+    color: #0f172a;
+    font-size: 0.8125rem;
+    line-height: 1.2;
+    outline: none;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.db-sidebar-search-input::placeholder {
+    color: #94a3b8;
+}
+
+.db-sidebar-search-input:focus {
+    border-color: #fdba74;
+    background: #fff;
+    box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.18);
+}
+
+.db-sidebar-search-clear {
+    position: absolute;
+    right: 0.4rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1.5rem;
+    height: 1.5rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: #94a3b8;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.db-sidebar-search-clear:hover {
+    color: #475569;
+    background: #e2e8f0;
+}
+
+.db-sidebar-search-empty {
+    margin: 0.75rem 1rem;
+    font-size: 0.8125rem;
+    color: #94a3b8;
+    text-align: center;
+}
+
 .db-sidebar-badge {
     flex: 0 0 auto;
     min-width: 1.35rem;
