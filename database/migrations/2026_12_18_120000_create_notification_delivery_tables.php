@@ -32,7 +32,9 @@ return new class extends Migration
 
         Schema::create('notification_delivery_attempts', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('notification_event_id')->constrained('notification_events')->cascadeOnDelete();
+            $table->foreignId('notification_event_id')
+                ->constrained('notification_events')
+                ->cascadeOnDelete();
             $table->unsignedBigInteger('user_id')->nullable()->index();
             $table->unsignedBigInteger('user_fcm_token_id')->nullable()->index();
             $table->string('token_masked', 64)->nullable();
@@ -47,7 +49,8 @@ return new class extends Migration
             $table->timestamp('client_clicked_at')->nullable();
             $table->timestamps();
 
-            $table->index(['notification_event_id', 'status']);
+            // Explicit short name: MySQL identifier limit is 64 chars.
+            $table->index(['notification_event_id', 'status'], 'nda_event_status_idx');
         });
     }
 
