@@ -47,13 +47,19 @@ class PushAckController extends Controller
         }
 
         if ($data['action'] === 'displayed' && !$attempt->client_displayed_at) {
-            $attempt->update(['client_displayed_at' => now()]);
+            $now = now();
+            $attempt->update([
+                'client_displayed_at' => $now,
+                'device_received_at'  => $attempt->device_received_at ?: $now,
+            ]);
         }
 
         if ($data['action'] === 'clicked' && !$attempt->client_clicked_at) {
+            $now = now();
             $attempt->update([
-                'client_clicked_at'   => now(),
-                'client_displayed_at' => $attempt->client_displayed_at ?: now(),
+                'client_clicked_at'   => $now,
+                'client_displayed_at' => $attempt->client_displayed_at ?: $now,
+                'device_received_at'  => $attempt->device_received_at ?: $now,
             ]);
         }
 

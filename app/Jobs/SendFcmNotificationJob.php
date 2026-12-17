@@ -46,7 +46,10 @@ class SendFcmNotificationJob implements ShouldQueue
                 ];
             }
             if ($event) {
-                $event->update(['status' => 'sending']);
+                $event->update([
+                    'status'             => 'sending',
+                    'worker_started_at'  => $event->worker_started_at ?? now(),
+                ]);
             }
         }
 
@@ -129,12 +132,14 @@ class SendFcmNotificationJob implements ShouldQueue
             $status = 'accepted';
         }
 
+        $now = now();
         $event->update([
             'accepted_count'    => $accepted,
             'failed_count'      => $failed,
             'deactivated_count' => $deactivated,
             'status'            => $status,
-            'finished_at'       => now(),
+            'fcm_accepted_at'   => $accepted > 0 ? ($event->fcm_accepted_at ?? $now) : $event->fcm_accepted_at,
+            'finished_at'       => $now,
         ]);
 
         $attempts = NotificationDeliveryAttempt::where('notification_event_id', $event->id)
@@ -147,14 +152,16 @@ class SendFcmNotificationJob implements ShouldQueue
                 continue;
             }
 
+            $isAccepted = ($row['status'] ?? '') === 'accepted';
             $attempt->update([
                 'attempt_number'   => $this->job ? $this->attempts() : 1,
                 'fcm_message_name' => $row['fcm_name'] ?? null,
                 'http_status'      => $row['http_status'] ?? null,
                 'error_code'       => $row['error_code'] ?? null,
                 'error_message'    => $row['error_message'] ?? null,
-                'status'           => $row['status'] === 'accepted' ? 'accepted' : ($row['status'] ?? 'failed'),
-                'attempted_at'     => now(),
+                'status'           => $isAccepted ? 'accepted' : ($row['status'] ?? 'failed'),
+                'attempted_at'     => $now,
+                'fcm_accepted_at'  => $isAccepted ? ($attempt->fcm_accepted_at ?? $now) : $attempt->fcm_accepted_at,
                 'user_id'          => $row['user_id'] ?? $attempt->user_id,
                 'user_fcm_token_id'=> $row['user_fcm_token_id'] ?? $attempt->user_fcm_token_id,
             ]);

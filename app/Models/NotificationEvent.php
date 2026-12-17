@@ -22,13 +22,27 @@ class NotificationEvent extends Model
         'failed_count',
         'deactivated_count',
         'status',
+        'queued_at',
+        'worker_started_at',
+        'fcm_accepted_at',
         'finished_at',
     ];
 
     protected $casts = [
-        'payload'     => 'array',
-        'finished_at' => 'datetime',
+        'payload'            => 'array',
+        'queued_at'          => 'datetime',
+        'worker_started_at'  => 'datetime',
+        'fcm_accepted_at'    => 'datetime',
+        'finished_at'        => 'datetime',
     ];
+
+    /**
+     * event_created_at alias — created_at is the event creation timestamp.
+     */
+    public function getEventCreatedAtAttribute()
+    {
+        return $this->created_at;
+    }
 
     public function attempts(): HasMany
     {

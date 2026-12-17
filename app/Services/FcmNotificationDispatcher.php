@@ -34,12 +34,15 @@ class FcmNotificationDispatcher
         $connection = (string) config('fcm.queue_connection', config('queue.default'));
         $queue      = (string) config('fcm.queue_name', 'notifications');
 
+        $event->update(['queued_at' => now()]);
+
         if ($connection !== 'sync') {
             SendFcmNotificationJob::dispatch($jobPayload)
                 ->onConnection($connection)
                 ->onQueue($queue);
         } else {
             // Shared hosting: defer past response; durable row already exists for ops visibility.
+            // WARNING: FastCGI may skip afterResponse — prefer database queue on cPanel.
             dispatch(function () use ($jobPayload) {
                 try {
                     (new SendFcmNotificationJob($jobPayload))->handle(app(FirebaseService::class));
@@ -49,7 +52,7 @@ class FcmNotificationDispatcher
             })->afterResponse();
         }
 
-        return $event;
+        return $event->fresh();
     }
 
     /**
@@ -67,6 +70,9 @@ class FcmNotificationDispatcher
         array $context = []
     ): array|string {
         $event = $this->createEvent($payload, $tokens, $topicName, $type, $triggerSource, $idempotencyKey, $context);
+        $event->update([
+            'queued_at' => $event->queued_at ?? now(),
+        ]);
         $jobPayload = $this->jobPayload($event, $payload, $tokens, $topicName, $context);
 
         return (new SendFcmNotificationJob($jobPayload))->handle(app(FirebaseService::class));
