@@ -99,6 +99,8 @@ use App\Http\Controllers\Admin\ProductAttributeController;
 use App\Http\Controllers\Admin\ProductVariationController;
 use App\Http\Controllers\Admin\PromotionProductController;
 use App\Http\Controllers\Admin\PushNotificationController;
+use App\Http\Controllers\Admin\PushDeliveryMonitorController;
+use App\Http\Controllers\Frontend\PushAckController;
 use App\Http\Controllers\Frontend\ProductReviewController;
 use App\Http\Controllers\Admin\NotificationAlertController;
 use App\Http\Controllers\Admin\CreditBalanceReportController;
@@ -857,6 +859,8 @@ Route::prefix('admin')->name('admin.')->middleware(['auth:sanctum'])->group(func
         Route::post('/', [PushNotificationController::class, 'store']);
         Route::post('/test', [PushNotificationController::class, 'test']);
         Route::get('/user-devices/{user}', [PushNotificationController::class, 'userDevices'])->whereNumber('user');
+        Route::get('/delivery-summary', [PushDeliveryMonitorController::class, 'summary']);
+        Route::get('/delivery-events', [PushDeliveryMonitorController::class, 'events']);
         Route::get('/show/{pushNotification}', [PushNotificationController::class, 'show']);
         Route::delete('/{pushNotification}', [PushNotificationController::class, 'destroy']);
         Route::get('/export', [PushNotificationController::class, 'export']);
@@ -1212,6 +1216,10 @@ Route::prefix('frontend')->name('frontend.')->middleware(['installed', 'apiKey',
     Route::prefix('device-token')->name('device-token.')->middleware(['auth:sanctum'])->group(function () {
         Route::post('/web', [TokenStoreController::class, 'webToken']);
         Route::post('/mobile', [TokenStoreController::class, 'deviceToken']);
+    });
+
+    Route::prefix('push-ack')->name('push-ack.')->middleware(['auth:sanctum'])->group(function () {
+        Route::post('/', [PushAckController::class, 'store']);
     });
 
     Route::prefix('subscriber')->name('subscriber.')->group(function () {

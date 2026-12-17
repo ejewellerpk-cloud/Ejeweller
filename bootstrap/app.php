@@ -162,5 +162,17 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('meta-catalog:sync-stale')
             ->everyFifteenMinutes()
             ->withoutOverlapping(10);
+
+        // Drain FCM notification jobs when using database/redis queue (cPanel-friendly).
+        $schedule->command(
+            'queue:work '
+            . config('fcm.queue_connection', 'database')
+            . ' --queue=' . config('fcm.queue_name', 'notifications')
+            . ' --stop-when-empty --max-time=50 --sleep=1'
+        )
+            ->everyMinute()
+            ->withoutOverlapping(2)
+            ->when(fn () => (bool) config('fcm.use_queue', true)
+                && config('fcm.queue_connection') !== 'sync');
     })
     ->create();

@@ -81,8 +81,15 @@ class PushNotificationService
                 throw new Exception('No active FCM devices found for the selected audience.', 422);
             }
 
-            $firebase = new FirebaseService();
-            $result   = $firebase->sendNotification($pushNotification, $fcmTokenArray, 'promotion');
+            $result = app(FcmNotificationDispatcher::class)->dispatchSync(
+                $pushNotification,
+                $fcmTokenArray,
+                'promotion',
+                'promotion',
+                'PushNotificationService::store',
+                'promotion:' . $pushNotification->id,
+                ['audience' => ((int) $pushNotification->user_id > 0 ? 'customer' : 'broadcast')]
+            );
             if (is_string($result)) {
                 throw new Exception($result, 422);
             }
@@ -155,8 +162,15 @@ class PushNotificationService
             $payload->description = strip_tags((string) $request->input('description'));
             $payload->image       = null;
 
-            $firebase = new FirebaseService();
-            $result   = $firebase->sendNotification($payload, $tokens, 'test');
+            $result = app(FcmNotificationDispatcher::class)->dispatchSync(
+                $payload,
+                $tokens,
+                'test',
+                'test',
+                'PushNotificationService::sendTest',
+                null,
+                ['audience' => 'customer', 'wait' => true]
+            );
 
             if (is_string($result)) {
                 throw new Exception($result, 422);

@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-
 use App\Enums\OrderStatus;
 use App\Enums\SwitchBox;
 use App\Models\NotificationAlert;
@@ -50,7 +49,6 @@ class OrderPushNotificationBuilder
 
     private function message($fcmTokenArray, $status, $orderId): void
     {
-
         if ($status == OrderStatus::PENDING) {
             $this->pending($fcmTokenArray, $orderId);
         } elseif ($status == OrderStatus::CONFIRMED) {
@@ -66,32 +64,32 @@ class OrderPushNotificationBuilder
         }
     }
 
-    private function notification($fcmTokenArray, $orderId, $message): void
+    private function notification($fcmTokenArray, $orderId, $message, string $alertKey): void
     {
         try {
-            $pushNotification = (object)[
+            $message = NotificationMessageInterpolator::interpolate($message, [
+                'ORDER_ID' => $orderId,
+                'order_id' => $orderId,
+            ]);
+
+            $pushNotification = (object) [
                 'title'       => 'Order Notification',
                 'description' => $message,
-                'order_id'    => $orderId
+                'order_id'    => $orderId,
             ];
 
-            $firebase = new FirebaseService();
-            $result   = $firebase->sendNotification($pushNotification, $fcmTokenArray, "Order Notification");
-
-            if (is_string($result)) {
-                Log::warning('fcm.order.send_aborted', [
+            app(FcmNotificationDispatcher::class)->dispatchAsync(
+                $pushNotification,
+                $fcmTokenArray,
+                'Order Notification',
+                'order_status',
+                'OrderPushNotificationBuilder',
+                'order:' . $orderId . ':status:' . (string) $this->status . ':' . $alertKey,
+                [
                     'order_id' => $orderId,
-                    'message'  => $result,
-                ]);
-                return;
-            }
-
-            Log::info('fcm.order.send_result', [
-                'order_id'  => $orderId,
-                'accepted'  => $result['accepted'] ?? $result['sent'] ?? 0,
-                'failed'    => $result['failed'] ?? 0,
-                'tokens'    => $result['tokens'] ?? 0,
-            ]);
+                    'audience' => 'customer',
+                ]
+            );
         } catch (Exception $e) {
             Log::warning('fcm.order.send_exception', [
                 'order_id' => $orderId,
@@ -104,7 +102,7 @@ class OrderPushNotificationBuilder
     {
         $notificationAlert = NotificationAlert::where(['language' => 'order_pending_message'])->first();
         if ($notificationAlert && $notificationAlert->push_notification == SwitchBox::ON) {
-            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message);
+            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message, 'pending');
         }
     }
 
@@ -112,7 +110,7 @@ class OrderPushNotificationBuilder
     {
         $notificationAlert = NotificationAlert::where(['language' => 'order_confirmation_message'])->first();
         if ($notificationAlert && $notificationAlert->push_notification == SwitchBox::ON) {
-            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message);
+            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message, 'confirmed');
         }
     }
 
@@ -120,7 +118,7 @@ class OrderPushNotificationBuilder
     {
         $notificationAlert = NotificationAlert::where(['language' => 'order_on_the_way_message'])->first();
         if ($notificationAlert && $notificationAlert->push_notification == SwitchBox::ON) {
-            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message);
+            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message, 'on_the_way');
         }
     }
 
@@ -128,7 +126,7 @@ class OrderPushNotificationBuilder
     {
         $notificationAlert = NotificationAlert::where(['language' => 'order_delivered_message'])->first();
         if ($notificationAlert && $notificationAlert->push_notification == SwitchBox::ON) {
-            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message);
+            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message, 'delivered');
         }
     }
 
@@ -136,7 +134,7 @@ class OrderPushNotificationBuilder
     {
         $notificationAlert = NotificationAlert::where(['language' => 'order_canceled_message'])->first();
         if ($notificationAlert && $notificationAlert->push_notification == SwitchBox::ON) {
-            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message);
+            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message, 'canceled');
         }
     }
 
@@ -144,7 +142,7 @@ class OrderPushNotificationBuilder
     {
         $notificationAlert = NotificationAlert::where(['language' => 'order_rejected_message'])->first();
         if ($notificationAlert && $notificationAlert->push_notification == SwitchBox::ON) {
-            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message);
+            $this->notification($fcmTokenArray, $orderId, $notificationAlert->push_notification_message, 'rejected');
         }
     }
 }

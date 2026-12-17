@@ -40,12 +40,22 @@ class NotificationRequest extends FormRequest
     public function withValidator($validator)
     {
         $validator->after(function ($validator) {
-            if (empty(request('notification_fcm_json_file'))) {
-                $notification = NotificationSetting::where(['key' => 'notification_fcm_json_file'])->first()->file;
-                if (empty($notification)) {
-                    $validator->errors()->add('notification_fcm_json_file', 'The file field is required');
-                }
+            if ($this->hasFile('notification_fcm_json_file')) {
+                return;
             }
+
+            $store = app(\App\Services\FcmCredentialStore::class);
+            if ($store->exists()) {
+                return;
+            }
+
+            // Legacy public media still acceptable until migrated.
+            $setting = NotificationSetting::where(['key' => 'notification_fcm_json_file'])->first();
+            if ($setting && $setting->getFirstMedia('notification-file')) {
+                return;
+            }
+
+            $validator->errors()->add('notification_fcm_json_file', 'The file field is required');
         });
     }
 }

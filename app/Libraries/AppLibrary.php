@@ -333,20 +333,15 @@ class AppLibrary
         return (float)number_format($amount, (int)env('CURRENCY_DECIMAL_POINT'), '.', '');
     }
 
+    /**
+     * @deprecated PN-002 / PN-012 — Do not regenerate the messaging service worker.
+     * Canonical DigiMap SW lives at public/firebase-messaging-sw.js and receives
+     * Firebase web config via query string from fcmClient.js.
+     */
     public static function fcmDataBind($request): void
     {
-        $cdn = public_path("firebase-cdn.txt");
-        $textContent = public_path("firebase-content.txt");
-        $file = public_path("firebase-messaging-sw.js");
-        $content = 'let config = {
-        apiKey: "' . $request->notification_fcm_api_key . '",
-        authDomain: "' . $request->notification_fcm_auth_domain . '",
-        projectId: "' . $request->notification_fcm_project_id . '",
-        storageBucket: "' . $request->notification_fcm_storage_bucket . '",
-        messagingSenderId: "' . $request->notification_fcm_messaging_sender_id . '",
-        appId: "' . $request->notification_fcm_app_id . '",
-        measurementId: "' . $request->notification_fcm_measurement_id . '",' . "\n" . ' };' . "\n";
-        File::put($file, File::get($cdn) . $content . File::get($textContent));
+        // Intentionally a no-op. Dynamic SW rewrite caused data-only payload breakage
+        // and XSS-prone string concatenation of admin-supplied values.
     }
 
     public static function defaultPermission($permissions)

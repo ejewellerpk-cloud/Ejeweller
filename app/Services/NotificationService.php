@@ -3,20 +3,20 @@
 namespace App\Services;
 
 use App\Http\Requests\NotificationRequest;
-use App\Libraries\AppLibrary;
 use App\Libraries\QueryExceptionLibrary;
-use App\Models\NotificationSetting;
-use Dipokhalder\EnvEditor\EnvEditor;
 use Exception;
 use Illuminate\Support\Facades\Log;
+use Dipokhalder\EnvEditor\EnvEditor;
 use Dipokhalder\Settings\Facades\Settings;
 
 class NotificationService
 {
     public $envService;
 
-    public function __construct(EnvEditor $envEditor)
-    {
+    public function __construct(
+        EnvEditor $envEditor,
+        private FcmCredentialStore $credentialStore
+    ) {
         $this->envService = $envEditor;
     }
 
@@ -35,30 +35,39 @@ class NotificationService
 
     /**
      * @param NotificationRequest $request
-     * @return
      * @throws Exception
      */
     public function update(NotificationRequest $request)
     {
         try {
             if (!$this->envService->getValue('DEMO')) {
-                AppLibrary::fcmDataBind($request);
-                Settings::group('notification')->set($request->validated());
+                // Do NOT regenerate firebase-messaging-sw.js (PN-002 / PN-012).
+                // Canonical SW is the static DigiMap file in public/.
+
+                $validated = $request->validated();
+                unset($validated['notification_fcm_json_file']);
+                Settings::group('notification')->set($validated);
                 SettingService::clearCache();
 
-                if ($request->notification_fcm_json_file) {
-                    $newFilename = 'service-account-file' . '.' . $request->file('notification_fcm_json_file')->getClientOriginalExtension();
-                    $setting = NotificationSetting::where('key', 'notification_fcm_json_file')->first();
-                    $setting->clearMediaCollection('notification-file');
-                    $setting->addMedia($request->file('notification_fcm_json_file'))->usingFileName($newFilename)->toMediaCollection('notification-file');
+                if ($request->hasFile('notification_fcm_json_file')) {
+                    $this->credentialStore->storeUploadedJson(
+                        $request->file('notification_fcm_json_file')
+                    );
+                } elseif (!$this->credentialStore->exists()) {
+                    // Attempt one-time migrate from legacy public media.
+                    $this->credentialStore->migrateFromPublicMediaIfNeeded();
                 }
+
                 return $this->list();
-            } else {
-                throw new Exception(trans('all.message.feature_disable'), 422);
             }
+
+            throw new Exception(trans('all.message.feature_disable'), 422);
         } catch (Exception $exception) {
             Log::info($exception->getMessage());
-            throw new Exception(QueryExceptionLibrary::message($exception), 422);
+            throw new Exception(
+                $exception->getCode() === 422 ? $exception->getMessage() : QueryExceptionLibrary::message($exception),
+                422
+            );
         }
     }
 }

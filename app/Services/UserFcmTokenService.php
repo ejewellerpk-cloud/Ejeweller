@@ -11,8 +11,8 @@ use App\Models\UserFcmToken;
 use Exception;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use App\Libraries\QueryExceptionLibrary;
 
@@ -28,57 +28,88 @@ class UserFcmTokenService
     public function register(User $user, TokenStoreRequest $request): UserFcmToken
     {
         try {
-            $platform = $request->input('platform', FcmPlatform::WEB);
-            $token    = (string) $request->token;
+            return DB::transaction(function () use ($user, $request) {
+                $platform = $request->input('platform', FcmPlatform::WEB);
+                $token    = trim((string) $request->token);
 
-            if ($request->device_id) {
-                $deactivated = UserFcmToken::where('user_id', $user->id)
-                    ->where('platform', $platform)
-                    ->where('device_id', $request->device_id)
-                    ->where('token', '!=', $token)
-                    ->where('is_active', true)
-                    ->update(['is_active' => false]);
+                if ($token === '' || strlen($token) > 512) {
+                    throw new Exception('Invalid FCM token.', 422);
+                }
 
-                if ($deactivated > 0) {
-                    Log::info('fcm.token.device_superseded', [
-                        'user_id'   => $user->id,
-                        'platform'  => $platform,
-                        'device_id' => $request->device_id,
-                        'count'     => $deactivated,
+                if (!in_array($platform, [FcmPlatform::WEB, FcmPlatform::ANDROID, FcmPlatform::IOS], true)) {
+                    throw new Exception('Invalid FCM platform.', 422);
+                }
+
+                if ($request->device_id) {
+                    $deactivated = UserFcmToken::where('user_id', $user->id)
+                        ->where('platform', $platform)
+                        ->where('device_id', $request->device_id)
+                        ->where('token', '!=', $token)
+                        ->where('is_active', true)
+                        ->update(['is_active' => false]);
+
+                    if ($deactivated > 0) {
+                        Log::info('fcm.token.device_superseded', [
+                            'user_id'   => $user->id,
+                            'platform'  => $platform,
+                            'device_id' => $request->device_id,
+                            'count'     => $deactivated,
+                        ]);
+                    }
+                }
+
+                $existing = UserFcmToken::where('token', $token)->lockForUpdate()->first();
+                $previousUserId = $existing?->user_id;
+
+                if ($existing && (int) $previousUserId !== (int) $user->id) {
+                    // Ownership transfer: clear previous user's legacy columns that match this token.
+                    $this->clearLegacyTokenForUserId((int) $previousUserId, $token);
+                    Log::info('fcm.token.ownership_transfer', [
+                        'token_id'     => $existing->id,
+                        'from_user_id' => $previousUserId,
+                        'to_user_id'   => $user->id,
                     ]);
                 }
-            }
 
-            $record = UserFcmToken::updateOrCreate(
-                ['token' => $token],
-                [
-                    'user_id'      => $user->id,
-                    'platform'     => $platform,
-                    'device_name'  => $request->device_name ?: $this->defaultDeviceName($platform),
-                    'device_id'    => $request->device_id,
-                    'user_agent'   => $request->userAgent(),
-                    'ip_address'   => $request->ip(),
-                    'last_used_at' => now(),
-                    'is_active'    => true,
-                ]
-            );
+                // Clear this token from ANY other user's legacy columns.
+                User::where('id', '!=', $user->id)->where('web_token', $token)->update(['web_token' => null]);
+                User::where('id', '!=', $user->id)->where('device_token', $token)->update(['device_token' => null]);
 
-            $this->syncLegacyUserToken($user, $platform, $token);
+                $record = UserFcmToken::updateOrCreate(
+                    ['token' => $token],
+                    [
+                        'user_id'      => $user->id,
+                        'platform'     => $platform,
+                        'device_name'  => $request->device_name ?: $this->defaultDeviceName($platform),
+                        'device_id'    => $request->device_id,
+                        'user_agent'   => $request->userAgent(),
+                        'ip_address'   => $request->ip(),
+                        'last_used_at' => now(),
+                        'is_active'    => true,
+                    ]
+                );
 
-            Log::info('fcm.token.registered', [
-                'user_id'   => $user->id,
-                'token_id'  => $record->id,
-                'platform'  => $platform,
-                'device_id' => $request->device_id,
-                'was_new'   => $record->wasRecentlyCreated,
-            ]);
+                $this->syncLegacyUserToken($user->fresh(), $platform, $token);
 
-            return $record;
+                Log::info('fcm.token.registered', [
+                    'user_id'   => $user->id,
+                    'token_id'  => $record->id,
+                    'platform'  => $platform,
+                    'device_id' => $request->device_id,
+                    'was_new'   => $record->wasRecentlyCreated,
+                    'masked'    => FcmTokenMask::mask($token),
+                ]);
+
+                return $record;
+            });
         } catch (Exception $exception) {
             Log::warning('fcm.token.register_failed', [
                 'user_id' => $user->id ?? null,
                 'message' => $exception->getMessage(),
             ]);
+            if ((int) $exception->getCode() === 422) {
+                throw $exception;
+            }
             throw new Exception(QueryExceptionLibrary::message($exception), 422);
         }
     }
@@ -144,7 +175,7 @@ class UserFcmTokenService
 
         if ($count > 0) {
             UserFcmToken::whereIn('id', $tokens->pluck('id'))->update(['is_active' => false]);
-            $user->update(['web_token' => null, 'device_token' => null]);
+            $user->forceFill(['web_token' => null, 'device_token' => null])->save();
         }
 
         return $count;
@@ -161,6 +192,7 @@ class UserFcmTokenService
             $token->update(['is_active' => false]);
             $this->clearLegacyTokenIfMatches($user, $token);
         }
+        // Intentionally no-op if token belongs to another user (prevents cross-user revoke).
     }
 
     public function deactivateByToken(string $tokenString): void
@@ -178,6 +210,7 @@ class UserFcmTokenService
             'token_id' => $token->id,
             'user_id'  => $token->user_id,
             'platform' => $token->platform,
+            'masked'   => FcmTokenMask::mask($tokenString),
         ]);
     }
 
@@ -196,25 +229,29 @@ class UserFcmTokenService
         return $query->pluck('token')->unique()->filter()->values()->all();
     }
 
-    /**
-     * Active structured tokens + non-duplicate legacy web/device tokens for the same audience.
-     * Role targeting never expands beyond that role (no "everyone" fallback).
-     */
     public function getSendableTokenStrings(?array $userIds = null, ?int $roleId = null, bool $includeLegacy = true): array
     {
         $tokens = $this->getActiveTokenStrings($userIds, $roleId);
 
         if ($includeLegacy) {
-            $tokens = array_merge($tokens, $this->getLegacyTokenStrings($userIds, $roleId, null));
+            // Only add legacy tokens that are NOT already present as active structured rows
+            // belonging to a *different* user (ownership safety).
+            $legacy = $this->getLegacyTokenStrings($userIds, $roleId, null);
+            $activeSet = array_fill_keys($tokens, true);
+            foreach ($legacy as $legacyToken) {
+                if (!isset($activeSet[$legacyToken])) {
+                    $tokens[] = $legacyToken;
+                }
+            }
         }
 
         $resolved = array_values(array_unique(array_filter($tokens)));
 
         Log::info('fcm.audience.resolved', [
-            'user_ids'        => $userIds,
-            'role_id'         => $roleId,
-            'include_legacy'  => $includeLegacy,
-            'token_count'     => count($resolved),
+            'user_ids'       => $userIds,
+            'role_id'        => $roleId,
+            'include_legacy' => $includeLegacy,
+            'token_count'    => count($resolved),
         ]);
 
         return $resolved;
@@ -236,9 +273,6 @@ class UserFcmTokenService
             ->all();
     }
 
-    /**
-     * Structured + legacy tokens for users that have any of the given roles.
-     */
     public function getSendableTokenStringsForRoles(array $roleIds, bool $includeLegacy = true): array
     {
         if (blank($roleIds)) {
@@ -248,7 +282,13 @@ class UserFcmTokenService
         $tokens = $this->getActiveTokenStringsForRoles($roleIds);
 
         if ($includeLegacy) {
-            $tokens = array_merge($tokens, $this->getLegacyTokenStrings(null, null, $roleIds));
+            $legacy = $this->getLegacyTokenStrings(null, null, $roleIds);
+            $activeSet = array_fill_keys($tokens, true);
+            foreach ($legacy as $legacyToken) {
+                if (!isset($activeSet[$legacyToken])) {
+                    $tokens[] = $legacyToken;
+                }
+            }
         }
 
         $resolved = array_values(array_unique(array_filter($tokens)));
@@ -289,12 +329,19 @@ class UserFcmTokenService
         }
 
         $legacy = [];
-        foreach ($query->get(['web_token', 'device_token']) as $user) {
-            if (!blank($user->web_token)) {
-                $legacy[] = $user->web_token;
-            }
-            if (!blank($user->device_token)) {
-                $legacy[] = $user->device_token;
+        foreach ($query->get(['id', 'web_token', 'device_token']) as $user) {
+            // Skip legacy values that already belong to a different active structured owner.
+            foreach ([$user->web_token, $user->device_token] as $candidate) {
+                if (blank($candidate)) {
+                    continue;
+                }
+                $owner = UserFcmToken::where('token', $candidate)->where('is_active', true)->value('user_id');
+                if ($owner && (int) $owner !== (int) $user->id) {
+                    // Stale legacy pointer — clear it.
+                    $this->clearLegacyTokenForUserId((int) $user->id, $candidate);
+                    continue;
+                }
+                $legacy[] = $candidate;
             }
         }
 
@@ -337,17 +384,22 @@ class UserFcmTokenService
 
     private function syncLegacyUserToken(User $user, string $platform, string $token): void
     {
+        // web_token / device_token are not in User::$fillable — forceFill required.
         if ($platform === FcmPlatform::WEB) {
-            $user->update(['web_token' => $token]);
+            $user->forceFill(['web_token' => $token])->save();
 
             return;
         }
 
-        $user->update(['device_token' => $token]);
+        $user->forceFill(['device_token' => $token])->save();
     }
 
-    private function clearLegacyTokenIfMatches(User $user, UserFcmToken $token): void
+    private function clearLegacyTokenIfMatches(?User $user, UserFcmToken $token): void
     {
+        if (!$user) {
+            return;
+        }
+
         $updates = [];
 
         if ($user->web_token === $token->token) {
@@ -359,8 +411,14 @@ class UserFcmTokenService
         }
 
         if (!blank($updates)) {
-            $user->update($updates);
+            $user->forceFill($updates)->save();
         }
+    }
+
+    private function clearLegacyTokenForUserId(int $userId, string $token): void
+    {
+        User::where('id', $userId)->where('web_token', $token)->update(['web_token' => null]);
+        User::where('id', $userId)->where('device_token', $token)->update(['device_token' => null]);
     }
 
     private function defaultDeviceName(string $platform): string

@@ -22,6 +22,9 @@
                 <p v-if="showDeniedHelp" class="notif-perm-help">
                     {{ deniedHelpText }}
                 </p>
+                <p v-if="syncFailed && !showDeniedHelp" class="notif-perm-error" role="alert">
+                    {{ syncFailedText }}
+                </p>
             </div>
 
             <div class="notif-perm-actions">
@@ -96,6 +99,7 @@ export default {
             visible: false,
             busy: false,
             showDeniedHelp: false,
+            syncFailed: false,
             timer: null,
         };
     },
@@ -133,7 +137,16 @@ export default {
                 "Chrome/Edge: lock icon in the address bar → Site settings → Notifications → Allow."
             );
         },
+        syncFailedText() {
+            return (
+                this.$t("message.notifications_enable_failed") ||
+                "Couldn't finish enabling notifications. Please check your connection and try again."
+            );
+        },
         allowLabel() {
+            if (this.syncFailed) {
+                return this.$t("button.try_again") || "Try again";
+            }
             return this.$t("button.allow_notifications") || "Allow notifications";
         },
         dismissLabel() {
@@ -190,6 +203,7 @@ export default {
         onDismiss() {
             markPermissionPromptDismissed(this.context, this.snoozeDays);
             this.visible = false;
+            this.syncFailed = false;
             this.$emit("dismissed");
         },
         async onAllow() {
@@ -197,6 +211,7 @@ export default {
                 return;
             }
             this.busy = true;
+            this.syncFailed = false;
             try {
                 const permission = await requestNotificationPermissionFromUser();
                 if (permission === "granted") {
@@ -206,9 +221,15 @@ export default {
                         askPermission: false,
                         onUnauthenticated: this.onUnauthenticated,
                     });
-                    if (result?.messaging && typeof this.onReady === "function") {
+                    if (!result?.token) {
+                        console.warn("[FCM] Permission granted but token sync failed — keeping banner.", result);
+                        this.syncFailed = true;
+                        this.$emit("failed", result);
+                        return;
+                    }
+                    if (result.messaging && typeof this.onReady === "function") {
                         this.onReady(result);
-                    } else if (result?.messaging) {
+                    } else if (result.messaging) {
                         attachForegroundListener(result.messaging, this.settings, {});
                     }
                     this.visible = false;
@@ -314,6 +335,16 @@ export default {
     line-height: 1.4;
     color: #475569;
     background: #f8fafc;
+    border-radius: 0.5rem;
+    padding: 0.45rem 0.55rem;
+}
+
+.notif-perm-error {
+    margin: 0.45rem 0 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: #b91c1c;
+    background: #fef2f2;
     border-radius: 0.5rem;
     padding: 0.45rem 0.55rem;
 }

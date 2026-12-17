@@ -1,11 +1,44 @@
 import axios from 'axios'
+import ENV from "../../config/env";
 import alertService from "../../services/alertService";
 import { identifyAnalyticsUser } from "../../services/analyticsEcommerceBridge";
 import { invalidateAddressListsCache } from "../../services/checkoutAddressBootstrap";
 
+const FCM_TOKEN_STORAGE_KEY = 'fcm_web_token';
+
 function onAuthLogin(commit, data) {
     commit('authLogin', data);
     identifyAnalyticsUser(data?.user?.id);
+}
+
+function takeStoredFcmToken() {
+    try {
+        const token = localStorage.getItem(FCM_TOKEN_STORAGE_KEY);
+        localStorage.removeItem(FCM_TOKEN_STORAGE_KEY);
+        return token;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * Fire-and-forget revoke on forced auth reset (usually after a 401).
+ * Uses a bare axios instance: the shared interceptors read the already-cleared vuex token
+ * (→ guaranteed 401) and dispatch loginDataReset again on 401.
+ */
+function revokeFcmTokenQuietly(authToken) {
+    const fcmToken = takeStoredFcmToken();
+    if (!fcmToken || !authToken) {
+        return;
+    }
+    axios.create({ baseURL: axios.defaults.baseURL, timeout: 8000 })
+        .post('auth/fcm-tokens/revoke-current', { token: fcmToken }, {
+            headers: {
+                'x-api-key': ENV.API_KEY,
+                Authorization: `Bearer ${authToken}`,
+            },
+        })
+        .catch(() => null);
 }
 
 export const auth = {
@@ -132,14 +165,15 @@ export const auth = {
         },
         logout: function (context) {
             return new Promise((resolve, reject) => {
-                const fcmToken = localStorage.getItem('fcm_web_token');
+                const fcmToken = localStorage.getItem(FCM_TOKEN_STORAGE_KEY);
                 const revokeFcm = fcmToken
                     ? axios.post('auth/fcm-tokens/revoke-current', { token: fcmToken }).catch(() => null)
                     : Promise.resolve();
 
                 revokeFcm.then(() => {
+                    // Navbars detach the foreground listener via their authStatus watcher.
+                    localStorage.removeItem(FCM_TOKEN_STORAGE_KEY);
                     axios.post('auth/logout').then((res) => {
-                        localStorage.removeItem('fcm_web_token');
                         context.commit('authLogout');
                         invalidateAddressListsCache();
                         context.commit('frontendAddress/lists', [], { root: true });
@@ -255,6 +289,7 @@ export const auth = {
             });
         },
         loginDataReset: function (context) {
+            revokeFcmTokenQuietly(context.state.authToken);
             context.commit('authLogout');
             invalidateAddressListsCache();
             context.commit('frontendAddress/lists', [], { root: true });

@@ -189,6 +189,9 @@ export default {
                 activityEnum: activityEnum
             },
             fcmSettingsReady: false,
+            fcmInitInFlight: false,
+            fcmInitPending: false,
+            fcmInitializedForUserId: null,
             pos: {
                 permission: false,
                 url: '',
@@ -282,6 +285,10 @@ export default {
             this.$store.dispatch("loginDataReset");
         },
         onFcmReady(result) {
+            if (!this.$store.getters.authStatus) {
+                return;
+            }
+            this.fcmInitializedForUserId = this.currentFcmUserId();
             this.attachAdminFcmListener(result?.messaging, this.setting);
         },
         attachAdminFcmListener(messaging, settings) {
@@ -304,10 +311,46 @@ export default {
                 });
             }).catch(() => {});
         },
+        currentFcmUserId() {
+            return this.$store.getters.authInfo?.id ?? null;
+        },
+        isFcmSessionActive(userId) {
+            return Boolean(this.$store.getters.authStatus) && this.currentFcmUserId() === userId;
+        },
+        async onFcmLoggedIn() {
+            let settings = this.setting;
+            if (!settings || !Object.keys(settings).length) {
+                try {
+                    const res = await this.$store.dispatch('frontendSetting/lists');
+                    settings = res?.data?.data || this.setting;
+                } catch (e) {
+                    return;
+                }
+            }
+            this.initFirebaseMessaging(settings);
+        },
+        onFcmLoggedOut() {
+            this.fcmInitializedForUserId = null;
+            this.fcmInitPending = false;
+            this.fcmSettingsReady = false;
+            import("../../../services/fcmClient")
+                .then(({ detachForegroundListener }) => detachForegroundListener())
+                .catch(() => {});
+        },
         async initFirebaseMessaging(settings) {
             if (!this.$store.getters.authStatus) {
                 return;
             }
+
+            const userId = this.currentFcmUserId();
+            if (this.fcmInitializedForUserId !== null && this.fcmInitializedForUserId === userId) {
+                return;
+            }
+            if (this.fcmInitInFlight) {
+                this.fcmInitPending = true;
+                return;
+            }
+            this.fcmInitInFlight = true;
 
             const fcmSettings = settings && Object.keys(settings).length ? settings : this.setting;
 
@@ -330,7 +373,15 @@ export default {
                     settings: fcmSettings,
                     askPermission: false,
                     onUnauthenticated: this.onFcmUnauthenticated,
+                    isActive: () => this.isFcmSessionActive(userId),
                 });
+
+                if (!this.isFcmSessionActive(userId)) {
+                    return;
+                }
+                if (result) {
+                    this.fcmInitializedForUserId = userId;
+                }
 
                 if (result?.messaging) {
                     this.attachAdminFcmListener(result.messaging, fcmSettings);
@@ -350,6 +401,14 @@ export default {
                 }
             } catch (e) {
                 // Firebase optional — never block admin nav.
+            } finally {
+                this.fcmInitInFlight = false;
+                if (this.fcmInitPending) {
+                    this.fcmInitPending = false;
+                    if (this.$store.getters.authStatus) {
+                        this.initFirebaseMessaging(this.setting);
+                    }
+                }
             }
         },
         textShortener: function (text, number = 30) {
@@ -443,6 +502,15 @@ export default {
             }).finally(() => {
                 this.clearingCache = false;
             });
+        },
+    },
+    watch: {
+        logged(isLogged) {
+            if (isLogged) {
+                this.onFcmLoggedIn();
+            } else {
+                this.onFcmLoggedOut();
+            }
         },
     }
 }

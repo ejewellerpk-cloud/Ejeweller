@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-
 use App\Enums\Role;
 use App\Enums\SwitchBox;
 use App\Models\NotificationAlert;
@@ -15,7 +14,7 @@ class OrderGotPushNotificationBuilder
     public int $orderId;
     public object $order;
 
-    public function __construct($orderId,)
+    public function __construct($orderId)
     {
         $this->orderId = $orderId;
         $this->order   = Order::find($orderId);
@@ -55,28 +54,29 @@ class OrderGotPushNotificationBuilder
                 return;
             }
 
-            $pushNotification = (object)[
+            $message = NotificationMessageInterpolator::interpolate(
+                (string) $notificationAlert->push_notification_message,
+                ['ORDER_ID' => $this->orderId, 'order_id' => $this->orderId]
+            );
+
+            $pushNotification = (object) [
                 'title'       => 'New Order Notification',
-                'description' => $notificationAlert->push_notification_message,
-                'order_id'    => $this->orderId
+                'description' => $message,
+                'order_id'    => $this->orderId,
             ];
-            $firebase = new FirebaseService();
-            $result   = $firebase->sendNotification($pushNotification, $fcmTokenArray, "new-order-found");
 
-            if (is_string($result)) {
-                Log::warning('fcm.order_got.send_aborted', [
+            app(FcmNotificationDispatcher::class)->dispatchAsync(
+                $pushNotification,
+                $fcmTokenArray,
+                'new-order-found',
+                'new_order_admin',
+                'OrderGotPushNotificationBuilder',
+                'order:' . $this->orderId . ':new_order_admin',
+                [
                     'order_id' => $this->orderId,
-                    'message'  => $result,
-                ]);
-                return;
-            }
-
-            Log::info('fcm.order_got.send_result', [
-                'order_id' => $this->orderId,
-                'accepted' => $result['accepted'] ?? $result['sent'] ?? 0,
-                'failed'   => $result['failed'] ?? 0,
-                'tokens'   => $result['tokens'] ?? 0,
-            ]);
+                    'audience' => 'admin',
+                ]
+            );
         } catch (Exception $e) {
             Log::warning('fcm.order_got.send_exception', [
                 'order_id' => $this->orderId,

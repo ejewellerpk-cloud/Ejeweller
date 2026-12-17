@@ -15,15 +15,107 @@ import appService from "./appService";
 let syncInFlight = null;
 /** Prevent stacking multiple onMessage handlers across remounts. */
 let foregroundUnsub = null;
+/** Bumped on every attach/detach so a late async attach cannot resurrect a detached listener. */
+let foregroundGeneration = 0;
 /** Keep the messaging SW registration used for getToken / showNotification. */
 let messagingSwRegistration = null;
+/** deleteToken() registers a default SW when getToken was never called in this page — only allow it after a mint. */
+let tokenMintedThisSession = false;
 
 const DEFAULT_ICON = "/images/required/theme-favicon-logo.png";
 const DEFAULT_BADGE = "/images/icons/icon-192x192.png";
 const DEFAULT_SOUND = "/audio/notification.mp3";
 
+const FCM_TOKEN_STORAGE_KEY = "fcm_web_token";
+const SW_INSTALL_TIMEOUT_MS = 15000;
+const SW_UPDATE_TIMEOUT_MS = 5000;
+const GET_TOKEN_TIMEOUT_MS = 20000;
+const DELETE_TOKEN_TIMEOUT_MS = 10000;
+const TOKEN_POST_MAX_RETRIES = 3;
+const TOKEN_POST_BASE_DELAY_MS = 1000;
+
 let soundListenerBound = false;
 let lastSoundAt = 0;
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Rejects if `promise` has not settled within `ms`. */
+function withTimeout(promise, ms, label) {
+    let timer = null;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`[FCM] ${label} timed out after ${ms}ms`)), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function readStoredFcmToken() {
+    try {
+        return localStorage.getItem(FCM_TOKEN_STORAGE_KEY);
+    } catch (e) {
+        return null;
+    }
+}
+
+function writeStoredFcmToken(token) {
+    try {
+        localStorage.setItem(FCM_TOKEN_STORAGE_KEY, token);
+    } catch (e) {
+        // ignore quota / private mode
+    }
+}
+
+/**
+ * Remove the cached web FCM token. Keeps `fcm_device_id` so the server can
+ * supersede this browser's row on the next login.
+ */
+export function clearLocalFcmState() {
+    try {
+        localStorage.removeItem(FCM_TOKEN_STORAGE_KEY);
+    } catch (e) {
+        // ignore
+    }
+}
+
+export function detachForegroundListener() {
+    foregroundGeneration += 1;
+    if (typeof foregroundUnsub === "function") {
+        try {
+            foregroundUnsub();
+        } catch (e) {
+            // ignore
+        }
+    }
+    foregroundUnsub = null;
+}
+
+/**
+ * Local logout cleanup: stop foreground handling and forget the cached token.
+ * Server-side revoke is handled by the auth store.
+ * `deleteRemoteToken` additionally invalidates the token at FCM (best effort).
+ */
+export async function revokeLocalFcmMessaging({ deleteRemoteToken = false } = {}) {
+    detachForegroundListener();
+    clearLocalFcmState();
+
+    if (!deleteRemoteToken || !tokenMintedThisSession) {
+        return;
+    }
+    try {
+        const [{ getApps, getApp }, { getMessaging, deleteToken }] = await Promise.all([
+            import("firebase/app"),
+            import("firebase/messaging"),
+        ]);
+        if (!getApps().length) {
+            return;
+        }
+        await withTimeout(deleteToken(getMessaging(getApp())), DELETE_TOKEN_TIMEOUT_MS, "deleteToken");
+        tokenMintedThisSession = false;
+    } catch (e) {
+        console.warn("[FCM] deleteToken failed (ignored):", e?.message || e);
+    }
+}
 
 /**
  * Web Notification API cannot play a custom mp3.
@@ -184,6 +276,38 @@ export async function requestNotificationPermissionFromUser() {
 }
 
 /**
+ * Resolves with the worker's final state, or "timeout" — never rejects and never hangs,
+ * so a stuck install cannot pin syncInFlight forever.
+ */
+function waitForWorkerSettled(worker, timeoutMs = SW_INSTALL_TIMEOUT_MS) {
+    if (!worker) {
+        return Promise.resolve("none");
+    }
+    if (worker.state === "activated" || worker.state === "redundant") {
+        return Promise.resolve(worker.state);
+    }
+
+    let onStateChange = null;
+    let timer = null;
+    const settled = new Promise((resolve) => {
+        onStateChange = () => {
+            if (worker.state === "activated" || worker.state === "redundant") {
+                resolve(worker.state);
+            }
+        };
+        worker.addEventListener("statechange", onStateChange);
+    });
+    const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), timeoutMs);
+    });
+
+    return Promise.race([settled, timeout]).finally(() => {
+        clearTimeout(timer);
+        worker.removeEventListener("statechange", onStateChange);
+    });
+}
+
+/**
  * Always register the dedicated messaging SW.
  * Never reuse the PWA root `/serviceworker.js` for getToken.
  */
@@ -202,14 +326,10 @@ export async function registerMessagingServiceWorker(firebaseConfig = {}) {
     });
 
     if (registration.installing) {
-        await new Promise((resolve) => {
-            const worker = registration.installing;
-            worker.addEventListener("statechange", () => {
-                if (worker.state === "activated" || worker.state === "redundant") {
-                    resolve();
-                }
-            });
-        });
+        const state = await waitForWorkerSettled(registration.installing);
+        if (state === "timeout") {
+            console.warn(`[FCM] Messaging SW still installing after ${SW_INSTALL_TIMEOUT_MS}ms.`);
+        }
     }
 
     // Force activate latest SW so showNotification uses new handler immediately.
@@ -217,9 +337,9 @@ export async function registerMessagingServiceWorker(firebaseConfig = {}) {
         registration.waiting.postMessage?.({ type: "SKIP_WAITING" });
     }
     try {
-        await registration.update();
+        await withTimeout(registration.update(), SW_UPDATE_TIMEOUT_MS, "SW update");
     } catch (e) {
-        // ignore update race
+        // ignore update race / slow network
     }
 
     messagingSwRegistration = registration;
@@ -315,14 +435,53 @@ export async function showPushTray({ title, body, icon, image, data = {} } = {})
     }
 }
 
+/** Network failures and 5xx are transient; 4xx (incl. 401) and cancellations are not. */
+function isRetryableTokenPostError(error) {
+    if (axios.isCancel?.(error)) {
+        return false;
+    }
+    const status = error?.response?.status;
+    if (!status) {
+        return true;
+    }
+    return status >= 500 && status <= 599;
+}
+
+/**
+ * POST the web token with bounded exponential backoff (1s, 2s, 4s + jitter).
+ * `canContinue` is checked before each retry so a logout mid-backoff stops it.
+ */
+async function postWebTokenWithRetry(payload, canContinue) {
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            return await axios.post("/frontend/device-token/web", payload);
+        } catch (error) {
+            if (attempt >= TOKEN_POST_MAX_RETRIES || !isRetryableTokenPostError(error)) {
+                throw error;
+            }
+            const delay = TOKEN_POST_BASE_DELAY_MS * 2 ** attempt + Math.floor(Math.random() * 250);
+            console.warn(
+                `[FCM] Token save failed (${error?.response?.status || "network"}); retry ${attempt + 1}/${TOKEN_POST_MAX_RETRIES} in ${delay}ms`
+            );
+            await sleep(delay);
+            if (typeof canContinue === "function" && !canContinue()) {
+                throw error;
+            }
+        }
+    }
+}
+
 /**
  * Sync FCM web token when permission is already granted.
  * By default does NOT call Notification.requestPermission() (browsers block /
  * punish auto prompts). Pass askPermission:true only from a user gesture.
  *
+ * `isActive` (optional) is polled before side effects; return false (e.g. user logged out)
+ * to abort without saving the token.
+ *
  * @returns {Promise<null|{messaging, token, app, swRegistration, permission, needsPermission?: boolean}>}
  */
-export async function syncWebFcmToken({ settings, onUnauthenticated, askPermission = false } = {}) {
+export async function syncWebFcmToken({ settings, onUnauthenticated, askPermission = false, isActive } = {}) {
     if (!hasFirebaseMessagingConfig(settings)) {
         console.warn("[FCM] Incomplete Firebase web config — skip token sync.");
         return null;
@@ -364,6 +523,8 @@ export async function syncWebFcmToken({ settings, onUnauthenticated, askPermissi
         return syncInFlight;
     }
 
+    const stillActive = () => typeof isActive !== "function" || Boolean(isActive());
+
     syncInFlight = (async () => {
         const [{ initializeApp, getApps, getApp }, { getMessaging, getToken, isSupported }] =
             await Promise.all([import("firebase/app"), import("firebase/messaging")]);
@@ -399,30 +560,52 @@ export async function syncWebFcmToken({ settings, onUnauthenticated, askPermissi
             console.error("[FCM] Aborting getToken — messaging SW registration missing.");
             return null;
         }
+        if (!swRegistration.active) {
+            console.error("[FCM] Aborting getToken — messaging SW never activated.");
+            return null;
+        }
 
-        const currentToken = await getToken(messaging, {
-            vapidKey: settings.notification_fcm_public_vapid_key,
-            serviceWorkerRegistration: swRegistration,
-        });
+        if (!stillActive()) {
+            console.info("[FCM] Session ended before getToken — aborting sync.");
+            return null;
+        }
+
+        const currentToken = await withTimeout(
+            getToken(messaging, {
+                vapidKey: settings.notification_fcm_public_vapid_key,
+                serviceWorkerRegistration: swRegistration,
+            }),
+            GET_TOKEN_TIMEOUT_MS,
+            "getToken"
+        );
 
         if (!currentToken) {
             console.warn("[FCM] getToken returned empty.");
             return null;
         }
+        tokenMintedThisSession = true;
 
-        localStorage.setItem("fcm_web_token", currentToken);
+        if (!stillActive()) {
+            console.info("[FCM] Session ended after getToken — not saving token.");
+            return null;
+        }
+
+        writeStoredFcmToken(currentToken);
         console.info("[FCM] Token minted; saving to server…", {
             device_id: appService.fcmDeviceId(),
             token_tail: currentToken.slice(-8),
         });
 
         try {
-            await axios.post("/frontend/device-token/web", {
-                token: currentToken,
-                platform: "web",
-                device_id: appService.fcmDeviceId(),
-                device_name: appService.fcmDeviceName(),
-            });
+            await postWebTokenWithRetry(
+                {
+                    token: currentToken,
+                    platform: "web",
+                    device_id: appService.fcmDeviceId(),
+                    device_name: appService.fcmDeviceName(),
+                },
+                () => stillActive() && readStoredFcmToken() === currentToken
+            );
             console.info("[FCM] Token registered on server.");
         } catch (error) {
             const status = error?.response?.status;
@@ -468,14 +651,12 @@ export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
         return;
     }
 
+    detachForegroundListener();
+    const generation = foregroundGeneration;
+
     import("firebase/messaging").then(({ onMessage }) => {
-        if (typeof foregroundUnsub === "function") {
-            try {
-                foregroundUnsub();
-            } catch (e) {
-                // ignore
-            }
-            foregroundUnsub = null;
+        if (generation !== foregroundGeneration) {
+            return;
         }
 
         foregroundUnsub = onMessage(messaging, (payload) => {
@@ -513,9 +694,35 @@ export function attachForegroundListener(messaging, settings = {}, hooks = {}) {
                 playNotificationSound(data.sound || settings?.notification_audio || DEFAULT_SOUND);
             }
 
+            acknowledgePushClientEvent(data, "displayed");
+
             if (typeof hooks.onPayload === "function") {
                 hooks.onPayload(payload, { title, body });
             }
         });
+    }).catch((e) => {
+        console.warn("[FCM] Failed to attach foreground listener:", e);
     });
+}
+
+/**
+ * Best-effort client ack — never throws; ownership validated server-side.
+ */
+export function acknowledgePushClientEvent(data = {}, action = "displayed") {
+    const eventUuid = data?.event_uuid || data?.eventUuid;
+    if (!eventUuid && !data?.attempt_id) {
+        return;
+    }
+    try {
+        axios
+            .post("/frontend/push-ack", {
+                event_uuid: eventUuid || null,
+                notification_id: data?.notificationId || null,
+                attempt_id: data?.attempt_id || null,
+                action,
+            })
+            .catch(() => {});
+    } catch (e) {
+        // ignore
+    }
 }

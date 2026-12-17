@@ -84,16 +84,11 @@ class PaymentService
                 $orderId = $this->pendingPushOrderId;
                 $this->pendingPushOrderId = null;
 
-                try {
-                    SendOrderPush::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
-                    SendOrderGotPush::dispatch(['order_id' => $orderId]);
-                } catch (\Exception $e) {
-                    Log::error('Payment push notification error: ' . $e->getMessage());
-                }
-
-                // Mail/SMS can stay deferred; Purchase CAPI must run reliably (not afterResponse).
+                // Push + mail/SMS deferred — FCM must not block payment response (PN-014).
                 dispatch(function () use ($orderId) {
                     try {
+                        SendOrderPush::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
+                        SendOrderGotPush::dispatch(['order_id' => $orderId]);
                         SendOrderMail::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
                         SendOrderSms::dispatch(['order_id' => $orderId, 'status' => OrderStatus::PENDING]);
                         SendOrderGotMail::dispatch(['order_id' => $orderId]);

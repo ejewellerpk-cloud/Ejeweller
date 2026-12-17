@@ -41,23 +41,29 @@
                     </div>
                 </div>
 
-                <div class="relative mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div class="relative mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
                     <div class="rounded-xl border border-[#EFF0F6] bg-white/90 px-4 py-3.5">
-                        <div class="text-[11px] font-semibold uppercase tracking-wide text-[#A0A3BD]">History</div>
+                        <div class="text-[11px] font-semibold uppercase tracking-wide text-[#A0A3BD]">Campaign history</div>
                         <div class="mt-1 text-2xl font-semibold text-heading">{{ totalCount }}</div>
-                        <div class="text-xs text-[#6E7191]">Notifications sent</div>
+                        <div class="text-xs text-[#6E7191]">Saved promotions</div>
                     </div>
                     <div class="rounded-xl border border-[#EFF0F6] bg-white/90 px-4 py-3.5">
-                        <div class="text-[11px] font-semibold uppercase tracking-wide text-[#A0A3BD]">Audience</div>
-                        <div class="mt-1 text-sm font-semibold text-heading leading-6">Everyone · Role · User</div>
-                        <div class="text-xs text-[#6E7191]">Flexible targeting</div>
+                        <div class="text-[11px] font-semibold uppercase tracking-wide text-[#A0A3BD]">FCM accepted ({{ delivery.window_days || 7 }}d)</div>
+                        <div class="mt-1 text-2xl font-semibold text-heading">{{ delivery.fcm_accepted ?? "—" }}</div>
+                        <div class="text-xs text-[#6E7191]">Not proof of tray display</div>
                     </div>
                     <div class="rounded-xl border border-[#EFF0F6] bg-white/90 px-4 py-3.5">
-                        <div class="text-[11px] font-semibold uppercase tracking-wide text-[#A0A3BD]">Diagnostics</div>
-                        <div class="mt-1 text-sm font-semibold text-heading leading-6">Test any device</div>
-                        <div class="text-xs text-[#6E7191]">Me, user, or raw token</div>
+                        <div class="text-[11px] font-semibold uppercase tracking-wide text-[#A0A3BD]">Failed / retried</div>
+                        <div class="mt-1 text-2xl font-semibold text-heading">{{ delivery.failed ?? 0 }} / {{ delivery.retried ?? 0 }}</div>
+                        <div class="text-xs text-[#6E7191]">Delivery attempts</div>
+                    </div>
+                    <div class="rounded-xl border border-[#EFF0F6] bg-white/90 px-4 py-3.5">
+                        <div class="text-[11px] font-semibold uppercase tracking-wide text-[#A0A3BD]">Display ack rate</div>
+                        <div class="mt-1 text-2xl font-semibold text-heading">{{ delivery.display_ack_rate_pct ?? 0 }}%</div>
+                        <div class="text-xs text-[#6E7191]">Client displayed ÷ accepted</div>
                     </div>
                 </div>
+                <p class="relative mt-3 text-[11px] text-[#A0A3BD]" v-if="delivery.note">{{ delivery.note }}</p>
             </div>
         </section>
 
@@ -343,6 +349,7 @@ import ListFilterPanel from "../components/ListFilterPanel";
 import ExportComponent from "../components/buttons/export/ExportComponent";
 import PrintComponent from "../components/buttons/export/PrintComponent";
 import ExcelComponent from "../components/buttons/export/ExcelComponent";
+import axios from "axios";
 
 export default {
     name: "PushNotificationListComponent",
@@ -365,6 +372,7 @@ export default {
         return {
             loading: { isActive: false },
             showFilter: false,
+            delivery: {},
             printObj: {
                 id: "print",
                 popTitle: this.$t("menu.push_notifications"),
@@ -385,6 +393,7 @@ export default {
     },
     mounted() {
         this.list();
+        this.loadDeliverySummary();
         this.$store.dispatch("role/lists", { order_column: "id", order_type: "asc" });
         this.$store.dispatch("user/lists", {
             order_column: "id",
@@ -413,6 +422,16 @@ export default {
         },
     },
     methods: {
+        loadDeliverySummary() {
+            axios
+                .get("admin/push-notification/delivery-summary", { params: { days: 7 } })
+                .then((res) => {
+                    this.delivery = res.data?.data || {};
+                })
+                .catch(() => {
+                    this.delivery = {};
+                });
+        },
         permissionChecker(e) {
             return appService.permissionChecker(e);
         },

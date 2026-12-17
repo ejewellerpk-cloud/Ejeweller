@@ -117,33 +117,30 @@ class OrderTrackingNotificationBuilder
         }
 
         try {
-            $fcmTokenArray = app(UserFcmTokenService::class)->getActiveTokenStrings([$this->order->user_id]);
-
-            if (blank($fcmTokenArray)) {
-                $user = User::find($this->order->user_id);
-                if (!blank($user)) {
-                    if (!blank($user->web_token)) {
-                        $fcmTokenArray[] = $user->web_token;
-                    }
-                    if (!blank($user->device_token)) {
-                        $fcmTokenArray[] = $user->device_token;
-                    }
-                }
-            }
-
-            $fcmTokenArray = array_values(array_unique(array_filter($fcmTokenArray)));
+            $fcmTokenArray = app(UserFcmTokenService::class)->getSendableTokenStrings([(int) $this->order->user_id]);
             if (blank($fcmTokenArray)) {
                 return;
             }
 
+            $tracking = trim((string) ($this->order->postex_tracking_number ?? ''));
             $pushNotification = (object) [
                 'title'       => 'Shipment Tracking',
                 'description' => $message,
                 'order_id'    => $this->order->id,
             ];
 
-            $firebase = new FirebaseService();
-            $firebase->sendNotification($pushNotification, $fcmTokenArray, 'Order Notification');
+            app(FcmNotificationDispatcher::class)->dispatchAsync(
+                $pushNotification,
+                $fcmTokenArray,
+                'Order Notification',
+                'order_tracking',
+                'OrderTrackingNotificationBuilder',
+                'order:' . $this->order->id . ':tracking:' . $tracking,
+                [
+                    'order_id' => $this->order->id,
+                    'audience' => 'customer',
+                ]
+            );
         } catch (Exception $e) {
             Log::info('PostEx tracking push failed: ' . $e->getMessage());
         }

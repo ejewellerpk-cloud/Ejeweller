@@ -172,6 +172,25 @@ export default {
         }
     },
     methods: {
+        /** Only the FCM worker — the PWA /serviceworker.js must survive (offline cache). */
+        unregisterMessagingServiceWorkers: function () {
+            if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+                return;
+            }
+            const isMessagingRegistration = (registration) => {
+                if (String(registration?.scope || "").includes("firebase-cloud-messaging-push-scope")) {
+                    return true;
+                }
+                return [registration?.active, registration?.waiting, registration?.installing].some(
+                    (worker) => String(worker?.scriptURL || "").includes("firebase-messaging-sw")
+                );
+            };
+            navigator.serviceWorker.getRegistrations().then((registrations) => {
+                registrations
+                    .filter(isMessagingRegistration)
+                    .forEach((registration) => registration.unregister().catch(() => {}));
+            }).catch(() => {});
+        },
         changeFile: function (e) {
             this.notification_fcm_json_file = e.target.files[0];
         },
@@ -198,20 +217,21 @@ export default {
                             res.config.method === "post" ?? 0,
                             this.$t("menu.notification")
                         );
-                        navigator.serviceWorker.getRegistrations().then(function (registrations) {
-                            for (let registration of registrations) {
-                                registration.unregister();
-                            }
-                        });
+                        this.unregisterMessagingServiceWorkers();
                         this.errors = {};
                         this.notification_fcm_json_file = "";
-                        this.$refs.fileProperty.value = null;
+                        if (this.$refs.fileProperty) {
+                            this.$refs.fileProperty.value = null;
+                        }
                     }).catch((err) => {
                         this.loading.isActive = false;
-                        if (err.response.data.status !== "undefined" && err.response.data.status === false) {
-                            alertService.error(err.response.data.message)
+                        const data = err?.response?.data;
+                        if (data && data.status === false) {
+                            alertService.error(data.message);
+                        } else if (data?.errors) {
+                            this.errors = data.errors;
                         } else {
-                            this.errors = err.response.data.errors;
+                            alertService.error(data?.message || err?.message || err);
                         }
                     });
             } catch (err) {

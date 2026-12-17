@@ -724,6 +724,10 @@ class OrderService
                 );
             }
 
+            if ($currentStatus === $nextStatus) {
+                return $order;
+            }
+
             if ($auth) {
                 if ($order->user_id == Auth::user()->id) {
                     if ($request->reason) {

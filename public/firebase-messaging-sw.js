@@ -1,8 +1,9 @@
 /* Dedicated FCM worker — DigiMap-style: always paint tray via showNotification.
  * Must stay separate from the PWA /serviceworker.js
+ * Firebase compat SDK major must match package.json `firebase` (10.x).
  */
-importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js');
-importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-messaging.js');
+importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
 
 const params = new URL(self.location.href).searchParams;
 const fallback = {
@@ -30,6 +31,20 @@ const messaging = firebase.messaging();
 
 const DEFAULT_ICON = '/images/required/theme-favicon-logo.png';
 const DEFAULT_BADGE = '/images/icons/icon-192x192.png';
+
+self.addEventListener('install', () => {
+    self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('message', (event) => {
+    if (event?.data?.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
+});
 
 function generateUniqueId() {
     return `shop-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -114,7 +129,7 @@ self.addEventListener('notificationclick', (event) => {
     event.notification.close();
     const url = event.notification?.data?.url || '/';
     event.waitUntil(
-        clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
             for (const client of list) {
                 if ('focus' in client) {
                     if (typeof client.navigate === 'function') {
@@ -123,8 +138,8 @@ self.addEventListener('notificationclick', (event) => {
                     return client.focus();
                 }
             }
-            if (clients.openWindow) {
-                return clients.openWindow(url);
+            if (self.clients.openWindow) {
+                return self.clients.openWindow(url);
             }
         })
     );

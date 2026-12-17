@@ -1,60 +1,15 @@
 // Increment VERSION whenever you deploy — forces clients to drop old caches
-const VERSION = 'v2.10-media-bypass';
+const VERSION = 'v2.11-no-fcm';
 const staticCacheName = 'pwa-' + VERSION;
 
-// Safety net: older FCM tokens may be bound to this PWA SW (root scope).
-// DigiMap-aligned: always showNotification from data (data-only payloads).
-try {
-    importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js');
-    importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-messaging.js');
-    firebase.initializeApp({
-        apiKey: 'AIzaSyBGzuLCCMSABotWASYTSzYK3fAiQ39w5R8',
-        authDomain: 'shopperz-fe4ea.firebaseapp.com',
-        projectId: 'shopperz-fe4ea',
-        storageBucket: 'shopperz-fe4ea.appspot.com',
-        messagingSenderId: '308737311204',
-        appId: '1:308737311204:web:b7079c17fa6bf8d31bc7f1',
-        measurementId: 'G-T1CSXVXREN',
-    });
-    const __fcm = firebase.messaging();
-    __fcm.onBackgroundMessage((payload) => {
-        const data = payload?.data || {};
-        const notif = payload?.notification || {};
-        const title = data.title || notif.title || 'Notification';
-        const body = data.body || notif.body || '';
-        const icon = data.icon || '/images/icons/icon-192x192.png';
-        const notificationId = data.notificationId || String(Date.now());
-        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-            list.forEach((client) => {
-                try {
-                    client.postMessage({
-                        type: 'SHOPPERZ_FCM_SOUND',
-                        sound: data.sound || data.soundUrl || '/audio/notification.mp3',
-                    });
-                } catch (e) {
-                    // ignore
-                }
-            });
-        });
-        return self.registration.showNotification(title, {
-            body,
-            icon,
-            badge: '/images/icons/icon-192x192.png',
-            vibrate: [200, 100, 200],
-            tag: `shopperz-${notificationId}`,
-            silent: false,
-            data: { url: data.url || '/', ...data, notificationId },
-        });
-    });
-} catch (e) {
-    // FCM optional inside PWA worker
-}
-
+// FCM lives only in /firebase-messaging-sw.js (scope /firebase-cloud-messaging-push-scope).
+// Do not import Firebase here — a second FCM-capable worker causes duplicate trays.
+// notificationclick stays for notifications painted by older versions of this worker.
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
     const url = event.notification?.data?.url || '/';
     event.waitUntil(
-        clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
             for (const client of list) {
                 if ('focus' in client) {
                     if (typeof client.navigate === 'function') {

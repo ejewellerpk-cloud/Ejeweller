@@ -1,10 +1,114 @@
+
+/* Appended by AppLibrary::fcmDataBind() after firebase-cdn.txt + `let config = {...};`.
+ * Must stay in sync with public/firebase-messaging-sw.js (data-only DigiMap handler).
+ * Do not declare `config` here.
+ */
 firebase.initializeApp(config);
 const messaging = firebase.messaging();
-messaging.onBackgroundMessage((payload) => {
-    const notificationTitle = payload.notification.title;
-    const notificationOptions = {
-        body: payload.notification.body,
-        icon: '/images/required/firebase-logo.png'
+
+const DEFAULT_ICON = '/images/required/theme-favicon-logo.png';
+const DEFAULT_BADGE = '/images/icons/icon-192x192.png';
+
+self.addEventListener('install', () => {
+    self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('message', (event) => {
+    if (event?.data?.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
+});
+
+function generateUniqueId() {
+    return `shop-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function showTray(title, body, icon, data, image) {
+    const notificationId = String(data?.notificationId || generateUniqueId());
+    const existing = await self.registration.getNotifications();
+    const isDuplicate = existing.some((n) => String(n.data?.notificationId || '') === notificationId);
+    if (isDuplicate) {
+        return;
+    }
+
+    const options = {
+        body: body || '',
+        icon: icon || DEFAULT_ICON,
+        badge: DEFAULT_BADGE,
+        vibrate: [200, 100, 200],
+        tag: `shopperz-${notificationId}`,
+        renotify: false,
+        requireInteraction: false,
+        silent: false,
+        timestamp: Date.now(),
+        data: {
+            ...(data || {}),
+            notificationId,
+            url: (data && data.url) || '/',
+        },
     };
-    self.registration.showNotification(notificationTitle, notificationOptions);
+    if (image) {
+        options.image = image;
+    }
+
+    const soundUrl = (data && (data.sound || data.soundUrl)) || '/audio/notification.mp3';
+    eventWaitClientsPlaySound(soundUrl);
+
+    return self.registration.showNotification(title || 'Notification', options);
+}
+
+function eventWaitClientsPlaySound(soundUrl) {
+    self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((list) => {
+            list.forEach((client) => {
+                try {
+                    client.postMessage({ type: 'SHOPPERZ_FCM_SOUND', sound: soundUrl });
+                } catch (e) {
+                    // ignore
+                }
+            });
+        })
+        .catch(() => {});
+}
+
+function extractFromPayload(payload) {
+    const data = payload?.data || {};
+    const notif = payload?.notification || {};
+    return {
+        title: data.title || notif.title || 'Notification',
+        body: data.body || notif.body || '',
+        icon: data.icon || notif.icon || DEFAULT_ICON,
+        image: data.image || notif.image || '',
+        data,
+    };
+}
+
+messaging.onBackgroundMessage((payload) => {
+    const parsed = extractFromPayload(payload);
+    return showTray(parsed.title, parsed.body, parsed.icon, parsed.data, parsed.image);
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const url = event.notification?.data?.url || '/';
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+            for (const client of list) {
+                if ('focus' in client) {
+                    if (typeof client.navigate === 'function') {
+                        client.navigate(url);
+                    }
+                    return client.focus();
+                }
+            }
+            if (self.clients.openWindow) {
+                return self.clients.openWindow(url);
+            }
+        })
+    );
 });
