@@ -2,12 +2,13 @@ import axios from "axios";
 import appService from "./appService";
 
 /**
- * Shopperzz web FCM client — DigiMap-aligned.
+ * Shopperzz web FCM client.
  *
- * Display contract:
- * - Server sends data-only for web (no web `notification` block).
- * - Background → firebase-messaging-sw.js → registration.showNotification
- * - Foreground → this file → same SW registration.showNotification (always)
+ * Display contract (closed-PWA reliable):
+ * - Server sends webpush.notification + data (Chrome paints tray when PWA closed).
+ * - Background with notification payload → browser/OS owns tray (SW skips duplicate).
+ * - Background data-only fallback → firebase-messaging-sw.js showNotification.
+ * - Foreground → this file → SW registration.showNotification (always; keeps working trays).
  * - In-app toast via hooks.onPayload (navbar)
  */
 
@@ -308,8 +309,10 @@ function waitForWorkerSettled(worker, timeoutMs = SW_INSTALL_TIMEOUT_MS) {
 }
 
 /**
- * Always register the dedicated messaging SW.
+ * Always register the dedicated messaging SW at Firebase's push scope.
  * Never reuse the PWA root `/serviceworker.js` for getToken.
+ * Scope `/firebase-cloud-messaging-push-scope` is Firebase's default and does
+ * not conflict with the root PWA cache worker.
  */
 export async function registerMessagingServiceWorker(firebaseConfig = {}) {
     if (!("serviceWorker" in navigator)) {
@@ -319,6 +322,8 @@ export async function registerMessagingServiceWorker(firebaseConfig = {}) {
     const params = new URLSearchParams(
         Object.entries(firebaseConfig).filter(([, value]) => Boolean(value))
     );
+    // Cache-bust so installed PWAs pick up closed-app SW fixes despite CDN/browser caches.
+    params.set("sw", "2026-12-18-closed-pwa-v2");
     const scriptUrl = `/firebase-messaging-sw.js?${params.toString()}`;
 
     const registration = await navigator.serviceWorker.register(scriptUrl, {
@@ -332,14 +337,27 @@ export async function registerMessagingServiceWorker(firebaseConfig = {}) {
         }
     }
 
-    // Force activate latest SW so showNotification uses new handler immediately.
+    // Force activate latest SW so closed-app handler updates immediately.
     if (registration.waiting) {
         registration.waiting.postMessage?.({ type: "SKIP_WAITING" });
+        await waitForWorkerSettled(registration.waiting);
     }
+
+    // After skipWaiting, wait briefly for active worker if still missing.
+    if (!registration.active && registration.installing) {
+        await waitForWorkerSettled(registration.installing);
+    }
+
     try {
         await withTimeout(registration.update(), SW_UPDATE_TIMEOUT_MS, "SW update");
     } catch (e) {
         // ignore update race / slow network
+    }
+
+    // If update produced a waiting worker, activate it too.
+    if (registration.waiting) {
+        registration.waiting.postMessage?.({ type: "SKIP_WAITING" });
+        await waitForWorkerSettled(registration.waiting);
     }
 
     messagingSwRegistration = registration;

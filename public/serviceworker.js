@@ -1,5 +1,5 @@
 // Increment VERSION whenever you deploy — forces clients to drop old caches
-const VERSION = 'v2.11-no-fcm';
+const VERSION = 'v2.12-no-fcm';
 const staticCacheName = 'pwa-' + VERSION;
 
 // FCM lives only in /firebase-messaging-sw.js (scope /firebase-cloud-messaging-push-scope).

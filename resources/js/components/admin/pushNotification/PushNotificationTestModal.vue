@@ -11,7 +11,7 @@
                             {{ $t("button.send_test_push") || "Test push" }}
                         </h3>
                         <p class="mt-1 text-sm text-[#6E7191]">
-                            Verify FCM delivery without saving a campaign.
+                            Safe self-test: use <strong>Me</strong> on your phone, then close the PWA and send again. Never blast customers.
                         </p>
                     </div>
                 </div>

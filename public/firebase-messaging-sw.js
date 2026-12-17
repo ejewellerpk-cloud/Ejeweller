@@ -1,10 +1,17 @@
-/* Dedicated FCM worker — DigiMap-style: always paint tray via showNotification.
+/* Dedicated FCM worker — closed-PWA / background tray owner.
  * Must stay separate from the PWA /serviceworker.js
  * Firebase compat SDK major must match package.json `firebase` (10.x).
+ *
+ * Display contract (v2 — closed-app reliable):
+ * - Backend sends webpush.notification + data (see FirebaseService).
+ * - When payload.notification is present, the browser/OS paints the tray
+ *   even if no page is open — do NOT call showNotification again.
+ * - Data-only payloads still call showNotification (desktop / legacy).
  */
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
 
+const SW_BUILD = '2026-12-18-closed-pwa-v2';
 const params = new URL(self.location.href).searchParams;
 const fallback = {
     apiKey: 'AIzaSyBGzuLCCMSABotWASYTSzYK3fAiQ39w5R8',
@@ -32,11 +39,13 @@ const messaging = firebase.messaging();
 const DEFAULT_ICON = '/images/required/theme-favicon-logo.png';
 const DEFAULT_BADGE = '/images/icons/icon-192x192.png';
 
-self.addEventListener('install', () => {
+self.addEventListener('install', (event) => {
+    console.log('[FCM SW] install', SW_BUILD);
     self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
+    console.log('[FCM SW] activate', SW_BUILD);
     event.waitUntil(self.clients.claim());
 });
 
@@ -51,13 +60,16 @@ function generateUniqueId() {
 }
 
 /**
- * Always show a system tray notification (DigiMap pattern).
- * Backend should send data-only so this handler owns display in background.
+ * Paint system tray via ServiceWorkerRegistration.showNotification.
+ * Used only for data-only FCM payloads (browser will not auto-display those).
  */
 async function showTray(title, body, icon, data, image) {
     const notificationId = String(data?.notificationId || generateUniqueId());
     const existing = await self.registration.getNotifications();
-    const isDuplicate = existing.some((n) => String(n.data?.notificationId || '') === notificationId);
+    const isDuplicate = existing.some((n) => {
+        const existingId = String(n.data?.notificationId || n.tag || '');
+        return existingId === notificationId || existingId === `shopperz-${notificationId}`;
+    });
     if (isDuplicate) {
         console.log('[FCM SW] Duplicate skipped:', notificationId);
         return;
@@ -83,9 +95,8 @@ async function showTray(title, body, icon, data, image) {
         options.image = image;
     }
 
-    console.log('[FCM SW] Showing tray:', { title, notificationId });
+    console.log('[FCM SW] Showing tray (data-only path):', { title, notificationId, build: SW_BUILD });
 
-    // Ask any open page to play custom mp3 (Web Notifications cannot).
     const soundUrl = (data && (data.sound || data.soundUrl)) || '/audio/notification.mp3';
     eventWaitClientsPlaySound(soundUrl);
 
@@ -116,24 +127,67 @@ function extractFromPayload(payload) {
         icon: data.icon || notif.icon || DEFAULT_ICON,
         image: data.image || notif.image || '',
         data,
+        hasNotificationBlock: Boolean(
+            (notif && (notif.title || notif.body)) ||
+                (payload && payload.notification && (payload.notification.title || payload.notification.body))
+        ),
     };
 }
 
+/**
+ * Resolve absolute click URL for notificationclick / fcm_options.link.
+ */
+function resolveClickUrl(raw) {
+    const value = String(raw || '/').trim() || '/';
+    if (/^https?:\/\//i.test(value)) {
+        return value;
+    }
+    try {
+        return new URL(value.startsWith('/') ? value : `/${value}`, self.location.origin).href;
+    } catch (e) {
+        return self.location.origin + '/';
+    }
+}
+
 messaging.onBackgroundMessage((payload) => {
-    console.log('[FCM SW] Background message:', payload);
+    console.log('[FCM SW] Background message:', SW_BUILD, payload);
+
     const parsed = extractFromPayload(payload);
+
+    // Closed/background reliability path: when FCM includes a notification
+    // (webpush.notification / top-level notification), Chrome paints the tray
+    // without a page. Calling showNotification again causes duplicates.
+    if (parsed.hasNotificationBlock) {
+        console.log('[FCM SW] Notification payload present — browser owns tray display');
+        const soundUrl = parsed.data.sound || parsed.data.soundUrl || '/audio/notification.mp3';
+        eventWaitClientsPlaySound(soundUrl);
+        return;
+    }
+
+    // Data-only fallback (desktop / older senders).
     return showTray(parsed.title, parsed.body, parsed.icon, parsed.data, parsed.image);
 });
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const url = event.notification?.data?.url || '/';
+
+    const rawUrl =
+        event.notification?.data?.url ||
+        event.notification?.data?.click_action ||
+        event.notification?.data?.link ||
+        '/';
+    const url = resolveClickUrl(rawUrl);
+
     event.waitUntil(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
             for (const client of list) {
                 if ('focus' in client) {
                     if (typeof client.navigate === 'function') {
-                        client.navigate(url);
+                        try {
+                            client.navigate(url);
+                        } catch (e) {
+                            // navigate can fail cross-origin; fall through to openWindow
+                        }
                     }
                     return client.focus();
                 }

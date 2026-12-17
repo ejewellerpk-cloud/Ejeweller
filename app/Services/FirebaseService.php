@@ -32,7 +32,7 @@ class FirebaseService
             'deactivated'  => 0,
             'errors'       => [],
             'circuit_open' => false,
-            'display_note' => 'accepted means FCM accepted the message; browser tray display is not measurable server-side',
+            'display_note' => 'accepted means FCM accepted the message; closed-PWA tray uses webpush.notification (browser-side, not measurable here)',
             'per_token'    => [],
         ];
 
@@ -90,42 +90,20 @@ class FirebaseService
                 $soundUrl = '/audio/notification.mp3';
 
                 $payload = [
-                    'message' => [
-                        'token' => $fcmToken,
-                        'data'  => [
-                            'title'          => $title,
-                            'body'           => $body,
-                            'sound'          => $soundUrl,
-                            'image'          => $image,
-                            'icon'           => (string) $iconUrl,
-                            'topicName'      => (string) $topicName,
-                            'url'            => $click,
-                            'notificationId' => $notificationId,
-                            'order_id'       => $orderId,
-                            'event_uuid'     => (string) ($context['event_uuid'] ?? ''),
-                        ],
-                        'android' => [
-                            'priority'     => 'high',
-                            'notification' => [
-                                'title' => $title,
-                                'body'  => $body,
-                                'sound' => 'default',
-                            ],
-                        ],
-                        'webpush' => [
-                            'headers' => [
-                                'Urgency' => 'high',
-                            ],
-                            'fcm_options' => [
-                                'link' => $click,
-                            ],
-                        ],
-                    ],
+                    'message' => $this->buildFcmHttpV1Message([
+                        'token'           => $fcmToken,
+                        'title'           => $title,
+                        'body'            => $body,
+                        'image'           => $image,
+                        'icon'            => (string) $iconUrl,
+                        'click'           => $click,
+                        'sound'           => $soundUrl,
+                        'topic_name'      => (string) $topicName,
+                        'notification_id' => $notificationId,
+                        'order_id'        => $orderId,
+                        'event_uuid'      => (string) ($context['event_uuid'] ?? ''),
+                    ]),
                 ];
-
-                if ($image !== '') {
-                    $payload['message']['android']['notification']['image'] = $image;
-                }
 
                 $tokenResult = [
                     'token_masked' => FcmTokenMask::mask($fcmToken),
@@ -233,6 +211,93 @@ class FirebaseService
 
             return $e->getMessage();
         }
+    }
+
+    /**
+     * Build one FCM HTTP v1 `message` object for a web (or hybrid) token.
+     *
+     * Closed-PWA reliability requires `webpush.notification` so Chrome can paint
+     * the system tray without an open page. Data fields remain for deep links,
+     * foreground onMessage, and SW click handling.
+     *
+     * @param  array{
+     *     token:string,
+     *     title:string,
+     *     body:string,
+     *     image?:string,
+     *     icon?:string,
+     *     click?:string,
+     *     sound?:string,
+     *     topic_name?:string,
+     *     notification_id?:string,
+     *     order_id?:string,
+     *     event_uuid?:string
+     * }  $parts
+     * @return array<string, mixed>
+     */
+    public function buildFcmHttpV1Message(array $parts): array
+    {
+        $title = (string) ($parts['title'] ?? '');
+        $body  = (string) ($parts['body'] ?? '');
+        $image = (string) ($parts['image'] ?? '');
+        $icon  = (string) ($parts['icon'] ?? '');
+        $click = (string) ($parts['click'] ?? '/');
+        $sound = (string) ($parts['sound'] ?? '/audio/notification.mp3');
+
+        // FCM data values MUST be strings.
+        $data = [
+            'title'          => $title,
+            'body'           => $body,
+            'sound'          => $sound,
+            'image'          => $image,
+            'icon'           => $icon,
+            'topicName'      => (string) ($parts['topic_name'] ?? ''),
+            'url'            => $click,
+            'notificationId' => (string) ($parts['notification_id'] ?? ''),
+            'order_id'       => (string) ($parts['order_id'] ?? ''),
+            'event_uuid'     => (string) ($parts['event_uuid'] ?? ''),
+        ];
+
+        $webNotification = [
+            'title' => $title,
+            'body'  => $body,
+            'icon'  => $icon !== '' ? $icon : url('/images/required/theme-favicon-logo.png'),
+        ];
+        if ($image !== '') {
+            $webNotification['image'] = $image;
+        }
+
+        $androidNotification = [
+            'title' => $title,
+            'body'  => $body,
+            'sound' => 'default',
+        ];
+        if ($image !== '') {
+            $androidNotification['image'] = $image;
+        }
+
+        $message = [
+            'token' => (string) ($parts['token'] ?? ''),
+            'data'  => $data,
+            // Native Android tokens (if any); ignored by Chrome Web Push.
+            'android' => [
+                'priority'     => 'high',
+                'notification' => $androidNotification,
+            ],
+            'webpush' => [
+                'headers' => [
+                    'Urgency' => 'high',
+                    'TTL'     => '86400',
+                ],
+                // Critical for closed / background PWA: browser paints without page JS.
+                'notification' => $webNotification,
+                'fcm_options'  => [
+                    'link' => $click,
+                ],
+            ],
+        ];
+
+        return $message;
     }
 
     /**
